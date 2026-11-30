@@ -79,7 +79,7 @@ add interface=br-containers address=172.17.0.1/24 comment=CONTAINERS
 
 # ---------------------------------------------------------------- DHCP
 /ip pool
-add name=pool-home ranges=192.168.1.150-192.168.1.246
+add name=pool-home ranges=192.168.1.150-192.168.1.230
 add name=pool-guest ranges=192.168.40.100-192.168.40.250
 add name=pool-iot ranges=192.168.50.100-192.168.50.250
 /ip dhcp-server

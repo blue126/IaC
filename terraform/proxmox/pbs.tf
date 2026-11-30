@@ -1,9 +1,10 @@
 # Existing VM on the standalone node; never create a replacement backup server.
+# VMID matches the last octet of 192.168.1.249 (pve2 static range .231-.254).
 # Proxmox lets only root@pam (not an API token) write raw hostpci IDs, so a
 # plan that changes hostpci cannot be applied with the Terraform token.
 import {
   to = proxmox_virtual_environment_vm.pbs
-  id = "pve2/100"
+  id = "pve2/249"
 }
 
 resource "proxmox_virtual_environment_vm" "pbs" {
@@ -11,7 +12,7 @@ resource "proxmox_virtual_environment_vm" "pbs" {
 
   name       = "proxmox-backup-server"
   node_name  = "pve2"
-  vm_id      = 100
+  vm_id      = 249
   bios       = "ovmf"
   machine    = "q35"
   boot_order = ["scsi0"]
@@ -21,7 +22,7 @@ resource "proxmox_virtual_environment_vm" "pbs" {
   # Never let the provider restart this VM. For reboot-required changes it
   # issues a shutdown and an immediate separate start; on 2026-11-27 the start's
   # pre-start reset of the hostpci1 SM963 overlapped the old QEMU teardown and
-  # the drive came back unresponsive. Restart manually with `qm reboot 100`,
+  # the drive came back unresponsive. Restart manually with `qm reboot 249`,
   # which starts only after Proxmox has finished its stop cleanup.
   reboot_after_update = false
 
@@ -75,22 +76,22 @@ resource "proxmox_virtual_environment_vm" "pbs" {
     rombar = true
   }
 
-  # host 0000:0d:00.0 (Samsung SM963) -> guest 0000:02:00.0
+  # host 0000:0a:00.0 (Samsung SM963) -> guest 0000:02:00.0
   # -> serial S34ENY0J231801 / nvme-eui.002538c2710104e2.
+  # Host addresses of the two SM963 drives move between pve2 boots; after the
+  # 2026-11-28 reboot they were re-matched by serial on 2026-11-29.
   hostpci {
     device = "hostpci1"
-    id     = "0000:0d:00.0"
+    id     = "0000:0a:00.0"
     pcie   = true
     rombar = true
   }
 
-  # host 0000:0c:00.0 (Samsung SM963) -> guest 0000:03:00.0
+  # host 0000:0d:00.0 (Samsung SM963) -> guest 0000:03:00.0
   # -> serial S34ENY0J112117 / nvme-eui.002538c171009240.
-  # Enumerated as 0000:0a:00.0 before; re-verified on 2026-11-16 from the live
-  # VM100 config and the serial seen inside the guest.
   hostpci {
     device = "hostpci2"
-    id     = "0000:0c:00.0"
+    id     = "0000:0d:00.0"
     pcie   = true
     rombar = true
   }
