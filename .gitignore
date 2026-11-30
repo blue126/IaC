@@ -52,3 +52,9 @@ tmp/
 
 # Homelab topology poster (published as a claude.ai artifact, not versioned)
 /homelab-map.html
+
+# ESPHome local secrets and build artifacts
+hardware/esphome/secrets.yaml
+hardware/esphome/.esphome/
+hardware/esphome/.gitignore
+hardware/esphome/*.bin
