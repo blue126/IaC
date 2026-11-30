@@ -1,0 +1,86 @@
+# Waveshare ESP32-S3-Touch-LCD-4 hardware package — Revision V3
+# Uses onboard TCA9554/PCA9554 I2C GPIO expander at 0x20 for panel/touch resets and backlight enable.
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
+      CONFIG_LCD_RGB_RESTART_IN_VSYNC: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_SPIRAM_RODATA: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+i2c:
+  - id: board_i2c
+    sda: GPIO15
+    scl: GPIO7
+    scan: true
+    frequency: 400kHz
+
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO2
+    mosi_pin: GPIO1
+
+pca9554:
+  - id: io_expander
+    i2c_id: board_i2c
+    address: 0x20
+    pin_count: 8
+
+output:
+  - platform: gpio
+    id: lcd_backlight_pin
+    pin:
+      pca9554: io_expander
+      number: 2
+      mode:
+        output: true
+
+light:
+  - platform: binary
+    id: display_backlight
+    name: "Display Backlight"
+    output: lcd_backlight_pin
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: mipi_rgb
+    id: lcd_display
+    model: WAVESHARE-4-480x480
+    spi_id: lcd_spi
+    setup_priority: -50
+    auto_clear_enabled: false
+    update_interval: never
+    pclk_frequency: 16MHz
+    pclk_inverted: false
+    hsync_pulse_width: 10
+    hsync_back_porch: 10
+    hsync_front_porch: 20
+    vsync_pulse_width: 10
+    vsync_back_porch: 10
+    vsync_front_porch: 10
+    init_sequence:
+      - [0xFF, 0x77, 0x01, 0x00, 0x00, 0x00]
+    reset_pin:
+      pca9554: io_expander
+      number: 3
+
+touchscreen:
+  - platform: gt911
+    id: touch_panel
+    i2c_id: board_i2c
+    display: lcd_display
+    interrupt_pin: GPIO16
+    reset_pin:
+      pca9554: io_expander
+      number: 1
