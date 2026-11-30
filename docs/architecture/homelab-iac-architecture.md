@@ -194,9 +194,14 @@ Proxmox VE Cluster
 └── container-lab (VMID 108)     # Ubuntu 26.04；PVE 实机名 containerlab；stopped/onboot0
 ```
 
+> **pve2 VMID 与 IP 对齐（2026-11-29）**：网关 DHCP 池缩为 `.150–.230`，`.231–.254` 留给 VM，
+> pve2 上 VMID 取 IP 最后一段：PBS 100→249（IP 不变）、Cat9800-WLC 101→231、Cisco-ISE 102→232、
+> laas-local-controller 103→233、containerlab 108→234（IP `.108`→`.234`）。步骤见
+> [pve2 VMID 重编号](../deployment/pve2-vmid-renumber.md)。
+
 > **VM108现行命名（2026-10-26）**：用户可见名称为 `container-lab`，代码入口为
 > `terraform/proxmox/container-lab.tf`、`ansible/playbooks/deploy-container-lab.yml`；
-> inventory 地址为 `ansible_host.container_lab`，output 为 `container_lab_ip`（仍为 `192.168.1.108/24`）。
+> inventory 地址为 `ansible_host.container_lab`，output 为 `container_lab_ip`（2026-11-29 起为 `192.168.1.234/24`，VMID 同步改为 234，见下方）。
 > 原 inventory 资源通过显式 `moved` 保留身份；实际 PVE 名称 `containerlab`、guest hostname、Cloud-Init、硬件及停止状态不因本次整理改变。
 > 后续旧名 `ubuntu-2604` 的日期记录保留历史含义，迁移进度以[执行计划](https://github.com/blue126/IaC/blob/751f7b6da8c4bf92cfa62c8fc77f7c61626ce146/_bmad-output/plan-proxmox-consolidation-execution.md)为准。
 

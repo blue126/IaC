@@ -50,6 +50,7 @@
   vars:
     ubuntu_vm_verifier: pve0
     ubuntu_vm_pve_node: pve2
+    ubuntu_vm_pve_vmid: 234
     ubuntu_vm_known_hosts: /root/.ssh/known_hosts-ubuntu-2604
   tasks:
     - name: Check guest OS and SSH policy through a fresh key-only connection
@@ -77,10 +78,10 @@
             set -eu;
             . /etc/os-release;
             test "$VERSION_ID" = 26.04;
-            test "$(nproc)" = 4;
+            test "$(nproc)" = 12;
             systemctl is-active --quiet qemu-guest-agent;
             python3 -c 'import os; assert os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") > 30 * 1024**3; s = os.statvfs("/"); assert s.f_blocks * s.f_frsize > 95 * 1024**3';
-            ip -4 -o addr show | grep -F '192.168.1.108/24';
+            ip -4 -o addr show | grep -F '192.168.1.234/24';
             ip -4 route show default | grep -F 'default via 192.168.1.1 ';
             resolvectl dns | grep -F '192.168.1.1';
             set -- $SSH_CONNECTION;
@@ -134,7 +135,7 @@
 
     - name: Read exact PVE hardware configuration
       ansible.builtin.command:
-        argv: [pvesh, get, "/nodes/{{ ubuntu_vm_pve_node }}/qemu/108/config", --output-format, json]
+        argv: [pvesh, get, "/nodes/{{ ubuntu_vm_pve_node }}/qemu/{{ ubuntu_vm_pve_vmid }}/config", --output-format, json]
       delegate_to: "{{ ubuntu_vm_pve_node }}"
       register: ubuntu_vm_pve_config
       changed_when: false
@@ -145,7 +146,7 @@
       ansible.builtin.assert:
         that:
           - ubuntu_vm_hardware.name == 'containerlab'
-          - ubuntu_vm_hardware.cores | int == 4
+          - ubuntu_vm_hardware.cores | int == 12
           - ubuntu_vm_hardware.sockets | int == 1
           - ubuntu_vm_hardware.memory | int == 32768
           - "'size=100G' in ubuntu_vm_hardware.scsi0"
@@ -155,7 +156,7 @@
 
     - name: Bind inventory IP to the QGA guest identity
       ansible.builtin.command:
-        argv: [qm, guest, cmd, '108', network-get-interfaces]
+        argv: [qm, guest, cmd, '{{ ubuntu_vm_pve_vmid }}', network-get-interfaces]
       delegate_to: "{{ ubuntu_vm_pve_node }}"
       register: ubuntu_vm_qga_network
       changed_when: false
@@ -166,7 +167,7 @@
 
     - name: Verify PVE guest identity and QGA response
       ansible.builtin.command:
-        argv: [qm, guest, cmd, '108', ping]
+        argv: [qm, guest, cmd, '{{ ubuntu_vm_pve_vmid }}', ping]
       delegate_to: "{{ ubuntu_vm_pve_node }}"
       changed_when: false
       check_mode: false

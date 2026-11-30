@@ -132,7 +132,7 @@ for configured in (False, True):
     )
     if configured:
         assert rendered["proxmox.yaml.j2"]["pve2"]["token"] == "root@pam!fixture"
-        assert (tile["proxmoxNode"], tile["proxmoxVMID"]) == ("pve2", 100)
+        assert (tile["proxmoxNode"], tile["proxmoxVMID"]) == ("pve2", 249)
     else:
         assert "pve2" not in rendered["proxmox.yaml.j2"]
         assert "proxmoxNode" not in tile and "monitoring unconfigured" in tile["description"]

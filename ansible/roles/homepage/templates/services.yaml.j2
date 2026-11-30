@@ -45,12 +45,12 @@
             - failed_tasks_24h
 {% endif %}
 {% if homepage_pve2_api_token_id | default('') and homepage_pve2_api_token_secret | default('') %}
-        description: Backup and Recovery (pve2 / VM 100)
+        description: Backup and Recovery (pve2 / VM 249)
         proxmoxNode: pve2
-        proxmoxVMID: 100
+        proxmoxVMID: 249
         proxmoxType: qemu
 {% else %}
-        description: Backup and Recovery (pve2 / VM 100; monitoring unconfigured)
+        description: Backup and Recovery (pve2 / VM 249; monitoring unconfigured)
 {% endif %}
 
     - Proxmox Datacenter Manager:

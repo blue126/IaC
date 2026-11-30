@@ -1,9 +1,17 @@
+# VMID matches the last octet of the VM address (pve2 static range .231-.254).
+# Re-import after a host-side renumber instead of letting a vm_id change
+# plan a replacement.
+import {
+  to = proxmox_virtual_environment_vm.containerlab
+  id = "pve2/234"
+}
+
 resource "proxmox_virtual_environment_vm" "containerlab" {
   provider = proxmox.pve2
 
   name      = "containerlab"
   node_name = "pve2"
-  vm_id     = 108
+  vm_id     = 234
   started   = true
   on_boot   = false
 
@@ -32,7 +40,7 @@ resource "proxmox_virtual_environment_vm" "containerlab" {
     floating  = 32768
   }
 
-  # Existing EFI volume: pve2-ssd:108/vm-108-disk-0.raw.
+  # Existing EFI volume: pve2-ssd:234/vm-234-disk-0.raw.
   efi_disk {
     datastore_id      = "pve2-ssd"
     file_format       = "raw"
@@ -42,7 +50,7 @@ resource "proxmox_virtual_environment_vm" "containerlab" {
 
   disk {
     datastore_id      = "pve2-ssd"
-    path_in_datastore = "108/vm-108-disk-1.raw"
+    path_in_datastore = "234/vm-234-disk-1.raw"
     file_format       = "raw"
     interface         = "scsi0"
     size              = 100
@@ -102,7 +110,7 @@ resource "ansible_host" "container_lab" {
   groups = ["pve_vms"]
   variables = {
     ansible_user = "ubuntu"
-    ansible_host = "192.168.1.108"
+    ansible_host = "192.168.1.234"
   }
 }
 
