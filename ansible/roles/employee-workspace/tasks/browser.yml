@@ -51,11 +51,38 @@
       Package: firefox firefox-l10n-*
       Pin: origin packages.mozilla.org
       Pin-Priority: 1000
+
+      Explanation: Ubuntu's firefox is a snap transitional stub whose epoch (1:1snap1)
+      Explanation: outranks every Mozilla version; the confined snap cannot start the
+      Explanation: employee browser, so it must never become a candidate.
+      Package: firefox firefox-l10n-*
+      Pin: release o=Ubuntu
+      Pin-Priority: -1
+- name: Let unattended upgrades keep native Firefox current from Mozilla
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/52employee-browser-mozilla
+    mode: '0644'
+    content: |
+      // Ubuntu's default origins exclude packages.mozilla.org, so Firefox would
+      // otherwise never upgrade unattended.
+      Unattended-Upgrade::Origins-Pattern {
+              "site=packages.mozilla.org";
+      };
 - name: Install native Firefox and browser fonts
   ansible.builtin.apt:
     name: [firefox, fonts-dejavu-core, fonts-noto-cjk]
     state: present
     update_cache: true
+- name: Read the installed Firefox package version
+  ansible.builtin.command: dpkg-query -W -f=${Version} firefox
+  changed_when: false
+  register: employee_workspace_firefox_version
+- name: Require native Firefox rather than Ubuntu's snap stub
+  ansible.builtin.assert:
+    that: "'snap' not in employee_workspace_firefox_version.stdout"
+    fail_msg: >-
+      firefox {{ employee_workspace_firefox_version.stdout }} is Ubuntu's snap stub; reinstall the
+      Mozilla package with apt-get install --allow-downgrades before continuing.
 - name: Read official Browsh binary checksums
   ansible.builtin.uri:
     url: https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_checksums.txt
