@@ -107,8 +107,103 @@ globals:
     type: std::vector<int>
     restore_value: false
     initial_value: "{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}"
+  - id: display_dimmed
+    type: bool
+    restore_value: false
+    initial_value: "false"
+
+switch:
+  - platform: template
+    id: auto_dim_enabled
+    name: "Auto-Dim Backlight"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_off:
+      - script.execute: wake_display
 
 script:
+  - id: wake_display
+    mode: restart
+    then:
+      - lambda: |-
+          if (id(display_dimmed)) {
+            id(display_dimmed) = false;
+            auto call = id(display_backlight).turn_on();
+            call.set_brightness(1.0f);
+            call.perform();
+          }
+
+  - id: dim_display
+    mode: restart
+    then:
+      - lambda: |-
+          const bool any_alert =
+            id(pve0_alert) || id(pve1_alert) || id(pve2_alert) || id(rcc_alert) || id(oci_alert);
+          if (!id(auto_dim_enabled).state || any_alert || id(display_dimmed)) return;
+          id(display_dimmed) = true;
+          auto call = id(display_backlight).turn_on();
+          call.set_brightness(0.20f);
+          call.perform();
+
+  - id: update_battery_ui
+    mode: restart
+    then:
+      - lambda: |-
+          const float v = id(battery_voltage).state;
+          if (isnan(v) || v < 2.50f) {
+            lv_label_set_text(id(battery_label), "--%");
+            lv_obj_set_width(id(battery_icon_fill), 0);
+            lv_obj_set_style_text_color(id(battery_label), lv_color_hex(0x94A3B8), LV_PART_MAIN | LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_color(id(battery_pill), lv_color_hex(0x0F172A), LV_PART_MAIN | LV_STATE_DEFAULT);
+            lv_obj_set_style_border_color(id(battery_pill), lv_color_hex(0x23324E), LV_PART_MAIN | LV_STATE_DEFAULT);
+            lv_obj_set_style_border_color(id(battery_icon_body), lv_color_hex(0x94A3B8), LV_PART_MAIN | LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_color(id(battery_icon_tip), lv_color_hex(0x94A3B8), LV_PART_MAIN | LV_STATE_DEFAULT);
+            return;
+          }
+
+          // Piecewise linear 1S LiPo discharge curve (3.30V = 0% .. 4.18V = 100%).
+          int pct = 0;
+          if (v >= 4.18f) pct = 100;
+          else if (v >= 4.00f) pct = static_cast<int>(lround(85.0f + (v - 4.00f) * 15.0f / 0.18f));
+          else if (v >= 3.85f) pct = static_cast<int>(lround(65.0f + (v - 3.85f) * 20.0f / 0.15f));
+          else if (v >= 3.70f) pct = static_cast<int>(lround(35.0f + (v - 3.70f) * 30.0f / 0.15f));
+          else if (v >= 3.50f) pct = static_cast<int>(lround(10.0f + (v - 3.50f) * 25.0f / 0.20f));
+          else if (v >= 3.30f) pct = static_cast<int>(lround((v - 3.30f) * 10.0f / 0.20f));
+          else pct = 0;
+          if (pct < 0) pct = 0;
+          if (pct > 100) pct = 100;
+
+          int fill_w = (pct == 0) ? 0 : (pct * 14 + 50) / 100;
+          if (pct > 0 && fill_w < 1) fill_w = 1;
+          if (fill_w > 14) fill_w = 14;
+
+          uint32_t accent = 0x34D399;
+          uint32_t text_col = 0x6EE7B7;
+          uint32_t pill_bg = 0x0F172A;
+          uint32_t pill_border = 0x23324E;
+          if (pct <= 10) {
+            accent = 0xEF4444;
+            text_col = 0xEF4444;
+            pill_bg = 0x2D1215;
+            pill_border = 0xEF4444;
+          } else if (pct <= 20) {
+            accent = 0xF59E0B;
+            text_col = 0xF59E0B;
+            pill_bg = 0x2D200B;
+            pill_border = 0xF59E0B;
+          }
+
+          char buf[12];
+          snprintf(buf, sizeof(buf), "%d%%", pct);
+          lv_label_set_text(id(battery_label), buf);
+          lv_obj_set_width(id(battery_icon_fill), fill_w);
+          lv_obj_set_style_bg_color(id(battery_icon_fill), lv_color_hex(accent), LV_PART_MAIN | LV_STATE_DEFAULT);
+          lv_obj_set_style_border_color(id(battery_icon_body), lv_color_hex(accent), LV_PART_MAIN | LV_STATE_DEFAULT);
+          lv_obj_set_style_bg_color(id(battery_icon_tip), lv_color_hex(accent), LV_PART_MAIN | LV_STATE_DEFAULT);
+          lv_obj_set_style_text_color(id(battery_label), lv_color_hex(text_col), LV_PART_MAIN | LV_STATE_DEFAULT);
+          lv_obj_set_style_bg_color(id(battery_pill), lv_color_hex(pill_bg), LV_PART_MAIN | LV_STATE_DEFAULT);
+          lv_obj_set_style_border_color(id(battery_pill), lv_color_hex(pill_border), LV_PART_MAIN | LV_STATE_DEFAULT);
+
   - id: mark_noc_stale
     mode: restart
     then:
@@ -135,6 +230,9 @@ script:
           lv_obj_set_style_bg_color(id(status_pill), lv_color_hex(pill_bg), LV_PART_MAIN | LV_STATE_DEFAULT);
           lv_obj_set_style_border_color(id(status_pill), lv_color_hex(border_color), LV_PART_MAIN | LV_STATE_DEFAULT);
           lv_obj_set_style_bg_color(id(header_accent), lv_color_hex(any_alert ? 0xEF4444 : 0x38BDF8), LV_PART_MAIN | LV_STATE_DEFAULT);
+          if (any_alert && id(display_dimmed)) {
+            id(wake_display).execute();
+          }
 
   - id: push_oci_rtt_sample
     parameters:
@@ -513,6 +611,10 @@ lvgl:
   buffer_size: 25%
   bg_color: 0x080C14
   default_font: inter_17
+  on_idle:
+    timeout: 120s
+    then:
+      - script.execute: dim_display
   pages:
     - id: noc_overview_page
       bg_color: 0x080C14
@@ -553,6 +655,62 @@ lvgl:
                   text_color: 0xFFFFFF
                   align: LEFT_MID
                   x: 28
+              - obj:
+                  id: battery_pill
+                  width: 96
+                  height: 30
+                  align: RIGHT_MID
+                  x: -148
+                  bg_color: 0x0F172A
+                  bg_opa: COVER
+                  border_width: 2
+                  border_color: 0x23324E
+                  radius: 15
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - obj:
+                        id: battery_icon_body
+                        width: 20
+                        height: 12
+                        align: LEFT_MID
+                        x: 10
+                        bg_opa: TRANSP
+                        border_width: 2
+                        border_color: 0x94A3B8
+                        radius: 2
+                        pad_all: 0
+                        scrollable: false
+                        widgets:
+                          - obj:
+                              id: battery_icon_fill
+                              x: 1
+                              y: 1
+                              width: 0
+                              height: 6
+                              bg_color: 0x34D399
+                              bg_opa: COVER
+                              border_width: 0
+                              radius: 1
+                              scrollable: false
+                    - obj:
+                        id: battery_icon_tip
+                        width: 2
+                        height: 6
+                        align: LEFT_MID
+                        x: 31
+                        bg_color: 0x94A3B8
+                        bg_opa: COVER
+                        border_width: 0
+                        radius: 1
+                        scrollable: false
+                    - label:
+                        id: battery_label
+                        text: "--%"
+                        text_font: inter_17
+                        text_color: 0x94A3B8
+                        align: LEFT_MID
+                        x: 37
               - obj:
                   id: status_pill
                   width: 132
