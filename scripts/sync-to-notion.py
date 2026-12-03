@@ -60,7 +60,7 @@ DOMAIN_MAP = {
     "n8n":      ("n8n.willfan.me", True),
     "netbox":   ("netbox.willfan.me", True),
     "rustdesk": ("rustdesk.willfan.me", False),    # Client relay address, not a Web UI
-    # pbs and windows-server have no domain
+    # pbs has no domain
 }
 
 # Service ports: (primary_port, extra_ports_description)
@@ -75,7 +75,6 @@ PORT_MAP = {
     "netbox":         (8080, ""),
     "rustdesk":       (21116, "relay: 21117 | web console: 21118"),
     "pbs":            (8007, ""),
-    "windows-server": (3389, ""),
 }
 
 # Parent Node Mapping (node name -> Notion Page ID)
@@ -128,7 +127,7 @@ def get_resource_types(hostname, infra_type):
     """Build multi_select tag list for Resource Type column.
 
     Args:
-        hostname: The ansible_host name (e.g. 'anki', 'pbs', 'windows-server')
+        hostname: The ansible_host name (e.g. 'anki', 'pbs')
         infra_type: 'VM' or 'Container' (infrastructure-level type)
     Returns:
         List of tag names for Notion multi_select
@@ -142,7 +141,7 @@ def get_resource_types(hostname, infra_type):
         tags.append("Linux")
 
     # Role-based tags: App (user-facing service) vs Server (infrastructure service)
-    server_roles = {"pbs", "windows-server"}  # Infrastructure/backend servers
+    server_roles = {"pbs"}  # Infrastructure/backend servers
     if hostname in server_roles:
         tags.append("Server")
     else:
@@ -164,7 +163,6 @@ def get_system_creds(hostname, ansible_user, secrets):
     # Password: host-specific vault key first, then default
     pw_map = {
         "pbs": "vault_pbs_root_password",
-        "windows-server": "vault_windows_admin_password",
     }
     vault_key = pw_map.get(hostname, "vault_vm_default_password")
     pw = secrets.get(vault_key, "")
