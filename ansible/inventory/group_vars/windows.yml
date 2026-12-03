@@ -1,8 +1,0 @@
----
-# Windows group variables
-
-# Ansible connection settings
-ansible_user: Administrator
-ansible_password: "{{ vault_windows_admin_password }}"
-ansible_port: 5985
-ansible_winrm_scheme: http
