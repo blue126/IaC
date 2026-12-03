@@ -218,6 +218,14 @@ class NocDashboardContractTest(unittest.TestCase):
             {"waveshare_io_ch32v003": "io_expander", "number": 2},
         )
         self.assertNotIn("pca9554", self.board_v4)
+        v4_switches = {item["id"]: item for item in self.board_v4["switch"]}
+        self.assertIn("board_power_latch", v4_switches)
+        self.assertEqual(v4_switches["board_power_latch"]["restore_mode"], "ALWAYS_ON")
+        self.assertEqual(v4_switches["board_power_latch"]["pin"]["number"], 5)
+        v4_sensor = self.board_v4["sensor"][0]
+        self.assertEqual(v4_sensor["platform"], "waveshare_io_ch32v003")
+        self.assertEqual(v4_sensor["id"], "battery_voltage")
+        self.assertEqual(v4_sensor["reference_voltage"], "9.9V")
         v4_output = self.board_v4["output"][0]
         self.assertEqual(v4_output["platform"], "waveshare_io_ch32v003")
         self.assertEqual(v4_output["waveshare_io_ch32v003_id"], "io_expander")
@@ -226,6 +234,7 @@ class NocDashboardContractTest(unittest.TestCase):
 
         self.assertEqual(self.board_v3["pca9554"][0]["address"], 0x20)
         self.assertNotIn("waveshare_io_ch32v003", self.board_v3)
+        self.assertEqual(self.board_v3["sensor"][0]["id"], "battery_voltage")
 
     def test_direct_http_polling_configuration_and_buffers(self) -> None:
         http_cfg = self.main_cfg["http_request"]
@@ -272,7 +281,17 @@ class NocDashboardContractTest(unittest.TestCase):
 
         global_ids = {item["id"] for item in self.main_cfg["globals"]}
         script_ids = {item["id"] for item in self.main_cfg["script"]}
-        known_ids = set(lvgl_ids.keys()) | global_ids | script_ids
+        switch_ids = {item["id"] for item in self.main_cfg.get("switch", [])}
+        board_ids = {
+            item["id"]
+            for section in ("sensor", "light", "switch")
+            for item in self.board_v4.get(section, [])
+            if isinstance(item, dict) and "id" in item
+        }
+        known_ids = set(lvgl_ids.keys()) | global_ids | script_ids | switch_ids | board_ids
+        self.assertIn("battery_pill", lvgl_ids)
+        self.assertIn("battery_label", lvgl_ids)
+        self.assertEqual(self.main_cfg["lvgl"]["on_idle"]["timeout"], "120s")
 
         lambdas = "\n".join(collect_lambdas(self.main_cfg))
         referenced_ids = set(re.findall(r"\bid\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", lambdas))

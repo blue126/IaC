@@ -36,7 +36,8 @@ waveshare_io_ch32v003:
     i2c_id: board_i2c
     address: 0x24
 
-# CH32 initializes its outputs high. EXIO6 must be driven low to silence the buzzer.
+# CH32 initializes its outputs high.
+# EXIO6 must be driven low to silence the buzzer; EXIO5 (SYS_EN) latches battery power on.
 switch:
   - platform: gpio
     id: board_buzzer
@@ -45,6 +46,29 @@ switch:
     pin:
       waveshare_io_ch32v003: io_expander
       number: 6
+  - platform: gpio
+    id: board_power_latch
+    internal: true
+    restore_mode: ALWAYS_ON
+    pin:
+      waveshare_io_ch32v003: io_expander
+      number: 5
+
+# Onboard 3:1 battery voltage divider (R15 20K / R32 10K -> 3.3V * 3 = 9.9V) into CH32V003 ADC.
+sensor:
+  - platform: waveshare_io_ch32v003
+    waveshare_io_ch32v003_id: io_expander
+    id: battery_voltage
+    name: "Battery Voltage"
+    reference_voltage: 9.9V
+    update_interval: 15s
+    accuracy_decimals: 2
+    filters:
+      - sliding_window_moving_average:
+          window_size: 4
+          send_every: 1
+    on_value:
+      - script.execute: update_battery_ui
 
 output:
   - platform: waveshare_io_ch32v003
@@ -98,3 +122,5 @@ touchscreen:
     reset_pin:
       waveshare_io_ch32v003: io_expander
       number: 1
+    on_touch:
+      - script.execute: wake_display

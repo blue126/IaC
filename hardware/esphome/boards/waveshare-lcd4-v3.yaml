@@ -37,6 +37,15 @@ pca9554:
     address: 0x20
     pin_count: 8
 
+# V3 hardware has no onboard CH32V003 battery ADC; provide a stub sensor so shared UI compiles.
+sensor:
+  - platform: template
+    id: battery_voltage
+    name: "Battery Voltage"
+    unit_of_measurement: "V"
+    accuracy_decimals: 2
+    update_interval: never
+
 output:
   - platform: gpio
     id: lcd_backlight_pin
@@ -84,3 +93,5 @@ touchscreen:
     reset_pin:
       pca9554: io_expander
       number: 1
+    on_touch:
+      - script.execute: wake_display
