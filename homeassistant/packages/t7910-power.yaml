@@ -1,0 +1,214 @@
+# WILL-62: T7910 persistent state machine helpers and entry scripts.
+# Durable state lives in these helpers; the engine script
+# (/config/scripts/t7910_engine.py) advances one idempotent step per tick.
+
+input_select:
+  t7910_phase:
+    name: T7910 phase
+    options:
+      - "off"
+      - starting
+      - ready
+      - backup_running
+      - pbs_draining
+      - guest_shutdown
+      - host_shutdown
+      - power_off_wait
+      - failed
+    icon: mdi:state-machine
+
+input_text:
+  t7910_run_id:
+    name: T7910 run ID
+    max: 64
+  t7910_upid:
+    name: T7910 PVE vzdump UPID
+    max: 255
+  t7910_pbs_upid:
+    name: T7910 PBS maintenance task UPID
+    max: 255
+  t7910_gw_run_id:
+    name: T7910 gateway backup run ID
+    max: 64
+  t7910_failure:
+    name: T7910 failure reason
+    max: 255
+  t7910_status:
+    name: T7910 coordinator status
+    max: 255
+  t7910_request:
+    name: T7910 pending request
+    max: 16
+    initial: none
+  t7910_pbs_stage:
+    name: T7910 PBS maintenance stage
+    max: 16
+    initial: none
+  # No initial value: HA must restore the marker across restarts. It holds the
+  # notified flag, the PBS stage and last_verify_month.
+  t7910_marker:
+    name: T7910 phase marker (json)
+    max: 255
+
+input_datetime:
+  t7910_deadline:
+    name: T7910 phase deadline
+    has_date: true
+    has_time: true
+  t7910_last_reminder:
+    name: T7910 last keep-on reminder
+    has_date: true
+    has_time: true
+
+input_boolean:
+  t7910_keep_on:
+    name: T7910 keep on
+    icon: mdi:pin
+
+shell_command:
+  t7910_advance: >-
+    python3 /config/scripts/t7910_engine.py
+    '{{ states("input_select.t7910_phase") }}'
+    '{{ states("input_text.t7910_run_id") }}'
+    '{{ states("input_text.t7910_upid") }}'
+    '{{ states("input_text.t7910_pbs_upid") }}'
+    '{{ states("input_text.t7910_gw_run_id") }}'
+    '{{ states("input_text.t7910_pbs_stage") }}'
+    '{{ states("input_text.t7910_request") }}'
+    '{{ states("input_boolean.t7910_keep_on") }}'
+    '{{ states("switch.study_room_tapo_p110m") }}'
+    '{{ states("input_text.t7910_marker") }}'
+    '{{ states("input_datetime.t7910_deadline") }}'
+    '{{ states("input_text.t7910_failure") | replace("'", "") }}'
+
+script:
+  t7910_start:
+    alias: T7910 start (power on + backup cycle)
+    description: >-
+      Requests a T7910 power-on and backup cycle. Returns in under a second
+      and is safe to call repeatedly. By default the host keeps running after
+      the cycle (keep_on); set keep_on=false for a cycle that powers off at
+      the end.
+    mode: single
+    icon: mdi:play
+    fields:
+      keep_on:
+        name: Keep on
+        description: Keep the host running after the cycle completes
+        required: false
+        default: true
+        advanced: false
+    sequence:
+      - choose:
+          - conditions: "{{ is_state('input_select.t7910_phase', 'off') }}"
+            sequence:
+              - service: "{% if keep_on is not defined or keep_on is none or keep_on is string and keep_on in ['true','True','on','yes','1'] or keep_on | bool %}input_boolean.turn_on{% else %}input_boolean.turn_off{% endif %}"
+                target:
+                  entity_id: input_boolean.t7910_keep_on
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_request
+                data:
+                  value: start
+              - service: automation.trigger
+                target:
+                  entity_id: automation.t7910_state_machine_tick
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: "start request accepted; state machine triggered"
+          - conditions: >-
+              {{ states('input_select.t7910_phase') in
+                 ['starting', 'ready', 'backup_running', 'pbs_draining'] }}
+            sequence:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: "start ignored: cycle already in progress"
+          - conditions: >-
+              {{ states('input_select.t7910_phase') in
+                 ['guest_shutdown', 'host_shutdown', 'power_off_wait'] }}
+            sequence:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: "start ignored: shutdown already in progress"
+        default:
+          - service: input_text.set_value
+            target:
+              entity_id: input_text.t7910_status
+            data:
+              value: "start refused: cycle failed; run script.t7910_reset first"
+
+  t7910_shutdown:
+    alias: T7910 safe shutdown request
+    description: >-
+      Requests a safe shutdown of T7910 (guests first, then host, then power).
+      Returns in under a second; refused while a backup or maintenance is
+      running. Safe to call repeatedly.
+    mode: single
+    icon: mdi:power
+    sequence:
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.t7910_request
+        data:
+          value: shutdown
+      - service: automation.trigger
+        target:
+          entity_id: automation.t7910_state_machine_tick
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.t7910_status
+        data:
+          value: "shutdown request submitted"
+
+  t7910_reset:
+    alias: T7910 reset state machine (after failure)
+    description: >-
+      Resets the state machine to off after a failure so a new cycle can
+      start. Does not touch power; decide manually what to do with a running
+      host (script.t7910_shutdown or script.t7910_power_cycle).
+    mode: single
+    icon: mdi:restart
+    sequence:
+      - service: input_select.select_option
+        target:
+          entity_id: input_select.t7910_phase
+        data:
+          option: "off"
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.t7910_request
+        data:
+          value: none
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.t7910_failure
+        data:
+          value: ""
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.t7910_status
+        data:
+          value: "state machine reset; power untouched"
+
+  t7910_power_cycle:
+    alias: T7910 manual power cycle (30 s off)
+    description: >-
+      MANUAL USE ONLY, after a human confirmed the host is stuck: cut socket
+      power for 30 seconds, then restore it (BIOS AC Recovery boots the
+      host). Never run this while a backup cycle is in progress.
+    mode: single
+    icon: mdi:power-plug-off
+    sequence:
+      - service: switch.turn_off
+        target:
+          entity_id: switch.study_room_tapo_p110m
+      - delay: "00:00:30"
+      - service: switch.turn_on
+        target:
+          entity_id: switch.study_room_tapo_p110m

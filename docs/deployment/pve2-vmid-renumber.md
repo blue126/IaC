@@ -101,6 +101,20 @@ PVE 配置里的 `ipconfig0` 只对 PVE 生成的 cloud-init 盘生效，contain
 **启动**：改完后手工开机，不要交给 Terraform。PBS 用 `qm start 249`，原因见 `pbs.tf` 中 `reboot_after_update` 的注释。
 确认 PBS datastore 正常、pve2 上 `pbs` 存储重新变为 active 后，再进行第 3 节。
 
+**PBS 改号时的 Home Assistant 依赖**：HA 上的 T7910 引擎负责给 pve2 开机、跑每周备份再关机，
+它只认 PBS 这一台 VM。2026-11-30 到 12-05 备份链断掉，就是因为 PR #320 改号时漏了下面两项：
+
+- [ ] HA 的客机授权（`ha@pve` 和 `ha@pve!homeassistant` 的 `HA_GuestPowerAudit`）由 `terraform/proxmox/pve2-ha-access.tf` 管理，
+  路径取自 `proxmox_virtual_environment_vm.pbs.vm_id`。按第 3 节 apply `terraform/proxmox` 后，授权会跟着移到新 VMID。
+  移动配置文件不会带走 `/vms/<旧ID>` 上的 ACL，plan 里应看到旧路径的 ACL 被替换为新路径。
+  以后再给 PBS 改号时，plan 里除了第 3 节允许的变化，唯一额外允许的是替换
+  `proxmox_virtual_environment_acl.ha_pbs_user` 和 `proxmox_virtual_environment_acl.ha_pbs_token`（`2 to add, 2 to destroy`）。
+  这种情况下以本条为准，第 3 节的汇总（记录的是 2026-11 那次执行）和“没有 replace 或 destroy”的要求不适用于这两个资源。apply 后在 pve2 上执行
+  `pveum acl list | grep HA_GuestPowerAudit`，确认只剩新的 PBS VMID，用户和 token 各一条。
+- [ ] 把 `homeassistant/scripts/t7910_engine.py` 里的 `PBS_VMID` 改成新 ID（CI 的 `tests/ci/t7910-engine-contract-test.py`
+  会核对它与 `pbs.tf` 的 `vm_id` 是否一致），合并后用 `scripts/ha-t7910-sync.sh deploy` 重新部署到 HA，
+  再用 `scripts/ha-t7910-sync.sh check` 确认三个文件都是 `in_sync`。
+
 ## 2. 改客机 IP
 
 - **containerlab（.234）**：通过 PVE 控制台操作（`qm terminal 234`），不要用 SSH 连旧 IP，否则改地址时连接会断开。
