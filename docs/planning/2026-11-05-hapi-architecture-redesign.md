@@ -205,7 +205,7 @@ P5 之后再做一步 **P6：VM502 转为普通员工 VM**。用户不需要保�
 
 - 完整说明写进 `remotecc/wsctl/README.md`，并更新管理员手册 3.15 和第 6 节。
 - `hapi-control-plane` 和 `hapi-shared-hub` 各加一行指向说明。原定的 `hapi-registry` 角色会被删除，指向改放在 `hapi-shared-hub`。
-- 更新 `docs/guides/hapi-unified-entry.md`、`docs/architecture/remotecc-layout.md`，以及 `AGENTS.md` 中关于 `hapi-sync` 的描述。
+- 更新 `docs/guides/hapi-unified-entry.md`、私有 remotecc 仓库的 `remotecc/docs/remotecc-layout.md`，以及 `AGENTS.md` 中关于 `hapi-sync` 的描述。
 - `hub-onboard.py` 里审批哈希引用了 `hapi-registry`，一并改掉。
 
 ## 10. 用户决定

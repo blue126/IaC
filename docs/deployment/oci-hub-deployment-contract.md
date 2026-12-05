@@ -1,6 +1,6 @@
 # OCI Hub 部署与恢复契约
 
-当前架构入口为[OCI Hub-and-Spoke](../architecture/oci-employee-vpn-hub.md)，当前原生终端操作入口见[员工开户与管理](oci-hub-provision.md)。VM509 的原生 Mosh/BWS/Portal/本地包与新后端查询已完成；专项验收依用户要求跳过，公开客户端已支持 v2 OCI Hub 接入。
+当前架构入口为[OCI Hub-and-Spoke](../architecture/oci-employee-vpn-hub.md)，当前原生终端操作入口见员工开户与管理（私有 remotecc 仓库 `remotecc/docs/oci-hub-provision.md`）。VM509 的原生 Mosh/BWS/Portal/本地包与新后端查询已完成；专项验收依用户要求跳过，公开客户端已支持 v2 OCI Hub 接入。
 
 **以下内容保留的是通用桌面原型契约，预设分配、桌面 TLS/验收等要求不作为当前原生终端开户命令。** 当前终端分配由资源池/台账生成；旧员工后端已经退役，VM500 作为 HAPI 控制面保留。下文描述的是当时的桌面原型，不作为当前操作入口。
 
@@ -31,7 +31,7 @@
 
 当前入口是执行器上的 `wsctl`（源码在主 checkout 的 `remotecc/wsctl/`，属于独立私有 Git）；当时的 `onboard.sh` 已于 2026-11-04 删除。相邻 `remotecc/employee-data/` 保存实际配置、申请、检查点、设备包和回执，不进入任一源码仓库；旧 `~/Projects/employee-workspace-admin` 只保留兼容链接。临时 IaC worktree 不应复制或另建一份管理员运行数据。
 
-历史原型曾以 existing 为缺省并通过 `settings.oci_hub.onboarding[employee_id]` 显式提供分配。当前 existing 员工接入及写操作已退役；当前入口 `wsctl` 从资源池/台账分配并复用员工身份。当前命令及 JSON 参数以[原生开户说明](oci-hub-provision.md)为准，不重放本节的旧配置。
+历史原型曾以 existing 为缺省并通过 `settings.oci_hub.onboarding[employee_id]` 显式提供分配。当前 existing 员工接入及写操作已退役；当前入口 `wsctl` 从资源池/台账分配并复用员工身份。当前命令以原生开户说明（私有 remotecc 仓库 `remotecc/docs/oci-hub-provision.md`）为准，不重放本节的旧配置。
 
 该配置另提供 `terraform_roster`、inventory、PVE/router 精确 host、bundle 目录、Vault 密码文件路径与独立 BWS 绑定。host 入口仅传白名单源码，使用 `sandbox_name`、`sandbox_admin_root=/tmp/oci-hub-admin-<task>`、`runtime_settings` 指向已批准的独立运行环境；不复制真实 settings 或完整私有工程，不自动挂载凭据或安装工具。
 
