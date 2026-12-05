@@ -25,3 +25,4 @@ remotecc_ops_repositories:
   - name: iac
     work_tree: /srv/iac
     branch: main
+    run_lock: /run/wsctl.lock
