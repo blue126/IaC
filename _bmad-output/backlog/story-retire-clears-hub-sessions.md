@@ -33,3 +33,4 @@ Verify: 退役测试员工后，`hapi.db` 里没有它的 namespace 下的会话
 - Decision: 2026-11-07 用户在 WILL-112 决定退役时清除。
 - Hub 能否按 namespace 删除还没查。Hub 二进制不能改时，回来和用户定方案。
 - 实施和上线要另行授权。
+- Done: 2026-12-05 已在 remotecc 修复并上线。
