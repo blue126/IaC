@@ -68,17 +68,17 @@ input_boolean:
 shell_command:
   t7910_advance: >-
     python3 /config/scripts/t7910_engine.py
-    '{{ states("input_select.t7910_phase") }}'
-    '{{ states("input_text.t7910_run_id") }}'
-    '{{ states("input_text.t7910_upid") }}'
-    '{{ states("input_text.t7910_pbs_upid") }}'
-    '{{ states("input_text.t7910_gw_run_id") }}'
-    '{{ states("input_text.t7910_pbs_stage") }}'
-    '{{ states("input_text.t7910_request") }}'
-    '{{ states("input_boolean.t7910_keep_on") }}'
-    '{{ states("switch.study_room_tapo_p110m") }}'
-    '{{ states("input_text.t7910_marker") }}'
-    '{{ states("input_datetime.t7910_deadline") }}'
+    '{{ states("input_select.t7910_phase") | replace("'", "") }}'
+    '{{ states("input_text.t7910_run_id") | replace("'", "") }}'
+    '{{ states("input_text.t7910_upid") | replace("'", "") }}'
+    '{{ states("input_text.t7910_pbs_upid") | replace("'", "") }}'
+    '{{ states("input_text.t7910_gw_run_id") | replace("'", "") }}'
+    '{{ states("input_text.t7910_pbs_stage") | replace("'", "") }}'
+    '{{ states("input_text.t7910_request") | replace("'", "") }}'
+    '{{ states("input_boolean.t7910_keep_on") | replace("'", "") }}'
+    '{{ states("switch.study_room_tapo_p110m") | replace("'", "") }}'
+    '{{ states("input_text.t7910_marker") | replace("'", "") }}'
+    '{{ states("input_datetime.t7910_deadline") | replace("'", "") }}'
     '{{ states("input_text.t7910_failure") | replace("'", "") }}'
 
 script:
