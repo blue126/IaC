@@ -70,6 +70,7 @@ DEADLINE_DRAIN_VERIFY = 3 * 3600  # monthly verify cap; measured 3837-5983 s in 
 DEADLINE_GUESTS = 600             # graceful guest shutdown cap
 DEADLINE_HOST = 900               # host shutdown cap before refusing to cut power
 POWER_OFF_DELAY = 300             # 2 min all-down confirm + 3 min fixed wait
+SOCKET_UNREADABLE_CAP = 1800      # socket unavailable/unknown at power off: wait, then fail
 PBS_VM_START_GRACE = 120          # let onboot start the PBS VM before the engine does
 OFF_PHASES = ("off", "starting", "ready", "backup_running", "pbs_draining")
 SET_KEYS = ("phase", "run_id", "upid", "pbs_upid", "gw_run_id", "failure",
@@ -589,9 +590,27 @@ def do_host(st):
 
 def do_power_off(st):
     sw = st.get("switch", "unknown")
-    if sw in ("off", "unavailable", "unknown"):
-        finish_cycle(st, "cycle complete; socket off (state=%s)" % sw)
+    if sw == "off":
+        finish_cycle(st, "cycle complete; socket off")
         return
+    marker = st["marker"]
+    if sw != "on":
+        # An unreadable socket (HA or Matter restart, Wi-Fi drop) is not proof
+        # of power off: keep waiting for a real state, and fail loudly if it
+        # never returns.
+        now = int(datetime.now().timestamp())
+        if not marker.get("socket_unreadable_since"):
+            marker["socket_unreadable_since"] = now
+            OUT.marker(marker)
+        waited = now - marker["socket_unreadable_since"]
+        if waited >= SOCKET_UNREADABLE_CAP:
+            fail(st, "socket state %s for %ds at power off; power state unknown" % (sw, waited))
+            return
+        OUT.status("power_off_wait: socket state %s for %ds; waiting to confirm off"
+                   % (sw, waited))
+        return
+    if marker.pop("socket_unreadable_since", None) is not None:
+        OUT.marker(marker)
     OUT.set["switch_turn_off"] = "1"
     OUT.status("power_off_wait: socket turn_off requested (state=%s)" % sw)
 

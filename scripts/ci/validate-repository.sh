@@ -179,6 +179,8 @@ fi
 # against the HA engine's PBS_VMID (the PR #320 failure mode).
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/t7910-engine-contract-test.py"
 echo "t7910_engine_contract_status=passed"
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/t7910-engine-power-off-test.py"
+echo "t7910_engine_power_off_status=passed"
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/ha-t7910-sync-test.py"
 echo "ha_t7910_sync_status=passed"
 
