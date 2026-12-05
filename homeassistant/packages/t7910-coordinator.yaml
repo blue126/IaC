@@ -1,0 +1,266 @@
+# WILL-62: T7910 state machine automations.
+# The per-minute tick (and HA start) drives the persistent state machine:
+# shell_command passes the current helper states as engine arguments, and the
+# automation applies the engine's JSON output back to the helpers. The
+# keep-on reminder and its notification actions are separate.
+
+automation:
+  - id: t7910_state_machine
+    alias: T7910 state machine tick
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/1"
+    action:
+      - service: shell_command.t7910_advance
+        response_variable: engine_result
+      - variables:
+          engine_out: >-
+            {{ (engine_result.get('stdout', '') if engine_result is mapping else '')
+               | from_json if (engine_result is mapping
+                               and engine_result.get('stdout', '')) else {} }}
+      - choose:
+          - conditions: >-
+              {{ engine_result is not mapping
+                 or engine_result.get('returncode', 1) != 0 }}
+            sequence:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: >-
+                    engine error rc={{ engine_result.get('returncode', 'n/a') if engine_result is mapping else 'n/a' }}
+                    {{ engine_out.get('error', '') if engine_out is mapping else '' }};
+                    see /config/t7910-power/engine.log
+        default:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ states('input_text.t7910_status').startswith('engine error')
+                     and 'status' not in (engine_out.get('set', {}) if engine_out is mapping else {}) }}
+            then:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: engine recovered
+          - repeat:
+              for_each: "{{ (engine_out.get('set', {}) if engine_out is mapping else {}).keys() | list }}"
+              sequence:
+                - choose:
+                    - conditions: "{{ repeat.item == 'phase' }}"
+                      sequence:
+                        - service: input_select.select_option
+                          target:
+                            entity_id: input_select.t7910_phase
+                          data:
+                            option: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: >-
+                        {{ repeat.item in ['run_id', 'upid', 'pbs_upid',
+                           'gw_run_id', 'failure', 'status', 'request',
+                           'pbs_stage', 'marker'] }}
+                      sequence:
+                        - service: input_text.set_value
+                          target:
+                            entity_id: "input_text.t7910_{{ repeat.item }}"
+                          data:
+                            value: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: "{{ repeat.item == 'deadline' }}"
+                      sequence:
+                        - service: input_datetime.set_datetime
+                          target:
+                            entity_id: input_datetime.t7910_deadline
+                          data:
+                            datetime: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: "{{ repeat.item == 'notify_title' }}"
+                      sequence:
+                        - service: notify.mobile_app_willde_iphone_13
+                          continue_on_error: true
+                          data:
+                            title: "{{ engine_out.set['notify_title'] }}"
+                            message: "{{ engine_out.set['notify_message'] }}"
+                        - service: persistent_notification.create
+                          data:
+                            title: "{{ engine_out.set['notify_title'] }}"
+                            message: "{{ engine_out.set['notify_message'] }}"
+                            notification_id: t7910
+                    - conditions: "{{ repeat.item == 'switch_turn_on' }}"
+                      sequence:
+                        - service: switch.turn_on
+                          target:
+                            entity_id: switch.study_room_tapo_p110m
+                    - conditions: "{{ repeat.item == 'switch_turn_off' }}"
+                      sequence:
+                        - service: switch.turn_off
+                          target:
+                            entity_id: switch.study_room_tapo_p110m
+
+  - id: t7910_state_machine_on_start
+    alias: T7910 state machine resume on HA start
+    mode: single
+    trigger:
+      - platform: homeassistant
+        event: start
+    action:
+      - service: shell_command.t7910_advance
+        response_variable: engine_result
+      - variables:
+          engine_out: >-
+            {{ (engine_result.get('stdout', '') if engine_result is mapping else '')
+               | from_json if (engine_result is mapping
+                               and engine_result.get('stdout', '')) else {} }}
+      - choose:
+          - conditions: >-
+              {{ engine_result is not mapping
+                 or engine_result.get('returncode', 1) != 0 }}
+            sequence:
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: >-
+                    engine error rc={{ engine_result.get('returncode', 'n/a') if engine_result is mapping else 'n/a' }}
+                    on startup; see /config/t7910-power/engine.log
+        default:
+          - repeat:
+              for_each: "{{ (engine_out.get('set', {}) if engine_out is mapping else {}).keys() | list }}"
+              sequence:
+                - choose:
+                    - conditions: "{{ repeat.item == 'phase' }}"
+                      sequence:
+                        - service: input_select.select_option
+                          target:
+                            entity_id: input_select.t7910_phase
+                          data:
+                            option: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: >-
+                        {{ repeat.item in ['run_id', 'upid', 'pbs_upid',
+                           'gw_run_id', 'failure', 'status', 'request',
+                           'pbs_stage', 'marker'] }}
+                      sequence:
+                        - service: input_text.set_value
+                          target:
+                            entity_id: "input_text.t7910_{{ repeat.item }}"
+                          data:
+                            value: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: "{{ repeat.item == 'deadline' }}"
+                      sequence:
+                        - service: input_datetime.set_datetime
+                          target:
+                            entity_id: input_datetime.t7910_deadline
+                          data:
+                            datetime: "{{ engine_out.set[repeat.item] }}"
+                    - conditions: "{{ repeat.item == 'notify_title' }}"
+                      sequence:
+                        - service: notify.mobile_app_willde_iphone_13
+                          continue_on_error: true
+                          data:
+                            title: "{{ engine_out.set['notify_title'] }}"
+                            message: "{{ engine_out.set['notify_message'] }}"
+                        - service: persistent_notification.create
+                          data:
+                            title: "{{ engine_out.set['notify_title'] }}"
+                            message: "{{ engine_out.set['notify_message'] }}"
+                            notification_id: t7910
+                    - conditions: "{{ repeat.item == 'switch_turn_on' }}"
+                      sequence:
+                        - service: switch.turn_on
+                          target:
+                            entity_id: switch.study_room_tapo_p110m
+                    - conditions: "{{ repeat.item == 'switch_turn_off' }}"
+                      sequence:
+                        - service: switch.turn_off
+                          target:
+                            entity_id: switch.study_room_tapo_p110m
+
+# WILL-63: scheduled cutover. Replaces the PVE job's 00:00 schedule (job
+# 69f0f583-9878-40b2-bd3a-ee6253ef0842 is now enabled 0 and used only as a
+# parameter source). Wed+Sat 23:45 the scheduler requests a normal start.
+# The cycle preserves the host's power state at trigger time: a host found
+# running is marked keep_on (backup only, no power-off); a host found off is
+# powered on for the backup and powered off again at the end. Socket off means
+# host off, so the switch state is checked together with the reachability
+# sensor and an unavailable sensor cannot leave a cold host running.
+# A failed previous cycle does not block the schedule: the scheduled request
+# replaces it. The run is skipped, with an alert, only while a cycle or a task
+# left by the failed cycle is really running (the engine checks the latter).
+
+  - id: t7910_scheduled_start
+    alias: T7910 scheduled start (Wed Sat 23:45)
+    mode: single
+    trigger:
+      - platform: time
+        at: "23:45:00"
+    condition:
+      - condition: template
+        value_template: "{{ now().weekday() in (2, 5) }}"
+    action:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: input_select.t7910_phase
+                state:
+                  - "off"
+                  - failed
+            sequence:
+              - service: "{{ 'input_boolean.turn_on' if (states('switch.study_room_tapo_p110m') == 'on' or states('binary_sensor.t7910_ssh') == 'on') else 'input_boolean.turn_off' }}"
+                target:
+                  entity_id: input_boolean.t7910_keep_on
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_request
+                data:
+                  value: scheduled
+              - service: input_text.set_value
+                target:
+                  entity_id: input_text.t7910_status
+                data:
+                  value: "scheduled trigger (Wed/Sat 23:45): start requested"
+              - service: automation.trigger
+                target:
+                  entity_id: automation.t7910_state_machine_tick
+        default:
+          - service: input_text.set_value
+            target:
+              entity_id: input_text.t7910_status
+            data:
+              value: >-
+                scheduled trigger skipped: phase={{ states('input_select.t7910_phase') }}
+          - service: notify.mobile_app_willde_iphone_13
+            continue_on_error: true
+            data:
+              title: T7910 定时备份已跳过
+              message: >-
+                另一轮仍在运行（phase={{ states('input_select.t7910_phase') }}），本次定时备份未启动。
+          - service: persistent_notification.create
+            data:
+              title: T7910 定时备份已跳过
+              message: >-
+                另一轮仍在运行（phase={{ states('input_select.t7910_phase') }}），本次定时备份未启动。
+              notification_id: t7910_skipped
+
+# Every failing tick rewrites the same engine-error status, so the template
+# stays true and this fires once after five minutes of consecutive errors.
+  - id: t7910_engine_error_alert
+    alias: T7910 engine error alert
+    mode: single
+    trigger:
+      - platform: template
+        value_template: >-
+          {{ states('input_text.t7910_status').startswith('engine error') }}
+        for: "00:05:00"
+    action:
+      - service: notify.mobile_app_willde_iphone_13
+        continue_on_error: true
+        data:
+          title: T7910 引擎连续报错
+          message: >-
+            已连续报错 5 分钟（phase={{ states('input_select.t7910_phase') }}）：
+            {{ states('input_text.t7910_status') }}
+      - service: persistent_notification.create
+        data:
+          title: T7910 引擎连续报错
+          message: >-
+            已连续报错 5 分钟（phase={{ states('input_select.t7910_phase') }}）：
+            {{ states('input_text.t7910_status') }}
+          notification_id: t7910_engine_error

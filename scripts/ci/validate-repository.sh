@@ -175,6 +175,13 @@ else
   echo "python_status=not_applicable reason=no_python_changes"
 fi
 
+# Always run: a change to terraform/proxmox/pbs.tf alone must still be checked
+# against the HA engine's PBS_VMID (the PR #320 failure mode).
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/t7910-engine-contract-test.py"
+echo "t7910_engine_contract_status=passed"
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/ha-t7910-sync-test.py"
+echo "ha_t7910_sync_status=passed"
+
 if [[ "${governance_sensitive}" == true ]]; then
   echo "governance_status=human_required enforcement=shadow"
   echo "::warning title=Human review required::This PR changes governance-sensitive files; Phase 1 remains shadow-only."
