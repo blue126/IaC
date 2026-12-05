@@ -33,3 +33,4 @@ Verify: 让测试员工到期并断开，给它打 `no_expiry`，一个 timer �
 - Decision: 2026-11-07 用户决定修代码，不保留“打标前先续费”的例外。
 - 完成后请架构师删除 AD-8 的这条例外，并在 `deferred-work.md` 追加 `retired:` 记录。
 - 上线和本 story 的实施要另行授权。
+- Done: 2026-12-05 已在 remotecc 修复并上线。

@@ -33,3 +33,4 @@ Verify: 在控制台改测试员工的 `paid_through` 或 `no_expiry`，不手�
 - Decision: 2026-11-07 John 按 WILL-117 的 D4 开票，`story-no-expiry-clears-expired` 的 Verify 依赖它。
 - 完成后请架构师删除 AD-8 里“落地前手动运行 `wsctl expiry`”的说明。
 - 实施和上线要另行授权。
+- Done: 2026-12-05 已在 remotecc 修复并上线。
