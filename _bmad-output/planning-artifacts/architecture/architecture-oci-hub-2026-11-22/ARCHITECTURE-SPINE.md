@@ -90,7 +90,7 @@ flowchart LR
 
 - **Binds:** `terraform/oci`、OCI Hub 启动卷、`endpoint`、`wsctl`
 - **Prevents:** 给执行器加 OCI 凭据；恢复时才发现 IP 变了没有预案；恢复后账本和 D1 不一致
-- **Rule:** OCI Hub 整机丢失靠启动卷备份恢复，从零重建是备用。Terraform 自定义备份策略，每周一次，保留期 4 周，留在 5 份免费额度内，手动备份也计入。策略实际分配失败时改用定时任务调 OCI API，并自己清理旧备份，运行位置由 story 定，不放执行器（AD-15 不变）。恢复优先在同一实例上替换启动卷以保留临时 IP。同机的 Anki、unified-proxy、BookOrbit 会一起回退，恢复前确认它们空闲。恢复前用 `terraform/oci` 的隔离开关关闭 WireGuard 入站，防止备份里的旧身份重新生效，隔离期间 NSG 只经这个开关变更。恢复后先确认备份里的服务版本和配置兼容，按 AD-27 的顺序升级。恢复后推送 `paid_through` 快照（AD-12），用新命令按 D1 双向对账：补登记备份之后开户的员工，清掉备份之后退役或改址的身份。全部通过才解除隔离，任一步失败就保持。备份之后的月用量、采样基线和 Portal 人工原因会回退，这是接受的数据损失，恢复报告要列出。Hub 实例设 `prevent_destroy`，`ignore_changes` 加 `source_details`。公网 IP 保持临时 IP，变更时按 `docs/deployment/oci-hub-ip-change.md` 处理。上线前置：演练替换启动卷后 IP 不变、`terraform plan` 无漂移、备份策略绑定仍有效。新实例恢复分支在“全量切换 endpoint” story 完成前受阻
+- **Rule:** OCI Hub 整机丢失靠启动卷备份恢复，从零重建是备用。Terraform 自定义备份策略，每周一次，保留期 4 周，留在 5 份免费额度内，手动备份也计入。策略实际分配失败时改用定时任务调 OCI API，并自己清理旧备份，运行位置由 story 定，不放执行器（AD-15 不变）。恢复优先在同一实例上替换启动卷以保留临时 IP。同机的 Anki、unified-proxy、BookOrbit 会一起回退，恢复前确认它们空闲。恢复前用 `terraform/oci` 的隔离开关关闭 WireGuard 入站，防止备份里的旧身份重新生效，隔离期间 NSG 只经这个开关变更。恢复后先确认备份里的服务版本和配置兼容，按 AD-27 的顺序升级。恢复后 OCI timer 用只读令牌从网站拉取 `paid_through` 快照（AD-12），按 D1 双向对账，执行器不推送、不持 OCI 凭据。对账补登记备份之后开户的员工，清掉备份之后退役或改址的身份。全部通过才解除隔离，任一步失败就保持。备份之后的月用量、采样基线和 Portal 人工原因会回退，这是接受的数据损失，恢复报告要列出。Hub 实例设 `prevent_destroy`，`ignore_changes` 加 `source_details`。公网 IP 保持临时 IP，变更时按 `docs/deployment/oci-hub-ip-change.md` 处理。上线前置：演练替换启动卷后 IP 不变、`terraform plan` 无漂移、备份策略绑定仍有效。新实例恢复分支在“全量切换 endpoint” story 完成前受阻
 
 ## 与私有 spine 的接口
 
@@ -99,7 +99,7 @@ flowchart LR
 | 配对接口响应 `{"schema":1,"generation":N,"pairs":[{"device":"<设备隧道 IPv4>","workspace":"<VM overlay IPv4>"}]}` | 私有 AD-13 | `firewall.py pairs` 的输入（AD-27） |
 | 运行时生成的 Terraform `-var-file` | 私有 AD-28 | `terraform/remotecc` 的输入；读取失败不能当成空清单 |
 | `wsctl` 运行锁 | 私有 AD-33 | 部署钩子在检出期间持有（AD-30）；SDN 预检靠它串行（AD-29） |
-| `paid_through` 快照 | 私有 AD-12 | Hub 恢复后重新推送（AD-32） |
+| `paid_through` 快照 | 私有 AD-12 | Hub 恢复后由 OCI timer 用只读令牌从网站拉取（AD-32） |
 | 执行器不持 OCI 凭据 | 私有 AD-15 | 备份任务不放执行器（AD-32） |
 
 ## Consistency Conventions
@@ -133,7 +133,7 @@ ansible/roles/           # oci-hub、oci-hub-pve、执行器 VM 角色
 | 1 | 确认同机服务空闲，打开隔离开关，恢复启动卷，优先同一实例替换；不能替换就走 IP 预案（受阻，见 AD-32） | Terraform 建实例和网络，按 IP 预案改地址 |
 | 2 | `terraform plan` 确认无漂移，核对备份策略绑定 | `deploy-oci-hub.yml --skip-tags verify` |
 | 3 | `oci-hub-release` 确认服务版本兼容，再跑 `oci-hub` role（AD-31 落地后才能重跑） | `wsctl oci-hub-release --new-hub` |
-| 4 | 推送 `paid_through` 快照，按 D1 双向对账 | `wsctl` 从 D1 重新登记全部身份，推送快照 |
+| 4 | OCI timer 拉取 `paid_through` 快照，按 D1 双向对账 | `wsctl` 从 D1 重新登记全部身份；快照由 OCI timer 拉取，执行器不推送 |
 | 5 | `wireguardusrmgr.py` 从 D1 填入 nft set，解除隔离 | `deploy-oci-hub.yml --tags verify` |
 
 ## Deferred
