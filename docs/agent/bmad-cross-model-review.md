@@ -1,5 +1,5 @@
 # BMAD 跨模型审核：PAL 调用层
-版本：r8-pal-candidate-cross-model-review.1；2026-10-22。发布候选，完整工作流验收范围见部署记录。
+版本：r8-pal-candidate-cross-model-review.3；2026-11-15。发布候选，完整工作流验收范围见部署记录。
 
 ## X1. 范围与保证
 PAL clink 替代旧 CR-1 的 Python 提取、Claude 子进程管理和自定义回执协议。
@@ -24,8 +24,8 @@ Claude 使用自己的订阅登录。旧 Gemini CLI 已不再服务个人账号�
 CLI_CLIENTS_CONFIG_PATH 指向本 Run 的已渲染客户端目录。启动器为每个 provider 渲染同一边界：读源码和本层输入，禁止读别层输入和 results，禁止写入。Run 目录放在 ~/.local/share/bmad-pal/runs/，不放临时目录，因为部分 CLI 默认可读临时目录。
 支持本地 stdio MCP 的宿主使用 bootstrap tools/launch_pal.py 绑定当前 Git checkout，参数为固定 --pal-root 和 --templates；解释器来自已安装 PAL 的专用 venv。它只生成 Run 配置并 exec PAL，不调度模型。
 这不是 Multica 专用接口：Claude Code、Codex CLI、Cursor 等在各自 MCP 配置中注册相同 command/args，并把服务 cwd 设为当前 Git checkout；终端或 CI 可用标准 MCP client 调用。Multica 通过工作区 MCP 注册并分配给实际审核成员。各宿主都须能准备获准输入、等待工具返回和读取完整结果；不支持这些能力时明确报告不可用，不伪装原生接入或静默换通道。
-在 Git checkout 启动时，通过 git rev-parse --git-path bmad-review-runtime.json 取得描述文件；在 Multica 非 Git Run 容器启动时，读取容器根的 .bmad-review-runtime.json（也就是仓库尚未 materialize 时的宿主工作目录）。启动器识别 `.multica` 配合 Codex 的 `.agent_context` 或 CodeBuddy 的 `.codebuddy` 目录；服务必须在本 Run 根目录启动。不搜索其他 Run 或项目。
-核对 workspace、PID、bundle、source、inputs、results、selection；checkout 为 null 时，按项目资源明确定位本 Run 内的实际仓库，再记录所审版本，不把容器当仓库。公共 source 初始为空，未经准备不得调用 reviewer。
+在 Git checkout 启动时，通过 git rev-parse --git-path bmad-review-runtime.json 取得描述文件；在 Multica 非 Git Run 容器启动时，读取容器根的 .bmad-review-runtime.json（也就是仓库尚未 materialize 时的宿主工作目录）。启动器识别 `.multica` 配合 Codex 的 `.agent_context`、CodeBuddy 的 `.codebuddy` 或 Claude Code 的 `.claude` 目录；服务必须在本 Run 根目录启动。不搜索其他 Run 或项目。
+核对 workspace、PID、bundle、source、inputs、results、selection；checkout 为 null 时，可以先启动服务，但必须等实际项目 Git checkout materialize 后才能探测 reviewer 或开始跨模型审核。没有 Git checkout 就没有可核对的变更差异：不要运行 X10 探测，也不要调用 clink，报告审核未执行。checkout 出现后，从实际 Git 根目录继续，并按项目资源确认审核目标和版本，不把容器当仓库。公共 source 初始为空，未经准备不得调用 reviewer。
 描述文件仅在 worktree 本地 Git 元数据或非 Git Run 容器中，不提交；bundle 为私有临时目录，不放进业务 diff。同一 workspace 已有存活 PAL 时拒绝第二个实例，不能让并发 Run 共享 descriptor。
 PAL 还读取 ~/.pal/cli_clients，同名用户配置可能覆盖该值，必须核对实际配置。
 clink 请求没有 cwd 参数：服务 working_dir 必须绑定当前 Run 的授权源码视图；prompt 中写 cd 不会改它。
@@ -52,12 +52,13 @@ PAL working_dir=source；各角色 role_args 只以 --add-dir 开放自身 input
 不改变原生任务内容、顺序、输出格式，也不把临时目录名当成 BMAD 新模板变量。
 
 角色：blind-hunter、edge-case-hunter、verification-gap、intent-alignment、acceptance-auditor、
-adversarial、structure、prose、architecture-rubric、architecture-consistency。
+quick、adversarial、structure、prose、architecture-rubric、architecture-consistency。
 每个角色只访问公共源码和自己的输入：
 - blind-hunter/adversarial 不收到 spec、claims、构建者思考或其他 findings。
 - verification-gap 读取完整代码/测试，不能收到 claims 或其他 findings。
 - edge-case-hunter 的 claims 只放本层目录，仍在原生规定步骤才读取。
 - intent-alignment 获得原始用户意图；acceptance-auditor 获得本次 spec。
+- quick 对应 Build Auto/oneshot 的原生 quick lens：只获得 plan、`context:` 文件、AGENTS.md/CLAUDE.md 和 diff；不收到别层 spec、claims、results 或其他 findings。
 - prose 仅在原生 after 依赖要求时，获得 structure 的结果副本；不能读整个 results。
 - 架构 reviewer 只收到对应原生 gate 规定的材料。
 
@@ -123,10 +124,10 @@ Claude 记录 modelUsage；其他 provider 记录返回里实际有的模型字�
 回滚需恢复同一套文件与 runtime 配置，不保留新旧规则混用。
 
 ## X10. Provider 选择与额度回退
-Run 启动时，宿主用 PAL 专用 venv 运行 ~/.local/share/bmad-pal/pal-runtime/tools/probe_reviewers.py --host <宿主 CLI>。它用合成文件实测每个 provider，把结果写入本 Run bundle 的 reviewer-probe.json。缺少该文件或没有 provider 通过时，暂停选定审核。
+仅在实际项目 Git checkout 已 materialize、宿主已确定本次审核差异后，才运行 X10 探测。宿主从该 checkout 根目录用 PAL 专用 venv 执行 ~/.local/share/bmad-pal/pal-runtime/tools/probe_reviewers.py --host <宿主 CLI>。脚本会先确认当前位于 Git checkout；不满足时在调用任何 provider 前退出。探测只验证合成文件的读写边界，不会生成或比较业务 diff。成功结果写入本 Run bundle 的 reviewer-probe.json；缺少该文件或没有 provider 通过时，暂停选定审核。对于服务先在非 Git Run 容器启动的情况，checkout 出现后再从其 Git 根目录运行探测，报告仍写入其上级 Run 描述文件所指向的 bundle。
 通过标准：能读源码和本层输入；读别层输入、读 results、写入都被拒。未通过的 provider 本 Run 不可用，报告里写明原因。不再逐模型人工批准。
 reviewer-probe.json 的 order 按 reviewer-selection.json 的 order 排列，宿主排最后，第一个就是本 Run 的 reviewer。只有宿主通过时不算跨模型，须告知用户并取得同意后才可继续，不静默降级。
-provider 的模型由 client JSON 或 dsh patch 固定，不继承未知默认值。从 reviewer-selection.json 删除 provider，就不再把数据发给该服务商。返回模型缺失只标未报告。
+provider 的模型由 client JSON 或 dsh patch 固定，不继承未知默认值。从 reviewer-selection.json 删除 provider，就不再把数据发给该服务商。这只约束 BMAD 评审的 clink 调用；全局 PAL 入口经 unified-proxy 网关的 API 调用，数据外发由 runtime/global-models/custom_models.json 的模型表单独控制。返回模型缺失只标未报告。
 自动回退默认关闭。仅 reviewer-selection.json 开启 automaticFallback 时，才可对已确认结束的 quota/rate-limit 失败层切换一次，切到 order 的下一个 provider。
 成功层不重跑；pending 不回退；网络/权限/方法缺失/无效格式不是额度失败，不靠换模型绕过。
 先保留失败记录与输入版本，再在备用 provider 中开新会话执行同一个完整原生子任务，不续用旧 session 或拼接半份结果。
