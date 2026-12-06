@@ -24,7 +24,7 @@
 - 以stdin提供临期阈值或缺失公有材料的独立配置，三台实际checker均返回失败；没有改动正式配置、证书或内核规则，也没有模拟生产规则被清空。
 - 前后11项既有服务的状态／PID／重启计数一致，三台stateless规则集摘要一致。
 
-私有回执在主检出的`remotecc/hapi-data/operations/20261031-health/`，包括`deploy.log`、`idempotency.log`、`live-before.json`、`live-after.json`、`live-acceptance.json`和`live-timer-observation.json`。初次验收脚本未处理systemctl重复输出的`TimersMonotonic`属性，修正收集器后确认实际配置正确；部署代码与批准摘要始终未变。
+私有回执包括`deploy.log`、`idempotency.log`、`live-before.json`、`live-after.json`、`live-acceptance.json`和`live-timer-observation.json`。初次验收脚本未处理systemctl重复输出的`TimersMonotonic`属性，修正收集器后确认实际配置正确；部署代码与批准摘要始终未变。
 
 首次只读巡检验收未等待完整一小时重复运行，也未执行生产重启；该阶段没有新增外部通知、自动规则恢复或自动证书续期，失败留在systemd和journal，当时30秒规则检测仍存在窗口。该阶段最早证书／CRL到期日为2027-01-28；后续已完成[自动续期与分发](2026-10-31-hapi-pki-rollout.md)，该旧日期不再描述续期后的材料。
 

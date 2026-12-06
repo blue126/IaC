@@ -22,7 +22,7 @@ flowchart LR
 
 本轮验证现有bridge上的端口隔离，不能记作VLAN／VNet验收。VLAN后端保留为未实测的独立路径，不以其Sandbox缺能力阻塞本次真实端口测试。
 
-两台VM均为2vCPU、2048MiB、20GiB，使用pve2-ssd，从9000基础模板完整克隆；不使用9001员工业务bootstrap。初次保持停止、禁用自动开机并启用删除保护，VM外规则和启动门禁先就绪，再启动。具体分配、状态、凭据运行通道、计划及回执保存在独立的`remotecc/hapi-data/`任务目录，不加入WireGuard roster或旧state。
+两台VM均为2vCPU、2048MiB、20GiB，使用pve2-ssd，从9000基础模板完整克隆；不使用9001员工业务bootstrap。初次保持停止、禁用自动开机并启用删除保护，VM外规则和启动门禁先就绪，再启动。具体分配、状态、凭据运行通道、计划及回执保存在独立的`hapi-data/`任务目录，不加入WireGuard roster或旧state。
 
 资源核对包含PVE来宾／宿主地址、MAC、VMID、DHCP范围及静态保留、NetBox地址查询和路由器邻居探测。两地址位于动态池之外，无已发现分配；创建前再次检查。PVE API读取、NetBox读取及SSH主机公钥校验与部署分别记录；没有写入IPAM或借用旧员工秘密。
 

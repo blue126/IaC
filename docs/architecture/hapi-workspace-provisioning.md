@@ -2,7 +2,7 @@
 
 > **当前状态（2026-11-04）。** HAPI 已随开户默认开通，8 台员工 VM 均已启用：`wsctl provision` 安装 `hapi` role，`wsctl hapi-sync` 维护 VM500、PVE 9443 放行和 Cloudflare Access，以 D1 `employees` 表为准。操作见私有手册 3.15。本文其余内容是历史设计。
 
-> **阅读顺序（2026-11-02）。** 当前服务拓扑和维护见[统一入口](../guides/hapi-unified-entry.md)与[内部HTTP运维](../guides/hapi-internal-http.md)；内部PKI已退役，[PKI生命周期](../guides/hapi-pki-lifecycle.md)仅供历史追溯。员工操作以执行器wsctl约定（私有 remotecc 仓库 `remotecc/docs/oci-hub-provision.md`）为准。下文原独立申请／台账／执行器契约仅供历史追溯，不代表统一HAPI开户已经完成或应创建另一台VM。
+> **阅读顺序（2026-11-02）。** 当前服务拓扑和维护见[统一入口](../guides/hapi-unified-entry.md)与[内部HTTP运维](../guides/hapi-internal-http.md)；内部PKI已退役，[PKI生命周期](../guides/hapi-pki-lifecycle.md)仅供历史追溯。员工操作以执行器wsctl约定（私有 remotecc 仓库的员工开户与管理文档）为准。下文原独立申请／台账／执行器契约仅供历史追溯，不代表统一HAPI开户已经完成或应创建另一台VM。
 
 > **独立开户方案已撤回（2026-10-31）。** 用户将重新设计 provisioning。HAPI 与 WireGuard 是同一员工 VM 的两种接入方式；本文关于独立 VM 开户、独立资源台账／state 和独立执行器的内容仅作历史设计，不再作为可执行开户契约。现有 VM500 单 Hub、统一入口、Runner 与 Claude 登录引导继续保留。本次不实现新的统一 provisioning，也不迁移或删除任何 VM、凭据和运行数据。
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | 员工接入 | 浏览器、Cloudflare Access／Tunnel | WireGuard，含 existing／oci-hub |
 | 管理入口 | 本任务工作树已有独立基础设施候选入口；完整开户未实现 | 原 `remotecc/employee-admin/onboard.sh` |
-| 私有源码／运行数据 | 主checkout的独立`remotecc/hapi-admin/`／`remotecc/hapi-data/`，绑定专用Sandbox | 原 employee-admin／employee-data |
+| 私有源码／运行数据 | 独立私有源码与运行数据，绑定专用Sandbox | 原 employee-admin／employee-data |
 | 台账与恢复 | HAPI 独立登记、计划、检查点、回执 | 原工作区／设备登记与检查点 |
 | 员工交付 | 统一网址及网页登录说明 | 原设备接入包和 bootstrap 说明 |
 | 凭据边界 | （2026-11-04 更新）HapiWorkspace项目已删除；员工HAPI令牌在BWS `remotecc` 项目各工作区记录的 `hapi_token`，共享Hub重建材料同在该项目 | 原EmployeeWorkspace已按用户指定退役；OCI-Hub项目保持独立 |
@@ -245,8 +245,8 @@ VM502现有`employee-login-guide`把引导页面、API、调用本机`workspace-
 拟定 HAPI 私有布局：
 
 ```text
-remotecc/hapi-admin/       # 独立私有源码，待实现
-remotecc/hapi-data/
+hapi-admin/       # 独立私有源码，待实现
+hapi-data/
   requests/               # 私有申请
   plans/                  # 精确计划与非秘密摘要
   runs/                   # 操作意图、检查点、资源ID、验证和通知回执
@@ -306,7 +306,7 @@ remotecc/hapi-data/
 ## 来源
 
 - [当前单人 HAPI 试点](../guides/employee-hapi-pilot.md)
-- RemoteCC 私有源码与数据边界（私有 remotecc 仓库 `remotecc/docs/remotecc-layout.md`）
+- RemoteCC 私有源码与数据边界（私有 remotecc 仓库的布局说明）
 - [HAPI v0.33.2 namespace](https://github.com/tiann/hapi/blob/v0.33.2/docs/guide/namespace.md)
 - [HAPI v0.33.2 认证接口](https://github.com/tiann/hapi/blob/v0.33.2/hub/src/web/routes/auth.ts)
 - [Cloudflare Access JWT 验证](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)

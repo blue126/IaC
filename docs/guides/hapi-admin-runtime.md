@@ -2,12 +2,12 @@
 
 > **独立开户已撤回（2026-10-31）。** 以下为早期运行绑定及历史说明，不再作为实际HAPI开户步骤。源码、服务运维材料与运行数据保留；等待用户重新设计provisioning，不据旧入口创建或认领VM。
 
-早期HAPI私有原型曾存放在主检出的`~/Projects/IaC/remotecc/hapi-admin/`，运行数据在同级`hapi-data/`。独立原型及其绑定Sandbox现已清理，运行数据、凭据和验收证据继续保留且不入Git。以下原型命令与绑定描述仅为历史记录，不能直接执行。
+早期HAPI私有原型曾存放在独立的`hapi-admin/`，运行数据在同级`hapi-data/`。独立原型及其绑定Sandbox现已清理，运行数据、凭据和验收证据继续保留且不入Git。以下原型命令与绑定描述仅为历史记录，不能直接执行。
 
 历史上验证过的诊断入口（不作为现行开户步骤）：
 
 ```bash
-python3 ~/Projects/IaC/remotecc/hapi-admin/hapi-entry.py doctor
+python3 hapi-admin/hapi-entry.py doctor
 ```
 
 入口读取`hapi-data/admin-binding.json`，校验HAPI独立profile、固定源码／数据目录、IaC工作树和Sandbox。宿主只分发命令，Terraform／Ansible和台账操作在绑定Sandbox执行，不做双向复制／回收，因此同一SQLite台账和锁始终位于同一实际目录。源码挂载只读，运行数据挂载可写；不挂载WireGuard业务登记。
@@ -27,7 +27,7 @@ python3 ~/Projects/IaC/remotecc/hapi-admin/hapi-entry.py doctor
 - 原工作树的HAPI材料保留为迁移前材料，不继续建立第二份活动登记。
 - 主检出运行区的`storage-migration-20261031.json`记录原文件摘要及复制校验；源码／运行数据目录均为0700。
 - BWS仍是服务秘密权威来源。本机profile只调整token文件路径，保持token及秘密值不变；原profile另行保留。管理员token不交给VM500或员工VM。
-- 公开HAPI角色、测试与运维文档已于2026-11-01经[PR #201](https://github.com/blue126/IaC/pull/201)合入`main`；`hapi-admin`私有原型和运行材料仍不进入公开Git。历史绑定不能据此自动改指向或重新启用。当前员工操作约定见执行器上的wsctl流程（私有 remotecc 仓库 `remotecc/docs/oci-hub-provision.md`），不从旧独立HAPI原型恢复开户。
+- 公开HAPI角色、测试与运维文档已于2026-11-01经[PR #201](https://github.com/blue126/IaC/pull/201)合入`main`；`hapi-admin`私有原型和运行材料仍不进入公开Git。历史绑定不能据此自动改指向或重新启用。当前员工操作约定见执行器上的wsctl流程（私有 remotecc 仓库），不从旧独立HAPI原型恢复开户。
 
 5项绑定回归、17项基础设施执行器回归及正式`doctor`／挂载验证通过。上述不替代真实新增员工的完整开户验收。
 

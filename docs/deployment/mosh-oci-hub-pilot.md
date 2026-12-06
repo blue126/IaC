@@ -39,7 +39,7 @@ bash ./onboard.sh --profile oci-hub apply requests/alice-hub-mosh.json APPROVED_
 - public_vars 中显式绑定 employee_workspace_profile=existing、employee_workspace_user=employee、employee_workspace_id、employee_workspace_hub_parallel_access=true、oci_hub_mosh_target_host、oci_hub_mosh_employee_id、oci_hub_mosh_expected_hostname、oci_hub_mosh_attach_authorized=true。提供 VM Spoke overlay、设备 `/32` 列表、OCI endpoint 的 UDP 51825 和已核对的 Hub 公钥。
 - `oci_hub_workspace_devices` 是本次单设备的 address/ssh_public_key；它必须与新方案 BWS 设备 SSH 私钥派生的公钥一致。VM WG 公钥也必须与 BWS 私钥和登记请求一致。安装 Mosh/WireGuard 必须额外批准 `oci_hub_mosh_install_authorized=true`，默认只检查已安装运行时。
 
-配置仍采用既有 Hub 后端的预分配方式；不会根据一个邮箱自动猜测 VM、overlay、BWS 记录或主机身份。这里只说明字段契约，真实资料留在 `remotecc/employee-data/`。
+配置仍采用既有 Hub 后端的预分配方式；不会根据一个邮箱自动猜测 VM、overlay、BWS 记录或主机身份。这里只说明字段契约，真实资料留在私有运行数据中。
 
 ## 计划与应用行为
 
