@@ -48,7 +48,7 @@
 | 登录组件拆分 | `hapi-control-plane`集中页面、`claude-login-agent`员工VM角色 | 集中页面与noVNC静态资源；固定start／code／cancel／status及RFB接口，真实PTY与已有超时逻辑复用 |
 | VM502旧包装兼容 | `employee-browser-entry`及`employee-hapi`已有作用范围 | 保持硬限制和现有入口；提取公共代码只能通过明确源码集成变更，不能直接编辑侧聊工作树 |
 | 网络接入 | VM500当前Terraform所有者与实际防火墙所有者 | 先列精确接口／规则差异；测试VM不加入旧员工业务台账，旧规则兼容变更不等于复用旧开户流程 |
-| 私有登记契约 | 未来`remotecc/hapi-admin/`与`hapi-data/`接口说明 | 第一阶段仅受控测试登记快照及版本／校验和；不创建假执行器；后续自动化复用同一schema |
+| 私有登记契约 | 未来`hapi-admin/`与`hapi-data/`接口说明 | 第一阶段仅受控测试登记快照及版本／校验和；不创建假执行器；后续自动化复用同一schema |
 | 验证 | 拟定`tests/hapi-workspace/`及服务Verify任务 | 覆盖真实请求归属、跨身份攻击、撤销与恢复；不只检查静态资源200或镜像实现断言 |
 
 共享登录资源由控制面提供，HAPI应用资源在MVP中进入本人VM的服务代理，由锁定网页包提供页面、本人Hub提供API；不额外建设共享前端发布平台。先确认v0.33.2实际认证初始化、SSE及Socket.IO载体，再固定补丁和协议验收；当前文档中的JWT时长不能代替上游代码核验。

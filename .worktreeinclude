@@ -19,28 +19,6 @@ terraform/esxi/terraform.tfvars
 # Notion credentials read by scripts/sync_to_notion.py
 .env
 
-# RemoteCC administrator sources for worktree development.
-# List source files explicitly: do not copy employee-data, local settings,
-# credentials, checkpoints, bundles, caches, or the private repository's .git.
-# Codex skips source symlinks; create from the main checkout for real sources.
-# Copying code does not select its provisioning runtime or shared data binding.
-/remotecc/wsctl/*.py
-/remotecc/wsctl/*.sh
-/remotecc/wsctl/README.md
-/remotecc/wsctl/.gitignore
-/remotecc/wsctl/remotecc-layout.json
-/remotecc/wsctl/email-template.txt
-/remotecc/wsctl/bake-template.yml
-/remotecc/wsctl/release-template.yml
-/remotecc/wsctl/seal-template.yml
-/remotecc/wsctl/template-hostkey.yml
-/remotecc/wsctl/verify-template-clone.yml
-/remotecc/wsctl/ansible/**/*.yml
-/remotecc/wsctl/services/**/*.py
-/remotecc/wsctl/templates/**/*.html
-/remotecc/wsctl/examples/**/*.yml
-/remotecc/wsctl/template-build-source/*.tf
-
 # Deliberately not copied:
 #   terraform/*/.terraform/   provider binaries, ~66MB per environment.
 #                             Run `terraform init` in the worktree instead.

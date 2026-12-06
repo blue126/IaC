@@ -4,7 +4,7 @@
 
 ## Terraform 归属与销毁
 
-两台VM由原独立本地Terraform state管理，位于任务工作树的`remotecc/hapi-data/pve2-dual-20261030-5hxafyl5/terraform.tfstate`。state lineage为`f45bae48-38cd-478e-bc4b-331f2abe37b8`，销毁前原始serial为7；原始state和主检出副本摘要一致，受管资源仅有两个`module.workspace` VM。
+两台VM由原独立本地Terraform state管理，位于任务工作树的私有运行数据中。state lineage为`f45bae48-38cd-478e-bc4b-331f2abe37b8`，销毁前原始serial为7；原始state和主检出副本摘要一致，受管资源仅有两个`module.workspace` VM。
 
 | VMID | 名称 | 配置 | 结果 |
 |---|---|---|---|
@@ -33,6 +33,6 @@ Terraform返回`0 added, 0 changed, 2 destroyed`；同一lineage的最终serial�
 
 前后11项既有服务的状态、PID及重启计数一致；VM500／VM502各4项证书／CRL检查及定时器正常。关联清理重复执行，VM500和pve2均`changed=0`。私有执行器17项和绑定5项回归通过，包括默认不启用运行期巡检。
 
-回执、日志和完整元数据保存在主检出`remotecc/hapi-data/operations/20261031-qa-retirement/`；宿主侧归档分别在VM500的`/var/lib/hapi-qa-retirement-20261031/`和pve2的`/var/lib/hapi-network/retired-qa-20261031/`。没有Cloudflare变更或新员工发布。
+回执、日志和完整元数据保存在私有运行数据中；宿主侧归档分别在VM500的`/var/lib/hapi-qa-retirement-20261031/`和pve2的`/var/lib/hapi-network/retired-qa-20261031/`。没有Cloudflare变更或新员工发布。
 
 QA回收执行阶段没有同时创建Git提交或推送；公开实现及本记录随后已经[PR #201](https://github.com/blue126/IaC/pull/201)完整CI与审核后合入`main`。新员工完整交付及个人首次授权仍需在当前员工流程中独立验收，不能把QA回收当作已完成完整开户。
