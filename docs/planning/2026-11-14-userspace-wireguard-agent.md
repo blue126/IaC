@@ -1,6 +1,6 @@
 # 员工电脑改用用户态 WireGuard 代理：可行性评估
 
-状态：已被 2026-11-15 的锻造结论取代。纯用户态代理不采用，改为“特权守护进程 + TUI”的 remotecc 客户端，见 `_bmad-output/forge-userspace-wireguard-agent/forge-userspace-wireguard-agent.md`。本文保留作为原型实测记录。原状态：调研结论，待用户决定。日期：2026-11-14。依据：workspace-onboarding `main` 的 `057c809`（1.6.0）、IaC `origin/main` 的 `0a53f1e`、主检出下管理代码 `remotecc/wsctl/hub-bundle.py`（只读）、本机原型实测，以及第 9 节列出的外部资料（2026-11-14 查阅）。没有连生产 Hub，没有用真实设备包或员工密钥，没有改 workspace-onboarding。
+状态：已被 2026-11-15 的锻造结论取代。纯用户态代理不采用，改为“特权守护进程 + TUI”的 remotecc 客户端，见私有 `remotecc` 仓库的 `_bmad-output/initiative-remotecc-client/forge-userspace-wireguard-agent/forge-userspace-wireguard-agent.md`。本文保留作为原型实测记录。原状态：调研结论，待用户决定。日期：2026-11-14。依据：workspace-onboarding `main` 的 `057c809`（1.6.0）、IaC `origin/main` 的 `0a53f1e`、主检出下管理代码 `remotecc/wsctl/hub-bundle.py`（只读）、本机原型实测，以及第 9 节列出的外部资料（2026-11-14 查阅）。没有连生产 Hub，没有用真实设备包或员工密钥，没有改 workspace-onboarding。
 
 ## 1. 结论：有条件做
 
