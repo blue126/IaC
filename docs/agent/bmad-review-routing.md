@@ -1,5 +1,5 @@
 # BMAD 选择性跨模型审核路由
-版本：r8-pal-candidate。只替换执行通道，不改 Coordinator 派工。调用协议见 docs/agent/bmad-cross-model-review.md。
+版本：r8-pal-candidate-cross-model-review.3；2026-11-15。只替换执行通道，不改 Coordinator 派工。调用协议见 docs/agent/bmad-cross-model-review.md。
 
 ## R0. 选择表
 | 原生入口 | 路由 |
@@ -7,7 +7,7 @@
 | Architecture rubric walker / 架构一致性 adversarial | PAL 探测通过的 reviewer provider，分别使用 architecture-rubric / architecture-consistency |
 | Architecture 技术现实和版本核验 | 保留原生联网研究 |
 | Build review_layers / oneshot_review_layers | 默认原生；仅明确要求跨模型审核时走 PAL 对应角色 |
-| Build Auto 原生启用层 | PAL 同名角色；不新增层 |
+| Build Auto 原生启用层（含 quick） | PAL 同名角色（quick 层用 `quick`，不用 `default`）；不新增层 |
 | Code Review 原生启用层 | PAL 同名角色；acceptance-auditor 仍仅满足原生条件才调用 |
 | bmad-review 已选 lenses | PAL 同名角色；保留 applies_to、when、after |
 | QA / PRD、UX 独立 gate / TEA / 研究 | 不改变原生工具与模型 |
@@ -42,5 +42,6 @@ Code Review 的 no-spec/full、Build 的 opt-in/one-shot、Architecture 的选�
 属于服务配置，不由项目安装器自动写入全局目录。
 跨模型包与团队包须同步迁移引用和 manifest；不修改派工行为。
 ## R6. 多 provider
-选择与限额回退按核心文档 X10。候选为 Claude/Codex/agy/CodeBuddy/dsh，每个 Run 运行时探测，优先选和宿主不同的 provider。
+选择与限额回退按核心文档 X10。只有实际 Git checkout 和审核差异可用时才运行探测；无 Git checkout 时暂停跨模型审核。候选为 Claude/Codex/agy/CodeBuddy/dsh，探测后优先选和宿主不同的 provider。
 模型选择不会改变上述哪些 reviewer 要跨模型、何时执行或原生方法；也不改变 Coordinator 派工。
+全局 PAL 入口的 chat、consensus 和工作流工具的专家复核经 unified-proxy 网关走 API，不是 BMAD 跨模型评审，不能替代 R0 选中的审核，也不得在报告里写成“已跨模型审核”。
