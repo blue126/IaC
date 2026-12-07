@@ -26,7 +26,15 @@ resource "oci_core_instance" "oracle_cloud_ubuntu2404" {
     nsg_ids          = [oci_core_network_security_group.unified_proxy.id]
   }
 
+  # This instance is the OCI Hub (AD-32). A restore replaces its boot volume,
+  # which changes source_details. Ignoring source_details is what keeps a later
+  # apply from rebuilding the boot volume from the image or replacing the
+  # instance, either of which would discard the restore. prevent_destroy refuses
+  # plans that destroy this resource only while this block stays in the
+  # configuration: rename it only with a moved block, and never remove it
+  # without a removed block that sets destroy = false.
   lifecycle {
-    ignore_changes = [metadata, defined_tags, freeform_tags, create_vnic_details[0].defined_tags]
+    prevent_destroy = true
+    ignore_changes  = [metadata, defined_tags, freeform_tags, create_vnic_details[0].defined_tags, source_details]
   }
 }
