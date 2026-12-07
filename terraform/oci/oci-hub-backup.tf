@@ -13,7 +13,7 @@ resource "oci_core_volume_backup_policy" "oci_hub_weekly" {
     retention_seconds = 2419200 # 4 weeks
     offset_type       = "STRUCTURED"
     day_of_week       = "MONDAY"
-    hour_of_day       = 16 # 16:00 UTC is 02:00-03:00 Tuesday in Sydney
+    hour_of_day       = 12 # 12:00 UTC is 22:00-23:00 Monday in Sydney
     time_zone         = "UTC"
   }
 }
