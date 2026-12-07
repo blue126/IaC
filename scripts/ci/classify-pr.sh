@@ -136,7 +136,8 @@ while IFS= read -r -d '' changed_file; do
 
   case "${changed_file}" in
     scripts/oci-hub/* | ansible/roles/employee-workspace/* | ansible/roles/oci-hub-mosh/* | \
-      ansible/roles/oci-hub-spoke/* | tests/oci-hub/*)
+      ansible/roles/oci-hub-spoke/* | ansible/roles/oci-hub/* | ansible/roles/oci-hub-pve/* | \
+      ansible/vars/oci-hub-static-config.json | tests/oci-hub/*)
       suite_oci_hub=true
       ;;
   esac

@@ -1,0 +1,50 @@
+{
+  "endpoint": "159.13.46.201",
+  "workspace_defaults": {
+    "admin_public_keys": [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN+JoBz1i4/kUS3uX5y9h0CZzmx6UwUkSXNcaHqcPTok weierfu@Mac.willfan.me",
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK2AUJRuIl+Mgn0nBowPqdeVWuvu24IHPGIfLPVrcAvm ws-executor"
+    ],
+    "baseline_id": "employee-baseline-20261130-v1",
+    "bios": "seabios",
+    "bootstrap_file": "employee-snippets:snippets/employee-workspace-baked-bootstrap.yaml",
+    "cores": 2,
+    "defer_hook_binding": true,
+    "disk_size": "50G",
+    "dns_server": "1.1.1.1",
+    "hook_script_file_id": "employee-snippets:snippets/oci-hub-boundary.sh",
+    "memory": 8192,
+    "storage_pool": "pve2-ssd",
+    "template_name": "employee-workspace-baseline-20261130",
+    "machine": null,
+    "bootstrap_mode": "vendor"
+  },
+  "pve": {
+    "pve_address": "192.168.1.52",
+    "hook_directory": "/var/lib/employee-snippets/snippets",
+    "uplink": "vmbr0",
+    "aggregate": "10.236.0.0/16",
+    "protected": [
+      "159.13.46.201/32"
+    ],
+    "development_destinations": [
+      "0.0.0.0/0"
+    ],
+    "dns_servers": [
+      "1.1.1.1"
+    ],
+    "management_sources": [
+      "192.168.1.116/32"
+    ]
+  },
+  "hub": {
+    "uplink": "enp0s6",
+    "interfaces": {
+      "wg-users": "10.235.0.1/24",
+      "wg-workspaces": "10.234.0.1/24"
+    }
+  },
+  "hapi": {
+    "control_address": "192.168.1.140"
+  }
+}

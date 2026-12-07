@@ -164,6 +164,9 @@ ansible/roles/oci-hub-mosh/templates/sshd-mosh.conf.j2|employee-workspace,oci-hu
 ansible/roles/oci-hub-spoke/tasks/vpn.yml|oci-hub
 scripts/oci-hub/boundary.py|oci-hub,hapi-workspace
 tests/oci-hub/test-offline.py|oci-hub,hapi-workspace
+ansible/vars/oci-hub-static-config.json|oci-hub
+ansible/roles/oci-hub/tasks/main.yml|oci-hub
+ansible/roles/oci-hub-pve/tasks/main.yml|oci-hub
 ansible/roles/hapi/files/claude-login-agent.py|hapi-workspace
 ansible/roles/hapi-shared-hub/files/hapi-hub-config.py|hapi-workspace
 tests/employee-workspace/test-login.py|employee-workspace,hapi-workspace
