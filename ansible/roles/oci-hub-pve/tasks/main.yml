@@ -10,6 +10,24 @@
       - not oci_hub_pve_prepare_only | default(true) | bool or oci_hub_boundary.workspaces | selectattr('vmid', 'equalto', oci_hub_prepare_vmid) | selectattr('disabled', 'equalto', true) | list | length == 1
     fail_msg: First prepare with every new workspace disabled; inspect SDN diff and authorize Apply explicitly.
 
+# The static network values have one source, ansible/vars/oci-hub-static-config.json.
+# wsctl runs this role with a generated inventory, so group_vars would never load it.
+- name: Load the static network configuration
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../../vars/oci-hub-static-config.json"
+    name: oci_hub_static_config
+
+# A drifted policy or file stops the run here, before any host write.
+- name: Require the static keys of the PVE policy to equal the static configuration
+  ansible.builtin.assert:
+    that:
+      - (oci_hub_boundary[item] | default(none)) == oci_hub_static_pve_expected[item]
+    fail_msg: "oci_hub_boundary.{{ item }} differs from ansible/vars/oci-hub-static-config.json"
+    quiet: true
+  loop: [endpoint, uplink, aggregate, protected, development_destinations, dns_servers]
+  vars:
+    oci_hub_static_pve_expected: "{{ oci_hub_static_config.pve | combine({'endpoint': oci_hub_static_config.endpoint}) }}"
+
 - name: Validate target management access before any PVE configuration write
   ansible.builtin.command:
     argv:

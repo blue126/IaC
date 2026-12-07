@@ -10,6 +10,24 @@
     fail_msg: Supply fixed, verified artifacts and explicit protected configuration.
   no_log: true
 
+# The static network values have one source, ansible/vars/oci-hub-static-config.json.
+# wsctl runs plays with a generated inventory, so group_vars would never load it.
+- name: Load the static network configuration
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../../vars/oci-hub-static-config.json"
+    name: oci_hub_static_config
+
+# A given Hub policy must agree with the file before any host write; the role only
+# reads oci_hub_boundary to seed a new host, so it may be absent.
+- name: Require the static keys of the Hub policy to equal the static configuration
+  ansible.builtin.assert:
+    that:
+      - (oci_hub_boundary[item] | default(none)) == oci_hub_static_config.hub[item]
+    fail_msg: "oci_hub_boundary.{{ item }} differs from ansible/vars/oci-hub-static-config.json"
+    quiet: true
+  loop: [uplink, interfaces]
+  when: oci_hub_boundary is defined
+
 - name: Check preinstalled runtime dependencies
   ansible.builtin.command:
     argv: [which, python3, nft, wg, ip, iptables]

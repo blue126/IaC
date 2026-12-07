@@ -149,6 +149,7 @@ run_suite() {
     oci-hub)
       run_test tests/oci-hub/test-offline.py
       run_test tests/oci-hub/test-host-forward.py
+      run_test tests/oci-hub/test-static-config.py
       run_test tests/oci-hub/test-native-mosh.py --needs sshd --needs ssh-keygen
       # The authorization tasks set the group to the user name (Linux user-private groups).
       run_test tests/oci-hub/test-native-authorization.py --linux --needs ssh-keygen
