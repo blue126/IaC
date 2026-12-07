@@ -9,10 +9,21 @@
   community.general.apk:
     update_cache: yes
 
-- name: Install Caddy (standard package)
+# The binary comes from the custom download below. The Alpine caddy package
+# also owns that path, so `apk upgrade` would overwrite the custom build with a
+# stock one lacking the cloudflare DNS module. Keep only its OpenRC script.
+- name: Install Caddy OpenRC service script
+  community.general.apk:
+    name: caddy-openrc
+    state: present
+
+# In check mode the module simulates the removal, then sees the package still
+# installed and reports failure; a real run is not affected.
+- name: Remove Alpine Caddy package
   community.general.apk:
     name: caddy
-    state: present
+    state: absent
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Install dependencies
   community.general.apk:
@@ -21,10 +32,30 @@
       - ca-certificates
     state: present
 
+- name: Create Caddy group
+  ansible.builtin.group:
+    name: "{{ caddy_group }}"
+    system: true
+
+- name: Create Caddy user
+  ansible.builtin.user:
+    name: "{{ caddy_user }}"
+    group: "{{ caddy_group }}"
+    home: "{{ caddy_data_dir }}"
+    shell: /sbin/nologin
+    system: true
+    create_home: true
+
+- name: Create Caddy config directory
+  ansible.builtin.file:
+    path: "{{ caddy_config_dir }}"
+    state: directory
+    mode: '0755'
+
 - name: Download custom Caddy binary
   ansible.builtin.get_url:
     url: "https://caddyserver.com/api/download?os=linux&arch=amd64&p=github.com%2Fmholt%2Fcaddy-webdav&p=github.com%2Fcaddy-dns%2Fcloudflare"
-    dest: /usr/sbin/caddy
+    dest: "{{ caddy_binary_path }}"
     mode: '0755'
     force: yes
   notify: Restart caddy

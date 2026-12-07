@@ -21,7 +21,7 @@ side chat先把统一入口迁到VM500，主流程随后按授权迁移Hub及数
 
 - 新`hapi-workspace-baseline`及独立playbook：只作用于独立新工作VM，建立employee及sudo，配置签名验证的Mozilla原生Firefox源，按精确URL／SHA安装Claude；不读旧WireGuard登记／私钥、不安装Browsh、不开始个人授权。
 - `hapi-workspace`和`claude-login-agent`继续负责Hub／Runner、9443受限代理、固定登录执行API、真实tmux／PTY与个人浏览器；入口页面和noVNC资源在VM500。
-- 本任务私有`remotecc/hapi-admin/hapi-admin.py`已有基础设施阶段候选入口：申请／预留／精确计划／执行／读回恢复。只标记`infrastructure_ready`；不宣称应用或员工交付完成，主checkout正式绑定及完整服务／发布后端尚未完成。
+- 本任务私有`hapi-admin.py`已有基础设施阶段候选入口：申请／预留／精确计划／执行／读回恢复。只标记`infrastructure_ready`；不宣称应用或员工交付完成，主checkout正式绑定及完整服务／发布后端尚未完成。
 
 Firefox源及签名指纹依据[Mozilla官方安装说明](https://support.mozilla.org/en-US/kb/install-firefox-linux)。Claude候选沿用仓库已固定的官方2.1.304原生AMD64产物与摘要；执行前须纳入当前artifact清单，不通过可变installer管道安装，也不复制现有VM个人配置。
 

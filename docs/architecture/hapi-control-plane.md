@@ -43,7 +43,7 @@ flowchart TB
 
 | 内容 | 位置 |
 |---|---|
-| 应用源码 | Mac：`~/Projects/IaC/remotecc/hapi-control/`；执行器：`/srv/remotecc/hapi-control` |
+| 应用源码 | 私有 remotecc 仓库；执行器：`/srv/remotecc/hapi-control` |
 | 线上版本 | VM500：`/opt/hapi-control/releases/<版本>/`，`current` 指向在用版本 |
 | 派生文件 | VM500：`/etc/hapi-control-plane/`、`/etc/hapi-shared-hub/`、`/etc/employee-access.nft` |
 | 基础设施 | `terraform/remotecc/employee-access.tf`、`ansible/roles/hapi-control-plane`、`hapi-shared-hub`、`hapi-ingress` |
@@ -84,7 +84,7 @@ flowchart TD
 ```
 
 ```bash
-cd ~/Projects/IaC/remotecc && git push remotecc-ops HEAD:main
+git push remotecc-ops HEAD:main
 ```
 
 ```bash
