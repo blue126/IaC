@@ -14,6 +14,10 @@ run "reuse_attached_group_without_modifying_vnic" {
     condition     = length(oci_core_network_security_group.oci_hub) == 0 && alltrue([for rule in oci_core_network_security_group_security_rule.oci_hub : rule.network_security_group_id == "ocid1.networksecuritygroup.oc1..attached"])
     error_message = "Existing Hub ingress must add only scoped rules to the attached NSG."
   }
+  assert {
+    condition     = length(oci_core_network_security_group_security_rule.oci_hub) == 2
+    error_message = "With isolation off, the attached NSG must keep both WireGuard ingress rules."
+  }
 }
 
 variables {
@@ -105,4 +109,46 @@ run "dynamic_does_not_allow_broad_workspace_sources" {
   }
  }
  expect_failures = [var.oci_hub_ingress]
+}
+
+run "isolation_removes_every_wireguard_rule_and_keeps_the_group" {
+  command = plan
+  variables {
+    oci_hub_isolated = true
+    oci_hub_ingress = {
+      vcn_id              = "ocid1.vcn.oc1..synthetic"
+      device_ingress_mode = "dynamic"
+      device_sources      = ["0.0.0.0/0"]
+      workspace_sources   = ["198.51.100.2/32"]
+    }
+  }
+  assert {
+    condition     = length(oci_core_network_security_group_security_rule.oci_hub) == 0
+    error_message = "Isolation must remove both the user and the workspace WireGuard ingress rules."
+  }
+  assert {
+    condition     = length(oci_core_network_security_group.oci_hub) == 1
+    error_message = "Isolation must not remove the Hub NSG itself."
+  }
+}
+
+run "isolation_leaves_an_attached_group_untouched" {
+  command = plan
+  variables {
+    oci_hub_isolated = true
+    oci_hub_ingress = {
+      vcn_id            = "ocid1.vcn.oc1..synthetic"
+      existing_nsg_id   = "ocid1.networksecuritygroup.oc1..attached"
+      device_sources    = ["192.0.2.2/32"]
+      workspace_sources = ["198.51.100.2/32"]
+    }
+  }
+  assert {
+    condition     = length(oci_core_network_security_group_security_rule.oci_hub) == 0 && length(oci_core_network_security_group.oci_hub) == 0
+    error_message = "Isolation on an attached NSG must only remove the Hub WireGuard rules."
+  }
+  assert {
+    condition     = output.oci_hub_nsg_id == "ocid1.networksecuritygroup.oc1..attached"
+    error_message = "Isolation must keep reporting the attached NSG."
+  }
 }

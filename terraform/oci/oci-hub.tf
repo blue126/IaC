@@ -24,6 +24,11 @@ variable "oci_hub_ingress" {
     error_message = "Dynamic mode permits only direct IPv4 WireGuard users; workspace/GA sources remain restricted, and restricted mode requires explicit narrow sources."
   }
 }
+variable "oci_hub_isolated" {
+  description = "Restore isolation switch (AD-32): true removes every Hub WireGuard ingress rule and leaves the NSG and other rules. Set it in oci-hub-ingress.auto.tfvars.json, not with -var, so a later apply keeps it; while it is true, change the NSG only through this switch. The rules are stateful, so a peer already connected may stay connected after they go: the restore drill must confirm a connected peer is cut"
+  type        = bool
+  default     = false
+}
 resource "oci_core_network_security_group" "oci_hub" {
   count          = var.oci_hub_ingress == null ? 0 : (var.oci_hub_ingress.existing_nsg_id == null ? 1 : 0)
   compartment_id = var.tenancy_ocid
@@ -31,7 +36,7 @@ resource "oci_core_network_security_group" "oci_hub" {
   display_name   = "oci-hub"
 }
 locals {
-  oci_hub_sources = var.oci_hub_ingress == null ? {} : merge(
+  oci_hub_sources = var.oci_hub_ingress == null || var.oci_hub_isolated ? {} : merge(
     { for source in setunion(var.oci_hub_ingress.ga2_sources, var.oci_hub_ingress.device_sources) : "users:${source}" => { source = source, port = 51824 } },
     { for source in var.oci_hub_ingress.workspace_sources : "workspaces:${source}" => { source = source, port = 51825 } }
   )
