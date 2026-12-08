@@ -22,6 +22,9 @@ remotecc_ops_repositories:
     branch: main
     # A push is refused while wsctl runs, so it cannot swap its code mid-run.
     run_lock: /run/wsctl.lock
+    # Only the directories the executor runs from are checked out; docs,
+    # planning files, the client and onboarding stay in the bare repository.
+    sparse_paths: [wsctl, apply-site, hapi-control]
   - name: iac
     work_tree: /srv/iac
     branch: main

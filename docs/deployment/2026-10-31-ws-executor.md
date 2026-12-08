@@ -90,6 +90,8 @@ Deploy play 依次：等待 SSH 与 cloud-init 完成、确认 Ubuntu 24.04 虚�
 | `/srv/git/remotecc.git` | `/srv/remotecc` | `main` |
 | `/srv/git/iac.git` | `/srv/iac` | `main` |
 
+`remotecc.git` 只检出执行器运行用到的目录（角色变量 `sparse_paths`：`wsctl`、`apply-site`、`hapi-control`，写在裸仓库的 `info/sparse-checkout`，打开 `core.sparseCheckout`）。文档、计划文件、`client/`、`onboarding/` 只留在裸仓库里。钩子的 `checkout -f` 删除名单外受版本管理的文件，不碰未跟踪和被忽略的文件（`employee-data/`、`wsctl/` 下的数据链接）。私有仓库新增执行器要用的顶层目录时，先把它加进 `sparse_paths` 再部署角色。回退步骤见私有仓库管理员手册 6.1。
+
 部署代码就是 `git push`。Mac 侧远程配置（`ubuntu` 用户经 sudo 写 root 拥有的仓库）：
 
 ```bash
