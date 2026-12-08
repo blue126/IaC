@@ -41,7 +41,7 @@ ansible-playbook playbooks/deploy-remotecc-ops.yml --tags verify
 
 若 Ansible 提示 "no hosts matched"，先在仓库根目录运行 `./scripts/refresh-terraform-state.sh`。
 
-重复运行 deploy 时，除 `ubuntu-vm` 角色每次都会做的 sshd 配置校验与重载（该角色有意为之，用于补救中断的运行）外，应无其他变更。
+重复运行 deploy 时应无变更。`ubuntu-vm` 只在 SSH 策略文件变化时重载 sshd；上次运行在写入策略之后、重载之前中断时，`/run/ubuntu-vm-ssh-reload-pending` 还在，下次运行补做重载（`--check` 也会显示这次重载）。只部署一个角色时用它的标签，例如 `--tags remotecc-ops-runtime`：前置的连接、cloud-init、事实收集和系统检查标为 `always`，主机名两步标为 `hostname`，其他角色不运行。
 
 Deploy play 依次：等待 SSH 与 cloud-init 完成、确认 Ubuntu 24.04 虚拟机，然后运行 `common`、`ubuntu-vm`（guest agent、经独立密钥校验后关闭 SSH 密码登录）、`tailscale`（`tailscale_accept_dns: false`，DNS 不依赖 tailscaled）、`host-firewall`。
 

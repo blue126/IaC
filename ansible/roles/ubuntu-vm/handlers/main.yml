@@ -3,3 +3,10 @@
   ansible.builtin.systemd:
     name: ssh
     state: reloaded
+  listen: Reload SSH
+
+- name: Clear the pending SSH reload marker
+  ansible.builtin.file:
+    path: "{{ ubuntu_vm_ssh_reload_marker }}"
+    state: absent
+  listen: Reload SSH
