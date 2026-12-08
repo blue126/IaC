@@ -64,6 +64,19 @@ while IFS= read -r -d '' changed_file; do
     terraform/proxmox/*)
       terraform_proxmox=true
       ;;
+    # The Proxmox startup mock tests; every other Terraform test file here, and
+    # the OCI fixture, belongs to terraform/oci.
+    tests/oci-hub/startup.tftest.hcl)
+      terraform_remotecc=true
+      ;;
+    tests/oci-hub/*.tftest.hcl | tests/oci-hub/prepare-oci-terraform.py | tests/oci-hub/restored-hub/*)
+      terraform_oci=true
+      ;;
+    # Runs the mock tests of both roots, so a change to it alone still runs them.
+    scripts/ci/validate-terraform.sh)
+      terraform_oci=true
+      terraform_remotecc=true
+      ;;
     terraform/remotecc/* | tests/oci-hub/*)
       terraform_remotecc=true
       ;;

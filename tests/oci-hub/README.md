@@ -10,15 +10,15 @@ scripts/ci/validate-test-suites.sh oci-hub
 REPO_VALIDATION_ALLOW_ROOT=1 scripts/ci/validate-test-suites.sh oci-hub
 ```
 
-`test-native-authorization.py` 依赖 Linux 的同名用户组，macOS 上报 `NOT RUN`。Terraform mock-provider 测试暂不在 PR 校验内，手工运行：
+`test-native-authorization.py` 依赖 Linux 的同名用户组，macOS 上报 `NOT RUN`。
+
+Terraform mock-provider 测试在 PR 校验内运行：`scripts/ci/validate-terraform.sh` 对 `terraform/oci` 和 `terraform/remotecc` 先跑准备脚本生成临时 root，再在其中 `terraform init -backend=false` 和 `terraform test`，结束后删除临时 root。改动 `terraform/oci/*`、本目录除 `startup.tftest.hcl` 外的 `*.tftest.hcl`、`prepare-oci-terraform.py`、`restored-hub/` 或校验脚本本身会选中 `terraform/oci`；改动本目录其他文件（含 `startup.tftest.hcl`）会选中 `terraform/remotecc`。本地用同一入口（已用 CI 固定的 Terraform 1.14.9 和 1.17.1 验证）：
 
 ```bash
-python3 tests/oci-hub/prepare-terraform.py
-# 在输出的临时 root 中运行；provider 固定 bpg 0.70.0，不加载 HCP。
-terraform init -backend=false -input=false
-terraform validate
-terraform test
+scripts/ci/validate-terraform.sh terraform/oci terraform/remotecc
 ```
+
+两个 root 都只用 mock provider（OCI 固定 8.3.0，Proxmox 固定 bpg 0.70.0），不加载 HCP backend，不读取凭据或 state，不 apply。
 
 Ansible lint/syntax 由 PR 校验用 `tests/ci/fixtures/` 的配置与 inventory 统一执行；不运行 deploy/publish 流水线。网络测试创建唯一命名的 namespace/veth/bridge，结束时只移除本次 namespace；正向验证本人 TCP22/TCP8443 可达、PVE 保留私有源地址的纯路由，负向验证跨用户、管理端口、Hub input、PVE 伪造源、受保护 OCI 服务与 IPv6。移除 ACL 后再验证拒启和负向对照的连通性。内核缺少 VLAN 支持时明确打印 `NOT RUN`，不将该场景标通过。此测试不使用真实 WireGuard peer，不证明 cryptokey routing、Portal 恢复、PVE SDN Apply 或真实桌面已通过。
 
@@ -34,7 +34,9 @@ R8 增补 `management_access` 合同：只允许明确远端来源 `/32` + 已�
 
 `test-network.py` 另检查隧道内 UDP 往返、同一员工多台设备共享本人 VM 的 UDP 60000–61000、其他员工设备到该 VM 一律拒绝（隔离靠目标 VM 地址）、Hub input 拒绝，以及已有 UDP conntrack 下撤销 Mosh grant 后立即阻断、保留其他设备及 SSH。这使用 veth 模拟 WG 接口，仍不代表实际 WireGuard 或 Mosh 协议验收。
 
-`python3 tests/oci-hub/prepare-ingress-terraform.py` 输出只含 OCI NSG 的临时 root。在其中运行 `terraform init -backend=false -input=false`、`terraform validate`、`terraform test`；固定 OCI provider 8.3.0，测试使用 mock provider，检查直连源、旧 GA 源兼容、歧义来源和过宽网段拒绝，以及隔离开关 `oci_hub_isolated` 打开时只移除两条 WireGuard 入站规则、保留 NSG，不读取 OCI 凭据、不 apply。规则是有状态的，删除后已建立的 WireGuard 会话是否被切断，mock 测试和 plan 都证明不了，要在恢复演练里用一个在线对端确认。
+`prepare-oci-terraform.py` 把 `terraform/oci` 除 `versions.tf`、`provider.tf` 外的全部 `.tf`（不含 tfvars）、本目录除 `startup.tftest.hcl` 外的全部 `*.tftest.hcl` 和 `restored-hub/` 复制到临时 root，写入无 backend 的 `versions.tf` 和合成 SSH 公钥。`ingress.tftest.hcl` 检查直连源、旧 GA 源兼容、歧义来源和过宽网段拒绝，以及隔离开关 `oci_hub_isolated` 打开时只移除两条 WireGuard 入站规则、保留 NSG，不读取 OCI 凭据、不 apply。规则是有状态的，删除后已建立的 WireGuard 会话是否被切断，mock 测试和 plan 都证明不了，要在恢复演练里用一个在线对端确认。
+
+`hub-instance.tftest.hcl` 覆盖 `compute.tf` 和 `oci-hub-backup.tf`：备份策略只有一个每周计划、保留不超过 28 天（2419200 秒）；`preserve_boot_volume` 为 true；备份告警规则匹配启动卷备份结束事件并发往邮件主题。另用 `restored-hub/` 以 `state_key` 先造出换卷后的状态（实例从恢复的启动卷启动，策略绑定还在旧卷上），再对真实配置出 plan，断言 `source_details` 不被改回镜像、策略绑定跟到恢复的卷。mock provider 不做 provider 自身的 plan，所以证明不了“不替换实例”，这一点仍以 apply 前只读的真实 plan 为准。
 
 旧 `test-existing-spoke-egress.py` 属于被替代的 VM500 过渡试验，已移至管理员私有执行历史，不属于当前独立 Hub 提交或执行入口。以上检查均不接触宿主或真实网关规则。
 

@@ -1,4 +1,7 @@
 terraform {
+  # removed blocks (see compute.tf) need Terraform 1.7.
+  required_version = ">= 1.7.0"
+
   cloud {
     organization = "homelab-roseville"
 
