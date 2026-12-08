@@ -7,6 +7,7 @@ variable "pm_api_token_id" {
   description = "Proxmox API Token ID"
   type        = string
   sensitive   = true
+  ephemeral   = true
   default     = null
 }
 
@@ -14,6 +15,7 @@ variable "pm_api_token_secret" {
   description = "Proxmox API Token Secret"
   type        = string
   sensitive   = true
+  ephemeral   = true
   default     = null
 }
 
@@ -26,6 +28,7 @@ variable "pm_api_token_id_pve2" {
   description = "Proxmox API Token ID for the standalone pve2 node"
   type        = string
   sensitive   = true
+  ephemeral   = true
   nullable    = false
 
   validation {
@@ -38,6 +41,7 @@ variable "pm_api_token_secret_pve2" {
   description = "Proxmox API Token Secret for the standalone pve2 node"
   type        = string
   sensitive   = true
+  ephemeral   = true
   nullable    = false
 
   validation {
