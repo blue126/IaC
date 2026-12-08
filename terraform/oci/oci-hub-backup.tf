@@ -43,19 +43,24 @@ resource "oci_ons_subscription" "oci_hub_backup_alerts_email" {
   endpoint       = "hello@willfan.me"
 }
 
-# Matches every boot volume backup end event for now, success included, so one
-# manual backup can prove rule -> topic -> email and show where status sits in
-# the real payload. A follow-up change narrows it to failed backups only.
+# Matches only boot volume backup end events whose status is operationFailed,
+# scheduled and manual alike. The status path was read from a real event on
+# 2026-12-08: data.additionalDetails.status, operationSucceed on success.
 # It cannot alert when no backup is attempted at all: a detached policy, an
 # assignment left on an old volume, and possibly the 5-backup limit.
 # Events delivery is at least once, so an alert can arrive twice.
 resource "oci_events_rule" "oci_hub_backup_end" {
   compartment_id = var.tenancy_ocid
   display_name   = "oci-hub-backup-end"
-  description    = "Email the admin when a boot volume backup ends (AD-32)"
+  description    = "Email the admin when a boot volume backup fails (AD-32)"
   is_enabled     = true
   condition = jsonencode({
     eventType = ["com.oraclecloud.blockvolumes.createbootvolumebackup.end"]
+    data = {
+      additionalDetails = {
+        status = ["operationFailed"]
+      }
+    }
   })
 
   actions {

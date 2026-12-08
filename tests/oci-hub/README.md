@@ -36,7 +36,7 @@ R8 增补 `management_access` 合同：只允许明确远端来源 `/32` + 已�
 
 `prepare-oci-terraform.py` 把 `terraform/oci` 除 `versions.tf`、`provider.tf` 外的全部 `.tf`（不含 tfvars）、本目录除 `startup.tftest.hcl` 外的全部 `*.tftest.hcl` 和 `restored-hub/` 复制到临时 root，写入无 backend 的 `versions.tf` 和合成 SSH 公钥。`ingress.tftest.hcl` 检查直连源、旧 GA 源兼容、歧义来源和过宽网段拒绝，以及隔离开关 `oci_hub_isolated` 打开时只移除两条 WireGuard 入站规则、保留 NSG，不读取 OCI 凭据、不 apply。规则是有状态的，删除后已建立的 WireGuard 会话是否被切断，mock 测试和 plan 都证明不了，要在恢复演练里用一个在线对端确认。
 
-`hub-instance.tftest.hcl` 覆盖 `compute.tf` 和 `oci-hub-backup.tf`：备份策略只有一个每周计划、保留不超过 28 天（2419200 秒）；`preserve_boot_volume` 为 true；备份告警规则匹配启动卷备份结束事件并发往邮件主题。另用 `restored-hub/` 以 `state_key` 先造出换卷后的状态（实例从恢复的启动卷启动，策略绑定还在旧卷上），再对真实配置出 plan，断言 `source_details` 不被改回镜像、策略绑定跟到恢复的卷。mock provider 不做 provider 自身的 plan，所以证明不了“不替换实例”，这一点仍以 apply 前只读的真实 plan 为准。
+`hub-instance.tftest.hcl` 覆盖 `compute.tf` 和 `oci-hub-backup.tf`：备份策略只有一个每周计划、保留不超过 28 天（2419200 秒）；`preserve_boot_volume` 为 true；备份告警规则只匹配 `data.additionalDetails.status` 为 `operationFailed` 的启动卷备份结束事件（字段位置取自 2026-12-08 的真实事件），并发往邮件主题。另用 `restored-hub/` 以 `state_key` 先造出换卷后的状态（实例从恢复的启动卷启动，策略绑定还在旧卷上），再对真实配置出 plan，断言 `source_details` 不被改回镜像、策略绑定跟到恢复的卷。mock provider 不做 provider 自身的 plan，所以证明不了“不替换实例”，这一点仍以 apply 前只读的真实 plan 为准。
 
 旧 `test-existing-spoke-egress.py` 属于被替代的 VM500 过渡试验，已移至管理员私有执行历史，不属于当前独立 Hub 提交或执行入口。以上检查均不接触宿主或真实网关规则。
 
