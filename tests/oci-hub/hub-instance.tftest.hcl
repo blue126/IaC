@@ -38,7 +38,7 @@ run "instance_keeps_its_boot_volume_on_destroy" {
 }
 
 # Matches every backup end for now; a follow-up narrows it to failures.
-run "backup_end_alert_reaches_the_email_topic" {
+run "backup_failure_alert_reaches_the_email_topic" {
   command = plan
   # A plan-time topic id, so the topic references can be compared.
   override_resource {
@@ -63,6 +63,10 @@ run "backup_end_alert_reaches_the_email_topic" {
   assert {
     condition     = contains(jsondecode(oci_events_rule.oci_hub_backup_end.condition).eventType, "com.oraclecloud.blockvolumes.createbootvolumebackup.end")
     error_message = "The alert rule must match boot volume backup end events."
+  }
+  assert {
+    condition     = jsondecode(oci_events_rule.oci_hub_backup_end.condition).data.additionalDetails.status == ["operationFailed"]
+    error_message = "The alert rule must match only failed backups (data.additionalDetails.status, read from a real event)."
   }
   assert {
     condition     = oci_events_rule.oci_hub_backup_end.is_enabled && one(one(oci_events_rule.oci_hub_backup_end.actions).actions).action_type == "ONS"
