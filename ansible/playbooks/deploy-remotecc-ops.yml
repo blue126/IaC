@@ -3,10 +3,14 @@
   hosts: remotecc-ops
   become: true
   gather_facts: false
+  # Each role has its own tag, so one role can be deployed alone, e.g.
+  # --tags remotecc-ops-runtime. The checks and facts every role needs are
+  # tagged always; the hostname tasks are tagged hostname.
   pre_tasks:
     - name: Wait for initial SSH access
       ansible.builtin.wait_for_connection:
         timeout: 300
+      tags: [always]
 
     - name: Wait for Cloud-Init to finish
       ansible.builtin.command: cloud-init status --wait --format json
@@ -16,6 +20,7 @@
       changed_when: false
       failed_when: remotecc_ops_cloud_init.rc not in [0, 2]
       when: not ansible_check_mode
+      tags: [always]
 
     - name: Reject unrecoverable Cloud-Init errors
       ansible.builtin.assert:
@@ -25,9 +30,11 @@
       vars:
         remotecc_ops_cloud_status: "{{ remotecc_ops_cloud_init.stdout | from_json }}"
       when: not ansible_check_mode
+      tags: [always]
 
     - name: Gather guest facts
       ansible.builtin.setup:
+      tags: [always]
 
     - name: Verify expected Ubuntu release and virtualization
       ansible.builtin.assert:
@@ -35,25 +42,28 @@
           - ansible_facts.distribution == 'Ubuntu'
           - ansible_facts.distribution_version == '24.04'
           - ansible_facts.virtualization_role == 'guest'
+      tags: [always]
 
     # The shared cloud-init user-data snippet overrides the hostname Proxmox
     # generates, so the guest keeps the template's name unless set here.
     - name: Set hostname to the inventory name
       ansible.builtin.hostname:
         name: "{{ inventory_hostname }}"
+      tags: [hostname]
 
     - name: Resolve the hostname locally
       ansible.builtin.lineinfile:
         path: /etc/hosts
         regexp: '^127\.0\.1\.1\s'
         line: "127.0.1.1 {{ inventory_hostname }}"
+      tags: [hostname]
   roles:
-    - common
-    - ubuntu-vm
-    - tailscale
-    - host-firewall
-    - remotecc-ops-runtime
-    - semaphore
+    - {role: common, tags: [common]}
+    - {role: ubuntu-vm, tags: [ubuntu-vm]}
+    - {role: tailscale, tags: [tailscale]}
+    - {role: host-firewall, tags: [host-firewall]}
+    - {role: remotecc-ops-runtime, tags: [remotecc-ops-runtime]}
+    - {role: semaphore, tags: [semaphore]}
   post_tasks:
     - name: Read Tailscale node name
       ansible.builtin.command:
@@ -62,6 +72,7 @@
       changed_when: false
       check_mode: false
       when: not ansible_check_mode
+      tags: [tailscale]
 
     # tailscaled keeps the name it joined with; align it once the OS hostname is set.
     - name: Rename Tailscale node to the inventory name
@@ -71,6 +82,7 @@
       when:
         - not ansible_check_mode
         - (remotecc_ops_tailscale_self.stdout | from_json).Self.HostName != inventory_hostname
+      tags: [tailscale]
 
 - name: Verify remotecc-ops host
   hosts: remotecc-ops

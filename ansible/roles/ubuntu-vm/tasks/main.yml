@@ -54,27 +54,63 @@
   ansible.builtin.command: /usr/sbin/sshd -t
   changed_when: false
 
+# A run interrupted after the policy file changed but before the reload would
+# leave sshd on the old policy. The marker in /run survives that interruption and
+# a reboot clears it, since sshd then starts with the new file anyway.
+- name: Preview the SSH key-only policy
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-ansible-key-only.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: &ubuntu_vm_ssh_policy |
+      # Managed by Ansible after independent key-only SSH verification.
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  check_mode: true
+  register: ubuntu_vm_ssh_policy_preview
+  when: ansible_check_mode or ubuntu_vm_key_check.rc | default(1) == 0
+
+- name: Record a pending SSH reload before changing the policy
+  ansible.builtin.copy:
+    dest: "{{ ubuntu_vm_ssh_reload_marker }}"
+    owner: root
+    group: root
+    mode: '0600'
+    content: "The SSH policy changed; Ansible reloads ssh and removes this file.\n"
+  when:
+    - not ansible_check_mode
+    - ubuntu_vm_ssh_policy_preview is changed
+
 - name: Disable SSH password authentication after verified key access
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/00-ansible-key-only.conf
     owner: root
     group: root
     mode: '0644'
-    content: |
-      # Managed by Ansible after independent key-only SSH verification.
-      PubkeyAuthentication yes
-      PasswordAuthentication no
-      KbdInteractiveAuthentication no
+    content: *ubuntu_vm_ssh_policy
   when:
     - not ansible_check_mode
     - ubuntu_vm_key_check.rc | default(1) == 0
   notify: Reload SSH
 
-- name: Validate and schedule reload of complete SSH configuration
+- name: Validate complete SSH configuration
   ansible.builtin.command: /usr/sbin/sshd -t
-  # Reconcile a previous run interrupted after writing the policy file.
+  changed_when: false
+
+- name: Read the pending SSH reload marker
+  ansible.builtin.stat:
+    path: "{{ ubuntu_vm_ssh_reload_marker }}"
+  register: ubuntu_vm_ssh_reload_pending
+
+# Reloads only when the policy changes now or an earlier run did not reload it;
+# check mode shows the reload as well.
+- name: Schedule the pending SSH reload
+  ansible.builtin.debug:
+    msg: The SSH policy has not been applied yet; reloading ssh.
   changed_when: true
-  when: not ansible_check_mode
+  when: ubuntu_vm_ssh_reload_pending.stat.exists or ubuntu_vm_ssh_policy_preview is changed
   notify: Reload SSH
 
 - name: Apply SSH authentication changes
