@@ -37,7 +37,7 @@ run "instance_keeps_its_boot_volume_on_destroy" {
   }
 }
 
-# Matches every backup end for now; a follow-up narrows it to failures.
+# The rule matches only failed backups (status read from a real event, 2026-12-08).
 run "backup_failure_alert_reaches_the_email_topic" {
   command = plan
   # A plan-time topic id, so the topic references can be compared.
