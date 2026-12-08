@@ -74,6 +74,25 @@ output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sh
 assert_output "${output}" "terraform_applicable=true"
 assert_output "${output}" "terraform_roots=terraform/oci"
 
+# The OCI mock tests and their fixture select terraform/oci; the Proxmox startup
+# tests select terraform/remotecc; the validator that runs both selects both.
+while IFS='|' read -r terraform_path expected_roots; do
+  base_sha="${head_sha}"
+  commit_fixture "${terraform_path}" "# terraform root trigger fixture"
+  head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
+  output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
+  assert_output "${output}" "terraform_roots=${expected_roots}"
+done <<'TERRAFORM_ROOTS'
+tests/oci-hub/ingress.tftest.hcl|terraform/oci
+tests/oci-hub/hub-instance.tftest.hcl|terraform/oci
+tests/oci-hub/prepare-oci-terraform.py|terraform/oci
+tests/oci-hub/restored-hub/main.tf|terraform/oci
+tests/oci-hub/other.tftest.hcl|terraform/oci
+tests/oci-hub/startup.tftest.hcl|terraform/remotecc
+tests/oci-hub/prepare-terraform.py|terraform/remotecc
+scripts/ci/validate-terraform.sh|terraform/remotecc,terraform/oci
+TERRAFORM_ROOTS
+
 base_sha="${head_sha}"
 commit_fixture "terraform/modules/proxmox-vm/main.tf" "variable \"name\" {}"
 head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
@@ -209,6 +228,9 @@ fi
 if [[ -n "${MOCK_FAIL_MATCH:-}" && "${tool} $*" == *"${MOCK_FAIL_MATCH}"* ]]; then
   exit 9
 fi
+if [[ -n "${MOCK_FAIL_SUFFIX:-}" && "${tool} $*" == *"${MOCK_FAIL_SUFFIX}" ]]; then
+  exit 9
+fi
 EOF
 chmod +x "${MOCK_BIN}/mock-tool"
 for tool in terraform python3 ansible-galaxy ansible-lint ansible-playbook; do
@@ -241,6 +263,45 @@ grep -Fq "terraform -chdir=${REPOSITORY_ROOT}/terraform/oci init -backend=false 
   fail "Terraform OCI init command was not executed without a backend"
 grep -Fq "terraform -chdir=${REPOSITORY_ROOT}/terraform/proxmox validate" "${MOCK_LOG}" || \
   fail "Terraform Proxmox validation command was not executed"
+
+# The OCI and startup mock tests run in fixtures built by the real prepare
+# scripts (terraform is mocked), and the fixtures are removed afterwards.
+mock_test_fixture() {
+  local pattern="$1"
+  { grep -E "^terraform -chdir=[^ ]+/${pattern} test\$" "${MOCK_LOG}" || true; } | \
+    sed -E 's/^terraform -chdir=([^ ]+) test$/\1/' | tail -n 1
+}
+oci_fixture="$(mock_test_fixture 'oci-terraform-[^/ ]+')"
+[[ -n "${oci_fixture}" ]] || fail "Terraform OCI mock tests were not executed"
+grep -Fq "terraform -chdir=${oci_fixture} init -backend=false -input=false" "${MOCK_LOG}" || \
+  fail "Terraform OCI test fixture was not initialized without a backend"
+[[ ! -e "${oci_fixture}" ]] || fail "Terraform OCI test fixture was not removed: ${oci_fixture}"
+if grep -Eq "^terraform -chdir=[^ ]+/proxmox test\$" "${MOCK_LOG}"; then
+  fail "Startup mock tests must run only for terraform/remotecc"
+fi
+
+: >"${MOCK_LOG}"
+TERRAFORM_BIN="${MOCK_BIN}/terraform" \
+  "${TERRAFORM_VALIDATOR}" terraform/remotecc >/dev/null
+startup_fixture="$(mock_test_fixture 'oci-hub-terraform-[^/ ]+/proxmox')"
+[[ -n "${startup_fixture}" ]] || fail "Terraform startup mock tests were not executed"
+grep -Fq "terraform -chdir=${startup_fixture} init -backend=false -input=false" "${MOCK_LOG}" || \
+  fail "Terraform startup test fixture was not initialized without a backend"
+[[ ! -e "$(dirname "${startup_fixture}")" ]] || \
+  fail "Terraform startup test fixture was not removed: $(dirname "${startup_fixture}")"
+
+for failing_root in terraform/oci terraform/remotecc; do
+  : >"${MOCK_LOG}"
+  if TERRAFORM_BIN="${MOCK_BIN}/terraform" MOCK_FAIL_SUFFIX=" test" \
+    "${TERRAFORM_VALIDATOR}" "${failing_root}" >/dev/null 2>&1; then
+    fail "Terraform mock test failure must propagate for ${failing_root}"
+  fi
+  failed_fixture="$(mock_test_fixture 'oci-[^ ]+')"
+  [[ -n "${failed_fixture}" ]] || fail "Terraform mock tests were not executed for ${failing_root}"
+  # The startup fixture is <temp>/oci-hub-terraform-*/proxmox; its parent is registered.
+  [[ "${failed_fixture}" != */proxmox ]] || failed_fixture="$(dirname "${failed_fixture}")"
+  [[ ! -e "${failed_fixture}" ]] || fail "Terraform test fixture was not removed after a failure: ${failed_fixture}"
+done
 
 if TERRAFORM_BIN="${MOCK_BIN}/terraform" MOCK_FAIL_MATCH="terraform/oci validate" \
   "${TERRAFORM_VALIDATOR}" terraform/oci >/dev/null 2>&1; then

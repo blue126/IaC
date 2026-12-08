@@ -21,7 +21,12 @@ run "reuse_attached_group_without_modifying_vnic" {
 }
 
 variables {
-  tenancy_ocid = "ocid1.tenancy.oc1..synthetic"
+  tenancy_ocid     = "ocid1.tenancy.oc1..synthetic"
+  user_ocid        = "ocid1.user.oc1..synthetic"
+  fingerprint      = "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+  private_key_path = "/nonexistent/synthetic-oci-api-key.pem"
+  region           = "ap-sydney-1"
+  ssh_public_key   = "synthetic-ssh-key.pub"
 }
 
 run "direct_devices_use_only_the_wireguard_user_port" {
