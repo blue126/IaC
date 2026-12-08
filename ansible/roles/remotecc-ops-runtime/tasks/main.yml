@@ -120,6 +120,29 @@
     creates: "{{ remotecc_ops_git_root }}/{{ item.name }}.git/HEAD"
   loop: "{{ remotecc_ops_repositories }}"
 
+# The post-receive checkout -f applies the list: it removes tracked files outside
+# it and leaves untracked and ignored files (employee-data/, data links) alone.
+- name: Turn on sparse checkout for repositories with a path list
+  community.general.git_config:
+    scope: local
+    repo: "{{ remotecc_ops_git_root }}/{{ item.name }}.git"
+    name: core.sparseCheckout
+    value: "true"
+  loop: "{{ remotecc_ops_repositories | selectattr('sparse_paths', 'defined') }}"
+
+- name: Deploy sparse checkout path lists
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (remotecc-ops-runtime): directories checked out on push.
+      {% for path in item.sparse_paths %}
+      /{{ path }}/
+      {% endfor %}
+    dest: "{{ remotecc_ops_git_root }}/{{ item.name }}.git/info/sparse-checkout"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ remotecc_ops_repositories | selectattr('sparse_paths', 'defined') }}"
+
 - name: Deploy post-receive checkout hooks
   ansible.builtin.template:
     src: post-receive.j2
