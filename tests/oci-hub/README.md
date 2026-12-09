@@ -18,7 +18,7 @@ Terraform mock-provider 测试在 PR 校验内运行：`scripts/ci/validate-terr
 scripts/ci/validate-terraform.sh terraform/oci terraform/remotecc
 ```
 
-两个 root 都只用 mock provider（OCI 固定 8.3.0，Proxmox 固定 bpg 0.70.0），不加载 HCP backend，不读取凭据或 state，不 apply。
+两个 root 都只用 mock provider（OCI 固定 8.3.0，Proxmox 固定 bpg 0.118.1），不加载 HCP backend，不读取凭据或 state，不 apply。
 
 Ansible lint/syntax 由 PR 校验用 `tests/ci/fixtures/` 的配置与 inventory 统一执行；不运行 deploy/publish 流水线。网络测试创建唯一命名的 namespace/veth/bridge，结束时只移除本次 namespace；正向验证本人 TCP22/TCP8443 可达、PVE 保留私有源地址的纯路由，负向验证跨用户、管理端口、Hub input、PVE 伪造源、受保护 OCI 服务与 IPv6。移除 ACL 后再验证拒启和负向对照的连通性。内核缺少 VLAN 支持时明确打印 `NOT RUN`，不将该场景标通过。此测试不使用真实 WireGuard peer，不证明 cryptokey routing、Portal 恢复、PVE SDN Apply 或真实桌面已通过。
 

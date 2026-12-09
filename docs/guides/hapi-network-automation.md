@@ -19,7 +19,7 @@
 | 首次启动 | 管理员执行器先检查 `hapi-network.py hook --vmid VMID`，再显式启动；PVE `pre-start` 再检查一次，失败拒绝启动 |
 | 服务和交付 | 启动后部署 `hapi-workspace`，完成两员工连通／拒绝验收，再启用控制面登记；网络模块不能自行宣称可交付 |
 
-Terraform 仅复用通用 VM 模块，不接入旧员工 roster／state；本轮没有创建新的 backend 或 HCP workspace。调用方须固定仓库现用 provider `bpg/proxmox 0.70.0`，并为 HAPI 单独批准 state 绑定。SDN 对象由 Ansible 管理，不能同时交给 Terraform。VM500 继续承担接入控制面，员工出网走原路由器，代码没有 VM500 NAT 或默认路由改写。
+Terraform 仅复用通用 VM 模块，不接入旧员工 roster／state；本轮没有创建新的 backend 或 HCP workspace。调用方须使用仓库现用的 provider 版本（以 `terraform/remotecc/versions.tf` 的 bpg/proxmox 钉版为准），并为 HAPI 单独批准 state 绑定。SDN 对象由 Ansible 管理，不能同时交给 Terraform。VM500 继续承担接入控制面，员工出网走原路由器，代码没有 VM500 NAT 或默认路由改写。
 
 当前pve2使用`attachment: access-bridge`：沿用现有vmbr0，不更改bridge、VLAN、路由或SDN对象；每VM独立tap ACL并固定可信来源IP、MAC及入口端口。`attachment: vlan`为另一条尚未实测的路径，其zone、tag及锁接口参照[Proxmox VLAN plugin](https://github.com/proxmox/pve-network/blob/master/src/PVE/Network/SDN/Zones/VlanPlugin.pm)和[SDN API](https://github.com/proxmox/pve-network/blob/master/src/PVE/API2/Network/SDN.pm)。VLAN路径缺锁接口或VLAN-aware bridge时拒绝写入，不降级。
 
@@ -69,7 +69,7 @@ python3 tests/hapi-workspace/test-network-plan.py
 sudo python3 tests/hapi-workspace/test-network-kernel.py --run-isolated-netns
 ```
 
-18项计划／门禁／模拟PVE测试通过，覆盖冲突、可信peer、实际hook绑定、最小化快照、所有权／幂等、pending阻断、恢复、失败不发布及过期基线拒绝。production lint与playbook语法通过；当前模块在隔离root中以固定`bpg/proxmox 0.70.0`完成init／validate。另有授权的独立真实state只管理两台测试VM，不能与离线验证混称。
+18项计划／门禁／模拟PVE测试通过，覆盖冲突、可信peer、实际hook绑定、最小化快照、所有权／幂等、pending阻断、恢复、失败不发布及过期基线拒绝。production lint与playbook语法通过；当前模块在隔离root中以当时钉定的旧版 bpg/proxmox（2026-12-09 已升级到 0.118.1）完成init／validate。另有授权的独立真实state只管理两台测试VM，不能与离线验证混称。
 
 历史Sandbox内核`7.0.12`不支持所需VLAN／bridge conntrack；9项负向检查曾证明缺能力时拒绝部署并保留正式清单。按用户要求，本轮已改用pve2上的两台真实VM，35项通信与11项生命周期测试全部通过；原Sandbox工具不再作为真实验收前置。以下命令仅用于历史缺能力负向回归：
 

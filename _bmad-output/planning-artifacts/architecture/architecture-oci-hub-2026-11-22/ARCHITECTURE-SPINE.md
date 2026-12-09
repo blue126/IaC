@@ -71,7 +71,7 @@ flowchart LR
 
 - **Binds:** `terraform/remotecc`、bpg/proxmox、`oci-hub-pve`、`pve-sdn.py`
 - **Prevents:** VM 和 VNet 分属两个写者；SDN 清理靠单独脚本
-- **Rule:** 目标状态下 zone、VNet、子网和 VM 由同一份 Terraform 输入创建和删除，`pve-sdn.py` 退役。实现 story 先升级 provider 并确认 plan 没有意外差异，版本钉在 1.0 以下，再导入现有对象。provider 不支持 SDN 全局锁，applier 会提交全部 pending，所以 Terraform 运行前做预检：取锁确认没有无关 pending 后释放，依靠 `wsctl` 运行锁串行，接受预检到提交之间的窗口。升级前核实共享模块 `proxmox-vm`、`terraform/proxmox` 和 API token 的 SDN 权限。完成前 `oci-hub-pve` 仍是 SDN 唯一写者，部署合同里“固定 0.70、不升级”一条由该 story 修订
+- **Rule:** 目标状态下 zone、VNet、子网和 VM 由同一份 Terraform 输入创建和删除，`pve-sdn.py` 退役。实现 story 先升级 provider 并确认 plan 没有意外差异，版本钉在 1.0 以下，再导入现有对象。provider 不支持 SDN 全局锁，applier 会提交全部 pending，所以 Terraform 运行前做预检：取锁确认没有无关 pending 后释放，依靠 `wsctl` 运行锁串行，接受预检到提交之间的窗口。升级前核实共享模块 `proxmox-vm`、`terraform/proxmox` 和 API token 的 SDN 权限。完成前 `oci-hub-pve` 仍是 SDN 唯一写者。provider 升级已完成（2026-12-09，两个 root 都钉 0.118.1，部署合同已改为该版本）；部署合同里“不创建 Terraform SDN 资源”一条由导入 SDN 的 story 修订
 
 ### AD-30 — 防火墙代码只由 role 下发 [ADOPTED]
 
@@ -120,7 +120,7 @@ flowchart LR
 | Name | Version |
 | --- | --- |
 | ansible-core（`.venv`，uv 管理） | `>=2.16,<2.21`（当前 2.20.10） |
-| Terraform provider bpg/proxmox | 0.70.0（AD-29 要升级，目标版本在实现 story 核验并钉在 1.0 以下；2026-11 最新为 0.120.0） |
+| Terraform provider bpg/proxmox | 0.118.1（`terraform/remotecc` 与 `terraform/proxmox` 同版本，钉在 1.0 以下；2026-12-09 升级，真实 plan 无 replace/destroy） |
 | Terraform provider oracle/oci | 8.3.0 |
 | wg-portal | v2.3.1 |
 

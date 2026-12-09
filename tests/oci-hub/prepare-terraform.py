@@ -12,7 +12,7 @@ shutil.copy2(root/'terraform/remotecc/oci-hub-workspace.tf',fixture/'proxmox/oci
 shutil.copy2(Path(__file__).with_name('startup.tftest.hcl'),fixture/'proxmox/tests/startup.tftest.hcl')
 (fixture/'proxmox/versions.tf').write_text('''terraform {
   required_providers {
-    proxmox = { source = "bpg/proxmox", version = "0.70.0" }
+    proxmox = { source = "bpg/proxmox", version = "0.118.1" }
     ansible = { source = "ansible/ansible", version = "~> 1.3.0" }
   }
 }
