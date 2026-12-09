@@ -9,7 +9,7 @@
 | 内容 | 唯一写入者 |
 | --- | --- |
 | 新 VM | `oci_hub_workspaces` + 通用 VM module，首次 `started=false`、`onboot=false`、`protection=true` |
-| PVE SDN | `oci-hub-pve` 经 `pvesh`；固定 bpg 0.70 不升级、不创建 Terraform SDN 资源 |
+| PVE SDN | `oci-hub-pve` 经 `pvesh`；bpg/proxmox 固定 0.118.1（与 `terraform/proxmox` 同版本，低于 1.0）；不创建 Terraform SDN 资源 |
 | PVE/OCI ACL | `scripts/oci-hub/boundary.py` 的独立 `oci_hub` nft 表；事务替换且不清空其他规则 |
 | OCI 两接口及 peer | 固定 WG Portal v2.3.1；不部署两接口的 wg-quick 配置 |
 | VM Spoke | `oci-hub-spoke` 的 `wg-quick@wg-workspace` |

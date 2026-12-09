@@ -157,8 +157,8 @@ module "netbox" {
 
 | 平台 | 用途 | 管理工具 | Terraform Provider |
 |------|------|----------|-------------------|
-| **Proxmox VE** | 主要虚拟化平台，运行大部分服务 | Web UI (8006), CLI | `bpg/proxmox` 0.70.0 |
-| **独立 Proxmox pve2** | T7910，PBS VM100、container-lab VM108 及员工工作区 VM；与 pve0/pve1 集群分离 | Web UI (.52:8006), CLI | `bpg/proxmox` 0.70.0，独立 alias |
+| **Proxmox VE** | 主要虚拟化平台，运行大部分服务 | Web UI (8006), CLI | `bpg/proxmox` 0.118.1 |
+| **独立 Proxmox pve2** | T7910，PBS VM100、container-lab VM108 及员工工作区 VM；与 pve0/pve1 集群分离 | Web UI (.52:8006), CLI | `bpg/proxmox` 0.118.1，独立 alias |
 | **VMware ESXi（已退役）** | 用户确认宿主退役，T7910 已改为 pve2；仅保留历史代码/state依据 | 无活动部署入口 | 历史 `vmware/vsphere` |
 | **Oracle Cloud** | 公有云实例（未来扩展） | OCI Console | `oracle/oci` |
 
@@ -354,7 +354,7 @@ terraform {
 
 | Provider | Version | 原因 |
 |----------|---------|------|
-| `bpg/proxmox` | 0.70.0 | 官方推荐，支持 Proxmox VE 8.x |
+| `bpg/proxmox` | 0.118.1 | 官方推荐，支持 Proxmox VE 8.x/9.x |
 | `ansible/ansible` | ~> 1.3.0 | 动态清单集成 |
 | `e-breuninger/netbox` | 3.10.0 | Netbox v4.1 兼容 |
 | `vmware/vsphere` | latest | ESXi 标准 provider |
@@ -988,7 +988,7 @@ macOS 宿主（每个 checkout / 任务 worktree 独立）
 
 | Provider | Source | Version | 用途 |
 |----------|--------|---------|------|
-| **Proxmox** | `bpg/proxmox` | 0.70.0 | Proxmox VE 8.x 资源管理 |
+| **Proxmox** | `bpg/proxmox` | 0.118.1 | Proxmox VE 资源管理 |
 | **Ansible** | `ansible/ansible` | ~> 1.3.0 | 动态清单集成 |
 | **Netbox** | `e-breuninger/netbox` | 3.10.0 | IPAM/DCIM 数据推送 |
 | **vSphere** | `vmware/vsphere` | latest | ESXi 管理 |
