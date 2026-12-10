@@ -15,7 +15,8 @@ import tempfile
 import yaml
 
 ROOT=Path(__file__).resolve().parents[2]
-TASKS=ROOT/'ansible/roles/oci-hub-spoke/tasks/main.yml'
+# vpn.yml runs on every path that configures the Spoke: oci-hub-mosh (provision, device changes) and main.yml.
+TASKS=ROOT/'ansible/roles/oci-hub-spoke/tasks/vpn.yml'
 DROPIN_TASKS=('Create nginx unit drop-in directory','Order nginx after the VM-owned Spoke interface')
 UNIT='wg-quick@wg-workspace.service'
 SYSTEMCTL=r'''#!/usr/bin/env python3
@@ -29,7 +30,9 @@ def main():
     tasks=yaml.safe_load(TASKS.read_text())
     names=[t.get('name') for t in tasks]
     for name in DROPIN_TASKS:assert name in names,'missing task: '+name
-    assert max(names.index(n) for n in DROPIN_TASKS)<names.index('Reload local presentation after successful validation')
+    # The daemon-reload handler must flush inside vpn.yml, before any later nginx reload.
+    flush=next(i for i,t in enumerate(tasks) if t.get('ansible.builtin.meta')=='flush_handlers')
+    assert max(names.index(n) for n in DROPIN_TASKS)<flush
     with tempfile.TemporaryDirectory(prefix='oci-hub-spoke-boot-order-') as directory:
         base=Path(directory);role=base/'roles/fixture-spoke'
         for name in ('tasks','handlers'):(role/name).mkdir(parents=True)
