@@ -38,5 +38,27 @@
     state: started
     enabled: true
 
+- name: Create nginx unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/nginx.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+# nginx -t (ExecStartPre) binds the overlay address, which exists only once wg-quick is up.
+- name: Order nginx after the VM-owned Spoke interface
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nginx.service.d/oci-hub-overlay.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by the oci-hub-spoke role: the desktop server listens on the WireGuard overlay address.
+      [Unit]
+      Wants=wg-quick@wg-workspace.service
+      After=wg-quick@wg-workspace.service
+  notify: Reload systemd units
+
 - name: Apply changed Spoke peers and routes before verification
   ansible.builtin.meta: flush_handlers

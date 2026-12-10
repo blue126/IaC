@@ -19,6 +19,7 @@ if 'show' in args:
 elif 'is-enabled' in args:
  print('enabled' if state['enabled'] else 'disabled');sys.exit(0 if state['enabled'] else 1)
 elif 'is-active' in args:sys.exit(0 if state['active'] else 3)
+elif args==['daemon-reload']:state['daemon_reloads']=state.get('daemon_reloads',0)+1
 elif 'enable' in args:state['enabled']=True
 elif 'start' in args or 'restart' in args:
  config=(root/'wireguard/wg-workspace.conf').read_text()
@@ -42,7 +43,7 @@ def main():
             for key,value in task.items():
                 if isinstance(value,dict):
                     for field in ('path','dest'):
-                        if field in value:value[field]=value[field].replace('/etc/wireguard',str(base/'wireguard'))
+                        if field in value:value[field]=value[field].replace('/etc/wireguard',str(base/'wireguard')).replace('/etc/systemd/system',str(base/'system'))
         (role/'tasks/main.yml').write_text(yaml.safe_dump(tasks[:end],sort_keys=False))
         shutil.copy2(ROOT/'ansible/roles/oci-hub-spoke/handlers/main.yml',role/'handlers/main.yml')
         shutil.copy2(ROOT/'ansible/roles/oci-hub-spoke/templates/wg-workspace.conf.j2',role/'templates/wg-workspace.conf.j2')
@@ -59,7 +60,9 @@ def main():
             if result.returncode:raise RuntimeError(result.stdout+result.stderr)
             return json.loads((base/'kernel.json').read_text())
         first=apply(['10.235.0.2/32'])
+        assert first.get('daemon_reloads')==1 and (base/'system/nginx.service.d/oci-hub-overlay.conf').is_file()
         same=apply(['10.235.0.2/32']);assert same['activations']==first['activations'],'unchanged config restarted'
+        assert same.get('daemon_reloads')==1,'unchanged nginx drop-in reloaded systemd'
         added=apply(['10.235.0.2/32','10.235.0.3/32'])
         assert added['allowed_ips']==added['routes']==['10.235.0.2/32','10.235.0.3/32']
         assert added['activations']==same['activations']+1

@@ -153,6 +153,7 @@ run_suite() {
       run_test tests/oci-hub/test-native-mosh.py --needs sshd --needs ssh-keygen
       # The authorization tasks set the group to the user name (Linux user-private groups).
       run_test tests/oci-hub/test-native-authorization.py --linux --needs ssh-keygen
+      run_test tests/oci-hub/test-spoke-boot-order.py
       run_test tests/oci-hub/test-spoke-reconcile.py --root --needs wg-quick
       run_test tests/oci-hub/test-network.py --root --needs ip --needs nft --needs iptables
       ;;

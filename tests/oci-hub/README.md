@@ -12,6 +12,8 @@ REPO_VALIDATION_ALLOW_ROOT=1 scripts/ci/validate-test-suites.sh oci-hub
 
 `test-native-authorization.py` 依赖 Linux 的同名用户组，macOS 上报 `NOT RUN`。
 
+`test-spoke-boot-order.py` 执行 `oci-hub-spoke/tasks/vpn.yml` 里的 nginx drop-in 任务（合成 systemctl；vpn.yml 经 `oci-hub-mosh` 在开户和设备变更时都会运行），检查 nginx 排在并拉起 `wg-quick@wg-workspace.service` 之后、仅在 drop-in 变化时 `daemon-reload`。桌面 nginx 监听 overlay 地址，没有这个顺序时重启后 `nginx -t` 因地址尚不存在而失败。不验证真实开机顺序。
+
 Terraform mock-provider 测试在 PR 校验内运行：`scripts/ci/validate-terraform.sh` 对 `terraform/oci` 和 `terraform/remotecc` 先跑准备脚本生成临时 root，再在其中 `terraform init -backend=false` 和 `terraform test`，结束后删除临时 root。改动 `terraform/oci/*`、本目录除 `startup.tftest.hcl` 外的 `*.tftest.hcl`、`prepare-oci-terraform.py`、`restored-hub/` 或校验脚本本身会选中 `terraform/oci`；改动本目录其他文件（含 `startup.tftest.hcl`）会选中 `terraform/remotecc`。本地用同一入口（已用 CI 固定的 Terraform 1.14.9 和 1.17.1 验证）：
 
 ```bash
