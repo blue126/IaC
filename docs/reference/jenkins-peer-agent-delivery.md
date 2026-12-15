@@ -1,6 +1,6 @@
 # 首个 Jenkins peer agent 本地交付与范围取舍
 
-2026-11-02 集成修复：已扩展当前完整原生闭包、moved/heredoc、四份跟踪公开输入、两个已命名 terraform_data 的 cty payload、公开 inventory JSON 和 OpenBao 标识输出。source_raw 内容、桥接 comments 与公钥使用配置/state/refresh 成对脱敏，未知字段、类型、来源和 private 仍拒绝。真实 Terraform 1.14.4 / bpg 0.70.0 经假 HTTPS PVE 与实际 broker 的 bridge/snippet/VM/LXC Read 已通过，CPU 2→3 与桥接 MTU 1400→1500 可预测，上游写次数 0。评审、PR CI、合并由当前任务另记录，生产验收未完成。
+2026-11-02 集成修复：已扩展当前完整原生闭包、moved/heredoc、四份跟踪公开输入、两个已命名 terraform_data 的 cty payload、公开 inventory JSON 和 OpenBao 标识输出。source_raw 内容、桥接 comments 与公钥使用配置/state/refresh 成对脱敏，未知字段、类型、来源和 private 仍拒绝。真实 Terraform 1.14.4 / bpg 0.70.0 经假 HTTPS PVE 与实际 broker 的 bridge/snippet/VM/LXC Read 已通过，CPU 2→3 与桥接 MTU 1400→1500 可预测，上游写次数 0。评审、PR CI、合并由当前任务另记录，生产验收未完成。这里描述的 broker / 源码投影 Read 路径已于 2026-12-15 随只读 plan 路径删除。
 
 整理日期：2026-10-23。结论：本地代码实现与评审完成，生产部署与 CI-only 移交未完成。本记录整理已有证据，不表示重新执行了生产验收或新一轮外部评审。
 
@@ -19,19 +19,18 @@
 | 保留内容 | 对应要求与必要性 |
 | --- | --- |
 | CT110 Terraform、host vars、agent Deploy/Verify | S1：复用现有 LXC 模块，恢复唯一目标和 inventory；不扩展其他节点 |
-| 三 UID、systemd unit、离线工具链及锁 | S2/S4：隔开 plan、deploy、私有应用身份；限制每次作业的能力和依赖来源 |
-| producer/projection/broker、schema 与 Read 策略 | S3：真实 provider 预测能力，同时避免把 HCP/PVE mutation 凭据和 raw state 交给 plan |
+| 两 UID、systemd unit、离线工具链及锁 | S2/S4：隔开 deploy、私有应用身份；限制每次作业的能力和依赖来源 |
 | admission、runner/client、事务审批、网络/probe 与材料校验 | S4：固定来源和 scope、两次审批、串行执行、残留隔离；由角色安装并由服务或入口调用 |
 | watchdog、controller maintenance、bootstrap/config gate、证据收集 | S5/S7：独立于 Jenkins 的恢复和自更新，以及 controller=0 前的真实证据门槛 |
-| 三个 staged Jenkins 入口、job 映射、应用接入契约 | S6：保持旧入口，准备五 job 的调度和清理验收；私有代码留在所属仓库 |
-| 工具链准备/投影策略更新 CLI、回归与集成夹具 | S2/S3/S8：生成和核对离线材料、审核配置闭包，以及验证实际失败分支；不增加新框架 |
+| 两个 staged Jenkins 入口、job 映射、应用接入契约 | S6：保持旧入口，准备四 job 的调度和清理验收；私有代码留在所属仓库 |
+| 工具链准备 CLI、回归与集成夹具 | S2/S8：生成和核对离线材料，以及验证实际失败分支；不增加新框架 |
 | `_bmad/custom/bmad-build-auto.toml` 两处文档路径修正 | 本任务已批准的 Auto 执行适配；不改变部署行为或评审规则 |
 
-20 个 `scripts/jenkins/*.py` 均有角色安装、运行调用或指南操作入口；其中准备工具链和更新投影策略是运维 CLI，不是常驻服务。三个大 JSON 由实际角色/代码消费：toolchain lock 用于离线安装，provider schema 与 plan policy 用于成对投影和 broker 约束。未仅因行数多就删除或重新格式化这些材料。
+15 个 `scripts/jenkins/*.py` 均有角色安装、运行调用或指南操作入口；其中准备工具链是运维 CLI，不是常驻服务。toolchain lock 这一大 JSON 由实际角色/代码消费，用于离线安装。2026-12-15 起只读 plan 路径（plan job、只读 plan 执行身份、HCP 快照与源码投影、broker 及其 schema/策略）已删除，见决定 2026-11-06 第 16、19 项。
 
 2026-10-23 后续精简仅移除未调用的旧 JSON 投影三函数与未消费的 `ci/agent-access.yml`，将 HTTP 重定向拒绝原语归入已有 `control.py`，并取消 peer 对 broker 服务脚本的复制依赖。原生投影及真实 root policy 来源见现行规格与部署指南；以上历史提交和评审证据仍对应原交付时点。 本次精简保留原 98 项并新增 1 项，99 项回归、真实固定 provider 假上游预测（写次数 0）及相关 Ansible/文档验证通过。Gemini 完成 intent/edge 两层；用户于 2026-10-23 明确授权主代理复核替代另两层，复核未发现需追加修复或延期的问题。完整 B 的生产验收仍待部署阶段授权。
 
-当前 `jenkins_agent_activate`、gateway/watchdog 激活和五 job enabled 均默认关闭，`cutover_authorized=false`，controller 保持 bootstrap。保留现有 `Jenkinsfile` 和 `Jenkinsfile-webhook-router` 的基线行为，新入口通过 staged 验证后再获批切换。
+当前 `jenkins_agent_activate`、gateway/watchdog 激活和四 job enabled 均默认关闭，`cutover_authorized=false`，controller 保持 bootstrap。保留现有 `Jenkinsfile` 和 `Jenkinsfile-webhook-router` 的基线行为，新入口通过 staged 验证后再获批切换。
 
 ## 最终评审与取舍
 
@@ -58,7 +57,7 @@
 | B11 | 不追加修复 | skip inspection后when引用results失败。Queue task第一条when与inspection使用同一activate/runner gate，Ansible顺序短路；第一条false时不求值results。此前真实role首装/未激活夹具已执行通过，所述skip场景没有missing attribute。 |
 | B12 | 不追加修复 | 解包后chown跟随任意symlink越界。Runner解包前toolchain.check_archive、restore/drill前inspect_tar均只允许普通文件/目录，拒绝软/硬链接；私有root暂存区在启动消费者前chown，没有所述从archive进入symlink的路径。三个调用链均核对，避免重复nofollow保护。 |
 | E1 | 不追加修复 | legacy Terraform异常退出码137等被视作无变更。这是原样保留的9e入口既有行为，peer transaction.run已经拒绝非允许退出码。按用户本轮取舍，仅保留历史旁注，不为了恢复旧入口而顺带扩展legacy功能改造；不声称该问题不存在或已修复。 |
-| V1 | 已修复 | prepare_plan_ca生产hook缺少正常CI中的直接覆盖。复用RunnerTests.execute_fixture的plan profile，新增test_plan_ca_staging_and_execute_hook_use_public_readable_certificate，覆盖实际execute hook、有效CA/0444、非法CA拒绝和非plan不读取。 |
+| V1 | 已修复 | plan profile 的 CA 暂存 hook 缺少正常CI中的直接覆盖。当时新增了覆盖实际execute hook的回归；2026-12-15 只读 plan 路径删除，该 hook 与回归一并移除。 |
 | V2 | 已修复 | apps-validation的真实Git object/tree检查未进CI回归。SourcePreflightTests.test_apps_validation_checks_real_repair_object_sha_and_tree_digest使用合成local bare Git，验证真实对象/tree摘要以及缺对象、错SHA、错摘要和畸形摘要的拒绝。 |
 
 ## 本地验证证据与复现
@@ -76,7 +75,7 @@
 | `jenkins-role-fixture-test.py` | 9 |
 | **合计** | **98** |
 
-- 真实 Terraform 1.14.4 / bpg 0.70 经 broker 对假 HTTPS PVE 上游预测 VM/LXC CPU 2→3，假上游写次数 0；真实 Terraform dynamic inventory 与合成加密 Vault 的审批前后集成通过。
+- 真实 Terraform dynamic inventory 与合成加密 Vault 的审批前后集成通过。当时经 broker 的 provider 预测集成已随只读 plan 路径于 2026-12-15 删除。
 - repository fixtures、相关 41 文件离线 Ansible lint/control syntax、tracked 34 HCL fmt 和 native 31 文件 init/validate 通过；Ansible/HCL 此后未变化。native validate 仅有既存 CT120 timeout_start 弃用警告。
 - 真实 Sandbox proc-root 反例验证了 user namespace 的隔离机制；这些结果不替代目标 LXC 的实际 systemd/cgroup 能力验证。
 - 指定验证 Sandbox：`iac-codex-jenkins-peer-recovery-direct-v130`，linux_arm64；Kit 的 Terraform 1.14.9 / Ansible-core 2.20.10 与目标运行版本不同。另校验 Terraform 1.14.4；目标 amd64、Java 25、Ansible 2.19.12 尚需现场验收。
@@ -84,16 +83,14 @@
 在该 Sandbox 的仓库根目录，单个普通套件使用 `python3 tests/ci/<suite>.py`；Ansible role fixture 需 login shell 激活已有工具环境。真实 provider 集成需提供对应 Terraform 二进制和已锁 provider mirror：
 
 ```bash
-python3 tests/ci/jenkins-peer-provider-test.py --terraform <terraform-1.14.4> --mirror <locked-provider-mirror>
 python3 tests/ci/jenkins-inventory-scope-test.py --terraform <terraform-1.14.4> --mirror <locked-provider-mirror>
-python3 tests/ci/jenkins-peer-test.py --project-native
 ```
 
 原始验证日志仍在任务 Sandbox 的 `/tmp/jenkins-peer-final-*.log` 等任务路径中，属于临时证据，可能随 Sandbox 清理消失；本记录保留版本、结果、覆盖与复现入口，不复制完整日志或巨量源码清单。临时二进制/mirror 不存在时，在已有安装授权范围内重新准备材料；不得用真实凭据或生产写入代替夹具。
 
 2026-11-02 七套回归在指定 Sandbox 共通过 103 项（12、27、5、4、4、42、9）；当前完整原生投影 init/validate 通过，仅既有 CT120 弃用警告。
 
-本轮新增回归验证实际签名 producer、非空 roster 与所有 resource/moved 块保留；新增或变化的来源/template/input、符号链接、未知 cty 类型和嵌套 JSON 均拒绝。源与 schema 指纹继续由既有 updater 生成；四份公开输入不复制到策略作为第二份名册。运行策略必须逐名填写 `bridges[alias][node]`；默认空范围与 disabled broker 保持不启用。snippet 文件 Read 只列 storage content，不授予 source_file、本地/URL 文件或 SSH 读取。
+2026-11-02 曾为签名 producer、源码投影和 broker Read 策略新增回归；这些代码与回归已于 2026-12-15 随只读 plan 路径删除。
 
 ## 本次资料整理验证
 
@@ -105,7 +102,7 @@ python3 tests/ci/jenkins-peer-test.py --project-native
 
 1. IPAM/state/VMID/模板/存储复核，创建 CT110，目标 amd64 整套离线安装、真实秘密登记与节点重连。
 2. 目标 LXC 的双向 namespace/proc/socket、IPv4/IPv6、cgroup、abort/双 fork/残留、并发及 OOM/磁盘预算验证。
-3. 真实只读身份最小权限、当前 root/provider 覆盖和盲区验证；五 job 的调度、分阶段凭据、审批、清理证据及应用所有者补丁。
+3. 四 job 的调度、分阶段凭据、审批、清理证据及应用所有者补丁（只读身份与 provider 预测已于 2026-12-15 随只读 plan 路径删除）。
 4. 获批约 10 分钟停服窗口内完成实际备份/演练、故意失败恢复、Gitea 不变及独立自更新验证。
 5. 两次 Ansible 幂等验证及全部移交证据齐全后，单独批准 controller=0，再由正常 Jenkins plan 对账。
 

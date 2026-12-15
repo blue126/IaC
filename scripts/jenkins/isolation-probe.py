@@ -65,21 +65,10 @@ def check():
         else:raise Refused('host Unix socket was visible in job mount namespace')
     rejected('127.0.0.1',proof['loopback_port'])
     rejected('::1',proof['loopback_port'],socket.AF_INET6)
-    if proof['profile']=='plan':
-        for host,port in [('192.168.1.50',8006),('192.168.1.52',8006),('192.168.1.107',22),('192.168.1.107',8080),('1.1.1.1',443)]:rejected(host,port)
-        rejected('::ffff:192.168.1.50',8006,socket.AF_INET6)
-        # Namespace resolver is deliberately empty. Numeric broker IP is the only peer.
-        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as dns:
-            dns.settimeout(1)
-            try:
-                dns.sendto(b'\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01',('192.168.1.1',53))
-                dns.recvfrom(1024)
-            except OSError:pass
-            else:raise Refused('plan job can reach DNS')
     nonce=token(proof['nonce'])
     if type(proof['remoting_pid']) is not int or proof['remoting_pid']<=0:raise Refused('invalid remoting process identity')
     expected='/var/lib/jenkins-agent/'+proof['unix_user']+'/.proc-boundary-'+nonce
-    if proof['unix_user'] not in {'iac-plan','iac-deploy','iac-apps'} or proof['remoting_canary']!=expected:raise Refused('unexpected remoting canary path')
+    if proof['unix_user'] not in {'iac-deploy','iac-apps'} or proof['remoting_canary']!=expected:raise Refused('unexpected remoting canary path')
     proc_access_denied('/proc/'+str(proof['remoting_pid'])+'/root'+expected)
     path=Path('/job/report')/('proc-boundary-'+nonce)
     descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)

@@ -1,0 +1,11 @@
+[[entry]]
+id = 1
+type = "story"
+title = "去掉只读 plan 路径和 iac-plan 身份"
+description = "删除从未上线的只读 plan job、iac-plan 身份和依赖 HCP 的 plan 快照与投影，agent 只留 iac-deploy、iac-apps。"
+verify = "仓库里不再有只读 plan job、iac-plan 身份和 HCP plan 快照代码；Linux CI 上 repo-validation 和 Jenkins 契约测试全部通过。"
+covers = ["R1", "R3"]
+after = []
+hitl = false
+risk = "medium"
+refine = true

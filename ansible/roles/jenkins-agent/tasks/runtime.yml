@@ -27,7 +27,7 @@
     owner: root
     group: root
     mode: "0555"
-  loop: [control.py, toolchain.py, job-runner.py, job-network.py, runner-client.py, transaction.py, plan-task.py, isolation-probe.py, job-entry.py, collect-handoff-evidence.py]
+  loop: [control.py, toolchain.py, job-runner.py, job-network.py, runner-client.py, transaction.py, isolation-probe.py, job-entry.py, collect-handoff-evidence.py]
   notify: Queue Jenkins agent maintenance
 
 - name: Copy complete toolchain lock
@@ -106,11 +106,11 @@
   changed_when: false
   no_log: true
 
-- name: Assert three distinct non-root execution identities
+- name: Assert two distinct non-root execution identities
   ansible.builtin.assert:
     that:
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | min > 0
-      - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 3
+      - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 2
 
 - name: Create Jenkins agent installation directory
   ansible.builtin.file:
@@ -266,7 +266,7 @@
     that:
       - jenkins_agent_runner_config | length > 0
       - jenkins_agent_wrapper_trust | length > 0
-      - jenkins_agent_client_certificates | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-plan']
+      - jenkins_agent_client_certificates | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
       - jenkins_agent_root_certificates | length > 0
       - jenkins_agent_public_keys | length > 0
   when: jenkins_agent_activate | bool

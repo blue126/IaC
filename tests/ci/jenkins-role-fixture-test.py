@@ -69,23 +69,19 @@ class RoleTests(unittest.TestCase):
         self.assertEqual(len(lint_calls),1)
 
     def test_actual_verify_shell_and_boundary_script_reject_each_forbidden_group(self):
-        identity=self.bin/'id';identity.write_text('#!/bin/bash\nif [[ "$1" == -u ]]; then [[ "$#" == 1 ]] && echo 0 || echo 1001; else [[ "${2:-iac-plan}" == "$MALICIOUS_TARGET" ]] && echo "$MALICIOUS_TARGET $MALICIOUS_GROUP" || echo "${2:-iac-plan}"; fi\n');identity.chmod(0o755)
+        identity=self.bin/'id';identity.write_text('#!/bin/bash\nif [[ "$1" == -u ]]; then [[ "$#" == 1 ]] && echo 0 || echo 1001; else [[ "${2:-iac-deploy}" == "$MALICIOUS_TARGET" ]] && echo "$MALICIOUS_TARGET $MALICIOUS_GROUP" || echo "${2:-iac-deploy}"; fi\n');identity.chmod(0o755)
         for name,body in [('stat','echo 700'),('systemctl','[[ "$*" == *MemoryMax* ]] && echo 268435456 || echo yes'),('runuser','exit 1')]:
             path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
-        playbook=self.tasks('ansible/playbooks/deploy-jenkins-agent.yml')
-        shell=next(task['shell'] for play in playbook for task in play.get('tasks',[]) if task.get('name')=='Check plan identity privilege boundaries')
         script=(ROOT/'ansible/tests/jenkins-agent/verify-boundaries.sh').read_text()
-        for user in ['iac-plan','iac-deploy','iac-apps']:
+        for user in ['iac-deploy','iac-apps']:
             for group in ['sudo','docker']:
                 env={**self.env,'MALICIOUS_TARGET':user,'MALICIOUS_GROUP':group}
                 with self.subTest(user=user,group=group):
                     result=subprocess.run(['bash','-c',script],env=env,capture_output=True);self.assertNotEqual(result.returncode,0)
-                    if user=='iac-plan':self.assertNotEqual(subprocess.run(['bash','-c',shell],env=env,capture_output=True).returncode,0)
     def test_actual_verify_tasks_support_staged_and_active_without_starting_services(self):
         tasks=self.tasks('ansible/playbooks/deploy-jenkins-agent.yml')[1]['tasks']
         start=next(index for index,task in enumerate(tasks) if task['name']=='Check Jenkins agent service status')
-        finish=next(index for index,task in enumerate(tasks) if task['name']=='Check plan identity privilege boundaries')
-        tasks=tasks[start:finish]
+        tasks=tasks[start:]
         library=self.base/'library';library.mkdir();self.env['ANSIBLE_LIBRARY']=str(library)
         fixture=self.base/'verify-state.json';log=self.base/'verify-queries.log'
         self.env['JENKINS_VERIFY_FIXTURE']=str(fixture);self.env['JENKINS_VERIFY_LOG']=str(log)
@@ -101,7 +97,7 @@ module.exit_json(changed=False,status=fixture['services'][name])
         (library/'stat.py').write_text(shared+'''module=AnsibleModule(argument_spec={'path':{'type':'str','required':True}})
 module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
 ''')
-        users=['iac-plan','iac-deploy','iac-apps']
+        users=['iac-deploy','iac-apps']
         files={path:{'exists':True,'isreg':True,'pw_name':'root','gr_name':'root','mode':mode} for path,mode in [
             ('/etc/systemd/system/jenkins-agent@.service','0644'),('/etc/systemd/system/jenkins-job-runner.service','0644'),
             ('/etc/systemd/system/jenkins-job-runner.socket','0644'),('/opt/jenkins-agent/agent.jar','0555')]}
@@ -134,7 +130,7 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
                 self.assertTrue(log.read_text().splitlines())
                 if activated:self.assertNotIn('jenkins-job-runner.socket',log.read_text().splitlines())
 
-    def test_role_rescue_stops_three_agents_and_persists_both_fences(self):
+    def test_role_rescue_stops_both_agents_and_persists_both_fences(self):
         tasks=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
         marker=copy.deepcopy(next(task for task in tasks if task['name']=='Mark agent configuration as incomplete during staging'))
         marker['copy'].update(dest=str(self.base/'agent-update-incomplete'),owner=pwd.getpwuid(os.getuid()).pw_name,group=grp.getgrgid(os.getgid()).gr_name)
@@ -148,7 +144,7 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         result=self.play([marker,block]);self.assertNotEqual(result.returncode,0,result.stdout)
         self.assertEqual((self.base/'agent-update-incomplete').read_text(),'staging\n')
         self.assertIn('agent configuration failed',json.loads((self.base/'quarantine.json').read_text())['reason'])
-        self.assertEqual(log.read_text().split(),['stop','jenkins-agent@iac-plan.service','jenkins-agent@iac-deploy.service','jenkins-agent@iac-apps.service'])
+        self.assertEqual(log.read_text().split(),['stop','jenkins-agent@iac-deploy.service','jenkins-agent@iac-apps.service'])
     def test_actual_tls_preflight_templates_accept_valid_and_reject_bad_material(self):
         ca_key=self.base/'ca.key';ca=self.base/'ca.crt'
         subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-keyout',str(ca_key),'-out',str(ca),'-subj','/CN=SyntheticCA','-addext','basicConstraints=critical,CA:TRUE'],check=True,capture_output=True)
@@ -160,27 +156,33 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
             return {'ca':ca.read_text(),'certificate':cert.read_text(),'key':key.read_text()}
         value=certificate('iac-peer-remoting','clientAuth');root_value=certificate('iac-peer-root','clientAuth')
         server_value=certificate('controller','serverAuth')
-        clients=[{'name':name,**value} for name in ['iac-plan','iac-deploy','iac-apps']]
-        roots=[{'filename':name,'value':content} for name,content in [('controller-ca.pem',root_value['ca']),('broker-ca.pem',server_value['ca']),('admission.crt',root_value['certificate']),('admission.key',root_value['key'])]]
+        clients=[{'name':name,**value} for name in ['iac-deploy','iac-apps']]
+        roots=[{'filename':name,'value':content} for name,content in [('controller-ca.pem',root_value['ca']),('admission.crt',root_value['certificate']),('admission.key',root_value['key'])]]
         tasks=self.tasks('ansible/roles/jenkins-agent/tasks/runtime.yml');task=next(item for item in tasks if item['name']=='Validate all peer TLS materials before writing secrets')
         environment=Environment();environment.globals['lookup']=lambda kind,path:Path(path).read_text()
         script=environment.from_string(task['command']['argv'][2]).render(role_path=str(ROOT/'ansible/roles/jenkins-agent'))
-        for changed,expected in [(None,0),('empty',1),('name',1),('path',1),('wrong-key',1),('root-as-remoting',1),('missing-broker-ca',1),('invalid-broker-ca',1),('extra-path',1)]:
+        for changed,expected in [(None,0),('empty',1),('name',1),('path',1),('wrong-key',1),('root-as-remoting',1),('extra-path',1)]:
             data={'kind':'agent','clients':copy.deepcopy(clients),'roots':copy.deepcopy(roots)}
             if changed=='empty':data['clients'][0]['certificate']=''
             if changed=='name':data['clients'][0]['name']='other'
             if changed=='path':data['roots'][0]['filename']='../escape'
             if changed=='wrong-key':data['clients'][0]['key']=value['certificate']
             if changed=='root-as-remoting':data['clients'][0].update(root_value)
-            if changed=='missing-broker-ca':data['roots']=[item for item in data['roots'] if item['filename']!='broker-ca.pem']
-            if changed=='invalid-broker-ca':data['roots'][1]['value']='invalid CA'
             if changed=='extra-path':data['roots'].append({'filename':'../escape','value':ca.read_text()})
             result=subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True)
             with self.subTest(changed=changed):self.assertEqual(result.returncode==0,expected==0,result.stderr)
-        policies=[{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','ca':'/fixture/ca.pem'}]*2
+        policies=[{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/ca.pem','ca':'/fixture/ca.pem'}]
         bindings=[{'path':path,'value':content} for path,content in [('/fixture/server.crt',server_value['certificate']),('/fixture/server.key',server_value['key']),('/fixture/ca.pem',server_value['ca'])]]
         data={'kind':'gateway','policies':policies,'bindings':bindings}
         self.assertEqual(subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True).returncode,0)
+        for count in [0,2]:
+            with self.subTest(policies=count):
+                self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps({**data,'policies':policies*count}),text=True,capture_output=True).returncode,0)
+        # Other controller service bindings (signing and digest keys) stay allowed.
+        extra=copy.deepcopy(data);extra['bindings'].append({'path':'/etc/jenkins-control/signing.key','value':'synthetic'})
+        self.assertEqual(subprocess.run(['python3','-c',script],input=json.dumps(extra),text=True,capture_output=True).returncode,0)
+        stray=copy.deepcopy(data);stray['bindings'].append({'path':'/etc/jenkins-plan-gateway/retired.pem','value':server_value['ca']})
+        self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps(stray),text=True,capture_output=True).returncode,0)
         data['bindings'][0]['value']=value['certificate'];data['bindings'][1]['value']=value['key']
         self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True).returncode,0)
 
@@ -189,9 +191,11 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         for private,public,name in [(key,cert,'server'),(client_key,client_ca,'client')]:
             subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN='+name,'-addext','subjectAltName=IP:192.168.1.107','-keyout',str(private),'-out',str(public)],check=True,capture_output=True)
         bindings=[{'path':path,'value':value} for path,value in [('/fixture/server.crt',cert.read_text()),('/fixture/server.key',key.read_text()),('/fixture/server-ca.pem',cert.read_text()),('/fixture/client-ca.pem',client_ca.read_text())]]
-        variables={'role_path':str(ROOT/'ansible/roles/jenkins-plan-gateway'),'jenkins_plan_gateway_tls_certificate':'/fixture/server.crt','jenkins_plan_gateway_tls_key':'/fixture/server.key','jenkins_plan_gateway_tls_ca':'/fixture/server-ca.pem','jenkins_admission_policy':{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/server-ca.pem','peer_ca':'/fixture/client-ca.pem'},'jenkins_plan_gateway_secret_files':bindings}
+        variables={'role_path':str(ROOT/'ansible/roles/jenkins-plan-gateway'),'jenkins_admission_policy':{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/server-ca.pem','peer_ca':'/fixture/client-ca.pem'},'jenkins_plan_gateway_secret_files':bindings}
         task=next(x for x in self.tasks('ansible/roles/jenkins-plan-gateway/tasks/main.yml') if x['name']=='Validate gateway and admission TLS before writing bindings')
         result=self.play([task],variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        stray=copy.deepcopy(variables);stray['jenkins_plan_gateway_secret_files'].append({'path':'/etc/jenkins-plan-gateway/retired.pem','value':cert.read_text()})
+        result=self.play([task],stray);self.assertNotEqual(result.returncode,0)
         variables['jenkins_admission_policy']['server_ca']='relative.pem';variables['jenkins_plan_gateway_secret_files'].append({'path':'relative.pem','value':cert.read_text()})
         result=self.play([task],variables);self.assertNotEqual(result.returncode,0)
 
@@ -229,8 +233,8 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         for task in [*block,handler]:
             if 'copy' in task:task['copy'].update(dest=str(pending),owner=user,group=group)
             if task.get('name')=='Inspect remoting services for asynchronous reconciliation':task['command']['argv'][0]=str(systemctl)
-        names=['iac-plan','iac-deploy','iac-apps']
-        for activated,runner_rc,agent_rc,changed,ok,expect_pending,starts in [(False,3,3,True,True,False,0),(True,3,3,True,True,False,5),(True,0,0,True,True,True,0),(True,0,3,False,True,True,0),(False,0,0,True,False,False,0)]:
+        names=['iac-deploy','iac-apps']
+        for activated,runner_rc,agent_rc,changed,ok,expect_pending,starts in [(False,3,3,True,True,False,0),(True,3,3,True,True,False,4),(True,0,0,True,True,True,0),(True,0,3,False,True,True,0),(False,0,0,True,False,False,0)]:
             pending.unlink(missing_ok=True);log.write_text('');incomplete.write_text('staging')
             state.write_text(json.dumps({'jenkins-job-runner.service':runner_rc,**{'jenkins-agent@'+name+'.service':agent_rc for name in names}}))
             runtime.write_text(yaml.safe_dump([{'name':'Synthetic runtime change','debug':{'msg':'fixture'},'changed_when':changed,'notify':'Queue Jenkins agent maintenance'}]))
@@ -269,7 +273,7 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         for name in ['control.py','controller-maintenance.py']:
             shutil.copyfile(ROOT/'scripts/jenkins'/name,helpers/name);(helpers/name).chmod(0o500);shutil.copyfile(ROOT/'scripts/jenkins'/name,sources/name)
         ci=role.parents[2]/'ci';ci.mkdir();(ci/'toolchain-bom.yml').write_text(yaml.safe_dump(bom))
-        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-plan','iac-deploy','iac-apps']],'ci_toolchain_bom':bom,'jenkins_controller_change_authorized':False,'jenkins_controller_watchdog_ready':False,'jenkins_controller_restore_tested_backup_ready':False,'jenkins_controller_change_authorization_id':'','jenkins_controller_watchdog_bundle_sha256':'','jenkins_controller_restore_test_evidence_id':''}
+        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-deploy','iac-apps']],'ci_toolchain_bom':bom,'jenkins_controller_change_authorized':False,'jenkins_controller_watchdog_ready':False,'jenkins_controller_restore_tested_backup_ready':False,'jenkins_controller_change_authorization_id':'','jenkins_controller_watchdog_bundle_sha256':'','jenkins_controller_restore_test_evidence_id':''}
         setup=[]
         for source,destination,mode in [('jenkins.yaml.j2',home/'casc/jenkins.yaml','0640'),('jenkins.service.override.conf.j2',service/'10-casc.conf','0644')]:setup.append({'name':'Render synthetic existing configuration','template':{'src':source,'dest':str(destination),'mode':mode}})
         result=self.play(setup,variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)

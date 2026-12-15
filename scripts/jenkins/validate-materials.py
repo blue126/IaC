@@ -49,19 +49,19 @@ def validate(data):
     kind=data['kind']
     if kind=='agent':
         clients=data['clients'];roots=data['roots']
-        if sorted(item['name'] for item in clients)!=['iac-apps','iac-deploy','iac-plan']:raise Refused('exact three client identities required')
+        if sorted(item['name'] for item in clients)!=['iac-apps','iac-deploy']:raise Refused('exact two client identities required')
         if len({item['filename'] for item in roots})!=len(roots):raise Refused('duplicate root binding')
         root={}
         for item in roots:basename(item['filename']);root[item['filename']]=item['value']
         for item in clients:tls_material(item['ca'],item['certificate'],item['key'],identity='iac-peer-remoting')
         tls_material(root['controller-ca.pem'],root['admission.crt'],root['admission.key'],identity='iac-peer-root')
-        ssl.create_default_context(cadata=root['broker-ca.pem'])
     elif kind=='gateway':
         files={item['path']:item['value'] for item in data['bindings']}
-        broker,admission=data['policies']
-        for policy in [broker,admission]:
-            if any(not isinstance(policy.get(name),str) or not policy[name].startswith('/') for name in ['certificate','private_key','ca']):raise Refused('explicit TLS paths required')
-            tls_material(files[policy['ca']],files[policy['certificate']],files[policy['private_key']],server_ip='192.168.1.107')
+        [admission]=data['policies']
+        if any(not isinstance(admission.get(name),str) or not admission[name].startswith('/') for name in ['certificate','private_key','ca']):raise Refused('explicit TLS paths required')
+        tls_material(files[admission['ca']],files[admission['certificate']],files[admission['private_key']],server_ip='192.168.1.107')
+        # The retired plan gateway directory is no longer created; refuse its bindings.
+        if any(path.startswith('/etc/jenkins-plan-gateway/') for path in files):raise Refused('binding for the retired plan gateway')
     elif kind=='watchdog':
         for item in data['peer_bindings']+data['controller_bindings']:basename(item['filename'])
         ssh_material(data['public'],data['private'])

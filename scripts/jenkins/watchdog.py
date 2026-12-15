@@ -22,7 +22,7 @@ def start_remoting():
     if (BASE/'quarantine.json').exists() or (BASE/'agent-update-incomplete').exists():
         raise Refused('persistent runtime fence blocks remoting')
     REMOTING_READY.write_text('authorized-maintenance-reconnect\n');REMOTING_READY.chmod(0o600)
-    for identity in ['iac-plan','iac-deploy','iac-apps']:
+    for identity in ['iac-deploy','iac-apps']:
         command(['systemctl','start','jenkins-agent@'+identity+'.service'])
 
 
@@ -167,7 +167,7 @@ class Watchdog:
             expected=record['old_tuple'] if record['phase']=='recovered' else record['new_tuple']
             start_remoting()
             nodes=request(self.policy,{'mode':'agent-status','nonce':record['nonce']+'_nodes_'+str(now)})
-            if set(nodes)!={'iac-plan','iac-deploy','iac-apps'} or any(node['offline'] for node in nodes.values()):
+            if set(nodes)!={'iac-deploy','iac-apps'} or any(node['offline'] for node in nodes.values()):
                 atomic_json(BASE/'maintenance-diagnostic.json',{'status':'waiting-for-agent-reconnection','nonce':record['nonce'],'time':now})
                 return
             result=request(self.policy,{'mode':'resume','nonce':record['nonce']+'_resume_'+str(now),'backup_id':record['backup_id'],'backup_sha256':record['backup_sha256'],'expected_tuple':expected})
@@ -226,7 +226,7 @@ def capture_and_drill(policy,envelope):
         if any(path!=verified_backup for path in BASE.glob('candidate-*.tar')):raise Refused('unverified local candidate requires signed discard')
         atomic_json(BASE/'maintenance.json',{'phase':'baseline','nonce':nonce,'expires_at':int(time.time())+600})
         REMOTING_READY.unlink(missing_ok=True)
-        for identity in ['iac-plan','iac-deploy','iac-apps']:command(['systemctl','stop','jenkins-agent@'+identity+'.service'])
+        for identity in ['iac-deploy','iac-apps']:command(['systemctl','stop','jenkins-agent@'+identity+'.service'])
         before=request(policy,{'mode':'status','nonce':nonce+'_before'})
         stopped=False
         armed=False
@@ -300,9 +300,9 @@ def update_agents(policy):
         atomic_json(BASE/'maintenance.json',{'phase':'agent-update','nonce':nonce})
         try:
             previous_connections=request(policy,{'mode':'agent-status','nonce':nonce+'_before'})
-            if set(previous_connections)!={'iac-plan','iac-deploy','iac-apps'}:raise Refused('incomplete prior connection map')
+            if set(previous_connections)!={'iac-deploy','iac-apps'}:raise Refused('incomplete prior connection map')
             REMOTING_READY.unlink(missing_ok=True)
-            for identity in ['iac-plan','iac-deploy','iac-apps']:
+            for identity in ['iac-deploy','iac-apps']:
                 command(['systemctl','stop','jenkins-agent@'+identity+'.service'])
             fcntl.flock(lock,fcntl.LOCK_UN)
             command(['systemctl','daemon-reload'])
@@ -313,14 +313,14 @@ def update_agents(policy):
             deadline=time.monotonic()+180
             while time.monotonic()<deadline:
                 status=request(policy,{'mode':'agent-status','nonce':nonce+'_'+str(int(time.time()))})
-                if set(status)=={'iac-plan','iac-deploy','iac-apps'} and all(value['offline'] is False and type(value['connect_time']) is int and value['connect_time']>previous_connections[name]['connect_time'] for name,value in status.items()):
+                if set(status)=={'iac-deploy','iac-apps'} and all(value['offline'] is False and type(value['connect_time']) is int and value['connect_time']>previous_connections[name]['connect_time'] for name,value in status.items()):
                     pending.unlink();return
                 time.sleep(5)
             raise Refused('agents failed to reconnect after asynchronous update')
         except Exception:
             REMOTING_READY.unlink(missing_ok=True)
             atomic_json(BASE/'quarantine.json',{'reason':'agent maintenance failed','nonce':nonce})
-            for identity in ['iac-plan','iac-deploy','iac-apps']:
+            for identity in ['iac-deploy','iac-apps']:
                 subprocess.run(['systemctl','stop','jenkins-agent@'+identity+'.service'],capture_output=True,check=False)
             raise
         finally:(BASE/'maintenance.json').unlink(missing_ok=True)
