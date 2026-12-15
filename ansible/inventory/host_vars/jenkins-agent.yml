@@ -1,7 +1,6 @@
 ---
 proxmox_node: pve0
 proxmox_vmid: 110
-jenkins_agent_plan_secret: "{{ vault_jenkins_agent_plan_secret }}"
 jenkins_agent_deploy_secret: "{{ vault_jenkins_agent_deploy_secret }}"
 jenkins_agent_apps_secret: "{{ vault_jenkins_agent_apps_secret }}"
 # Explicit bootstrap authorization is required before installing the offline kit.

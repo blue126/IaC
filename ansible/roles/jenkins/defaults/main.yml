@@ -23,11 +23,6 @@ jenkins_controller_watchdog_bundle_sha256: ""
 jenkins_controller_restore_test_evidence_id: ""
 
 jenkins_casc_nodes:
-  - name: iac-plan
-    description: Isolated read-only planning executor
-    labels: iac-plan
-    remote_fs: /var/lib/jenkins-agent/iac-plan
-    executors: 1
   - name: iac-deploy
     description: Isolated trusted mutation executor
     labels: iac-deploy

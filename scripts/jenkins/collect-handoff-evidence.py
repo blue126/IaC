@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 from control import Refused,atomic_json,private_file,sha_file,verify
 
-JOBS={'IaC-Homelab-Pipeline','IaC-ReadOnly-Plan','Webhook-Router','n8n-rental','n8n-rental-clasp-validation'}
+JOBS={'IaC-Homelab-Pipeline','Webhook-Router','n8n-rental','n8n-rental-clasp-validation'}
 
 
 def collect(mapping,destination,runner):
-    if set(mapping)!=JOBS:raise Refused('all five mapped jobs are required')
+    if set(mapping)!=JOBS:raise Refused('all four mapped jobs are required')
     destination=Path(destination);destination.mkdir(mode=0o700)
     result={'jobs':{},'evidence_files':{}}
     for index,job in enumerate(sorted(mapping)):

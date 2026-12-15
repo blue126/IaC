@@ -60,7 +60,7 @@ class BoundaryTests(unittest.TestCase):
         with patch.object(runner,'validate_admission',return_value=(self.payload,self.profile)),patch.object(runner.os,'chown'),patch.object(runner.pwd,'getpwnam',return_value=type('Identity',(),{'pw_gid':os.getgid()})()),patch.object(self.service,'controller',side_effect=control.Refused('interrupted')),patch.object(runner,'Path',side_effect=paths),patch.object(runner,'command',side_effect=lambda argv:'loaded' if 'LoadState' in argv else '.' if 'ControlGroup' in argv else ''),patch.object(runner.subprocess,'run') as services:
             with self.assertRaisesRegex(control.Refused,'cleanup failed'):self.service.execute({},self.uid)
             self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue(Path(self.record['directory']).exists())
-            self.assertEqual(services.call_count,3)
+            self.assertEqual(services.call_count,2)
     def test_real_status_rejects_job_owned_phase_and_digest_injection(self):
         directory=Path(self.record['directory']);(directory/'report').mkdir(parents=True);(directory/'control').mkdir()
         self.service.active=self.record;control.atomic_json(self.base/('used-'+self.nonce+'.json'),{'uid':self.uid})

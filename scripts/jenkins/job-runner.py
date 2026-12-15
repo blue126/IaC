@@ -28,20 +28,23 @@ from control import NoRedirect, Refused, atomic_json, command, private_file, tok
 BASE = Path('/var/lib/jenkins-agent-control')
 CONFIG = Path('/etc/jenkins-agent/runner.json')
 REMOTING_READY = Path('/run/jenkins-agent-remoting-ready')
-IDENTITIES = {'iac-plan', 'iac-deploy', 'iac-apps'}
+IDENTITIES = {'iac-deploy', 'iac-apps'}
+EXECUTION_PROFILES = {'deploy', 'apps-publish', 'apps-validation'}
 
 
 def validate_admission(envelope, config, uid, now=None):
     payload = verify(envelope, config['keys'], 'job-admission', now)
+    if payload.get('job') not in config['profiles']:
+        raise Refused('job outside the fixed profile map')
     profile = config['profiles'][payload['job']]
+    if profile.get('name') not in EXECUTION_PROFILES:
+        raise Refused('unknown execution profile')
     if profile['user'] not in IDENTITIES or pwd.getpwnam(profile['user']).pw_uid != uid or payload.get('uid')!=uid or payload.get('unix_user')!=profile['user']:
         raise Refused('peer UID does not match signed job identity')
     if payload['profile'] != profile['name'] or sorted(payload['scope']) != sorted(profile['scope']):
         raise Refused('job profile or scope differs from authorization')
     if not __import__('re').fullmatch('[0-9a-f]{40}', payload['sha']):
         raise Refused('immutable source SHA required')
-    if profile['user'] == 'iac-plan' and (profile.get('secrets') or profile.get('dns')):
-        raise Refused('plan profile cannot receive secrets or DNS')
     if profile.get('enabled') is not True:
         raise Refused('profile is not activated')
     timeout=profile.get('timeout',3600)
@@ -175,13 +178,6 @@ class Runner:
         atomic_json(path,value)
         path.chmod(0o444)
 
-    def prepare_plan_ca(self,directory,profile):
-        if profile['name']!='plan':return
-        content=private_file('/etc/jenkins-agent/control/broker-ca.pem').read_text()
-        ssl.create_default_context(cadata=content)
-        target=directory/'control/broker-ca.pem'
-        target.write_text(content);target.chmod(0o444)
-
     def bind_secrets(self,record,stage):
         import hashlib
         secrets=self.controller('secrets',{'nonce':record['nonce'],'stage':stage})
@@ -296,7 +292,6 @@ class Runner:
                 directory.mkdir(mode=0o711)
                 (directory/'control').mkdir(mode=0o755)
                 self.publish_control(directory,'admission.json',envelope)
-                self.prepare_plan_ca(directory,profile)
                 for child in ['home', 'tmp', 'workspace','report']:
                     (directory/child).mkdir(mode=0o700)
                     os.chown(directory/child, uid, pwd.getpwnam(profile['user']).pw_gid)
@@ -385,11 +380,6 @@ class Runner:
                         report=directory/'report/status.json'
                         event=read_job_report(report,uid)
                         if event is not None:result['summary']=event.get('summary',{})
-                        if profile['name']=='plan' and result['exit_code']==0:
-                            finalized=self.controller('finalize',{'nonce':nonce})
-                            final=verify(finalized,self.config['keys'],'plan-result')
-                            result['prediction']=finalized
-                            if final['status']=='stale':result['status']='failed'
                         if result['exit_code']==77:self.quarantine('job isolation probe failed before secret binding')
                         if fields.get('Result') in {'oom-kill','resources'}:self.quarantine('job exceeded its memory/resource budget')
                         if fields.get('Result') != 'success':

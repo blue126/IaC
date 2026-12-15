@@ -17,6 +17,10 @@ def main():
     if any(admission.get(key)!=value for key,value in original.items() if key not in {'purpose','issued_at','expires_at'}):
         raise Refused('entry lease differs from original run')
     if [sha,build,nonce]!=[admission['sha'],str(admission['build']),admission['nonce']]:raise Refused('entry differs from signed build')
+    fixed={'deploy':'/opt/jenkins-agent/control/transaction.py',
+           'apps-publish':'/opt/jenkins-agent/apps/publish.py','apps-validation':'/opt/jenkins-agent/apps/validation.py'}
+    # Refuse an unknown profile before the isolation probe and secret binding.
+    if admission.get('profile') not in fixed:raise Refused('unknown execution profile')
     probe=SourceFileLoader('entry_isolation',str(Path(__file__).with_name('isolation-probe.py'))).load_module()
     try:proof=probe.check()
     except Exception:raise SystemExit(77)
@@ -25,8 +29,6 @@ def main():
     while not Path('/job/control/secrets-ready.json').exists():
         if time.monotonic()>deadline:raise Refused('root pre-secret admission timed out')
         time.sleep(0.25)
-    fixed={'deploy':'/opt/jenkins-agent/control/transaction.py','plan':'/opt/jenkins-agent/control/plan-task.py',
-           'apps-publish':'/opt/jenkins-agent/apps/publish.py','apps-validation':'/opt/jenkins-agent/apps/validation.py'}
     target=private_file(fixed[admission['profile']])
     if admission['profile'].startswith('apps-') and (sha_file(target)!=trust['application_wrappers'][admission['profile']] or sha_file(target)!=admission['application_inputs']['wrapper_sha256']):
         raise Refused('application wrapper was not the reviewed fixed artifact')

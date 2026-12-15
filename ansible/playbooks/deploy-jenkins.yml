@@ -63,7 +63,6 @@
       ansible.builtin.stat:
         path: "/var/lib/jenkins/nodes/{{ item }}/config.xml"
       loop:
-        - iac-plan
         - iac-deploy
         - iac-apps
       register: jenkins_casc_node_files
@@ -88,9 +87,6 @@
       args:
         executable: /bin/bash
       loop:
-        - name: iac-plan
-          config: /var/lib/jenkins/nodes/iac-plan/config.xml
-          remote_fs: /var/lib/jenkins-agent/iac-plan
         - name: iac-deploy
           config: /var/lib/jenkins/nodes/iac-deploy/config.xml
           remote_fs: /var/lib/jenkins-agent/iac-deploy

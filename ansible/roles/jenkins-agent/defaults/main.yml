@@ -8,12 +8,9 @@ jenkins_agent_config_dir: /etc/jenkins-agent
 jenkins_agent_install_authorized: false
 jenkins_agent_activate: false
 jenkins_agent_offline_kit: /var/lib/jenkins-agent-kit
-jenkins_agent_plan_secret: ""
 jenkins_agent_deploy_secret: ""
 jenkins_agent_apps_secret: ""
 jenkins_agent_instances:
-  - name: iac-plan
-    secret: "{{ jenkins_agent_plan_secret }}"
   - name: iac-deploy
     secret: "{{ jenkins_agent_deploy_secret }}"
   - name: iac-apps
