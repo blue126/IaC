@@ -3,6 +3,7 @@
 *.tfstate
 *.tfstate.backup
 *.tfstate.*.backup
+*.tfstate.serial-*
 # Saved plans include resolved sensitive inputs.
 *.tfplan
 *.plan

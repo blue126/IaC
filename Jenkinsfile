@@ -2,8 +2,6 @@ pipeline {
     agent any
 
     environment {
-        // Terraform Cloud token
-        TF_TOKEN_app_terraform_io = credentials('terraform-cloud-token')
         // Ansible Vault password file path
         ANSIBLE_VAULT_PASSWORD_FILE = "${WORKSPACE}/ansible/.vault_pass"
     }
@@ -206,7 +204,9 @@ pipeline {
                 script {
                     def initProxmox = (env.NEEDS_TF_PROXMOX == 'true' || env.ANSIBLE_PLAYBOOKS?.trim())
                     if (initProxmox) {
-                        dir('terraform/proxmox') { sh 'terraform init -input=false' }
+                        // -reconfigure: the backend moved from HCP to a local path on
+                        // this controller; it never migrates state.
+                        dir('terraform/proxmox') { sh 'terraform init -input=false -reconfigure' }
                     }
                     if (!initProxmox) {
                         echo 'Skipping Terraform init: no TF changes and no playbooks to deploy.'
@@ -296,6 +296,15 @@ pipeline {
             steps {
                 dir('terraform/proxmox') {
                     sh 'terraform apply -input=false tfplan'
+                    // Keep one copy per state serial beside the state.
+                    sh '''
+                        set -eu
+                        state=/var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
+                        serial=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$state")
+                        case "$serial" in ''|*[!0-9]*) echo "Cannot read the state serial" >&2; exit 1 ;; esac
+                        install -d -m 0700 "$(dirname "$state")/backups"
+                        install -m 0600 "$state" "$(dirname "$state")/backups/terraform.tfstate.serial-$serial"
+                    '''
                 }
             }
         }

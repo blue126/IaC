@@ -6,8 +6,8 @@
 
 ```
                         +-----------------------+
-                        |    HCP Terraform      |
-                        |   (Remote State)      |
+                        |  Terraform (local     |
+                        |  state, see below)    |
                         +----------+------------+
                                    |
               +--------------------+--------------------+
@@ -37,7 +37,7 @@
 ### Design Principles
 
 - **Separation of Concerns** — Terraform provisions infrastructure; Ansible configures services
-- **Single Source of Truth** — HCP Terraform for state, Ansible Vault for secrets, Netbox for IPAM
+- **Single Source of Truth** — Terraform local state (proxmox on the Jenkins controller, oci on the Mac), Ansible Vault for secrets, Netbox for IPAM
 - **Two-Stage Deployments** — Every playbook includes automated verification (port checks, HTTP tests, DB connectivity)
 - **Dynamic Inventory** — Ansible discovers hosts from Terraform state via `cloud.terraform.terraform_provider`
 
@@ -50,7 +50,7 @@
 | **CI/CD** | Jenkins pipelines with change-based routing |
 | **Networking** | Tailscale mesh VPN, Caddy reverse proxy, Cloudflare Tunnel |
 | **Secret Management** | Ansible Vault + Terraform secrets bridge |
-| **State Backend** | HCP Terraform (local execution mode) |
+| **State Backend** | Terraform local backend: proxmox on Jenkins CT 107, oci on the Mac, remotecc on the executor (HCP Terraform suspended 2026-12-09) |
 | **Dev Environment** | macOS host + per-checkout uv toolchain (`.venv`) |
 
 ## Repository Structure
