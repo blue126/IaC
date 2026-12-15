@@ -204,9 +204,10 @@ pipeline {
                 script {
                     def initProxmox = (env.NEEDS_TF_PROXMOX == 'true' || env.ANSIBLE_PLAYBOOKS?.trim())
                     if (initProxmox) {
-                        // -reconfigure: the backend moved from HCP to a local path on
-                        // this controller; it never migrates state.
-                        dir('terraform/proxmox') { sh 'terraform init -input=false -reconfigure' }
+                        // No -reconfigure: with it, init offers to migrate the inventory
+                        // copy terraform.tfstate in this directory and fails without input.
+                        // The workspace was reconfigured to the local backend once by hand.
+                        dir('terraform/proxmox') { sh 'terraform init -input=false' }
                     }
                     if (!initProxmox) {
                         echo 'Skipping Terraform init: no TF changes and no playbooks to deploy.'
