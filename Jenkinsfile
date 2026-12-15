@@ -298,8 +298,10 @@ pipeline {
                     sh 'terraform apply -input=false tfplan'
                     // Keep one copy per state serial beside the state.
                     sh '''
+                        set -eu
                         state=/var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
                         serial=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$state")
+                        case "$serial" in ''|*[!0-9]*) echo "Cannot read the state serial" >&2; exit 1 ;; esac
                         install -d -m 0700 "$(dirname "$state")/backups"
                         install -m 0600 "$state" "$(dirname "$state")/backups/terraform.tfstate.serial-$serial"
                     '''
