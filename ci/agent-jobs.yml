@@ -5,17 +5,6 @@ controller_mode: bootstrap
 # Keep existing online entries pinned until the corresponding new entry has
 # scheduling, credential-scope and cleanup evidence. Local source is staged.
 jobs:
-  IaC-ReadOnly-Plan:
-    node: iac-plan
-    unix_user: iac-plan
-    profile: plan
-    pipeline: Jenkinsfile-plan
-    branch: main
-    manual_only: true
-    scope: ['root:proxmox']
-    secrets: []
-    enabled: false
-    evidence: null
   IaC-Homelab-Pipeline:
     node: iac-deploy
     unix_user: iac-deploy

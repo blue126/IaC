@@ -17,7 +17,6 @@
       check_mode: false
       ansible.builtin.command: "id -u {{ item }}"
       loop:
-        - iac-plan
         - iac-deploy
         - iac-apps
       register: jenkins_agent_account_ids
@@ -31,16 +30,16 @@
       loop_control:
         label: "{{ item.item }}"
 
-    - name: Assert all three peer identities have distinct Unix IDs
+    - name: Assert both peer identities have distinct Unix IDs
       ansible.builtin.assert:
         that:
-          - jenkins_agent_account_ids.results | map(attribute='stdout') | unique | length == 3
+          - jenkins_agent_account_ids.results | map(attribute='stdout') | unique | length == 2
 
     - name: Check Jenkins agent private directories
       ansible.builtin.stat:
         path: >-
           /var/lib/jenkins-agent/{{ item.0 }}{{ '/' + item.1 if item.1 else '' }}
-      loop: "{{ ['iac-plan', 'iac-deploy', 'iac-apps'] | product(['', 'workspace', 'tmp']) | list }}"
+      loop: "{{ ['iac-deploy', 'iac-apps'] | product(['', 'workspace', 'tmp']) | list }}"
       loop_control:
         label: "{{ item.0 }}:{{ item.1 | default('home', true) }}"
       register: jenkins_agent_directory_stats
@@ -60,7 +59,6 @@
       ansible.builtin.systemd:
         name: "jenkins-agent@{{ item }}"
       loop:
-        - iac-plan
         - iac-deploy
         - iac-apps
       register: jenkins_agent_service_status
@@ -147,14 +145,3 @@
         that:
           - not jenkins_agent_staged_remoting_ready.stat.exists
       when: not jenkins_agent_activate | default(false) | bool
-
-    - name: Check plan identity privilege boundaries
-      ansible.builtin.shell: |
-        set -euo pipefail
-        if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then exit 1; fi
-        [[ ! -r /var/run/docker.sock && ! -w /var/run/docker.sock ]]
-      args:
-        executable: /bin/bash
-      become: true
-      become_user: iac-plan
-      changed_when: false

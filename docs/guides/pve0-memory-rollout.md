@@ -9,7 +9,7 @@
 | 事项 | 管理入口与执行者责任 |
 |---|---|
 | terraform/proxmox 内 VM 的规格/balloon | 在对应服务文件改参数，走 PR；合并后由 Jenkins 生成 plan，操作者在 Apply 审批点确认。不在本地 apply，不直接 qm set |
-| VM 116 remotecc-ops | 属于 terraform/remotecc，由 `wsctl` 驱动，不走 Jenkins；不在本方案试点范围 |
+| VM 116 remotecc-ops | 属于 terraform/remotecc（现在私有 remotecc 仓库的 `IaC/` 下），由 `wsctl` 驱动，不走 Jenkins；不在本方案试点范围 |
 | 114/115 等无 Terraform 声明的 guest | 用户先确认管理所有者、恢复责任与权威配置；本方案不改动 |
 | 宿主 ARC | Ansible 操作者先新增获批的宿主内存角色和 Deploy + Verify play，定向 pve0；当前仓库没有该入口，本文不假定存在 |
 | 服务验证 | 各服务所有者比较功能、任务积压、错误率、延迟和负载周期；宿主健康不能代替应用健康 |

@@ -2,8 +2,6 @@ pipeline {
     agent any
 
     environment {
-        // Terraform Cloud token
-        TF_TOKEN_app_terraform_io = credentials('terraform-cloud-token')
         // Ansible Vault password file path
         ANSIBLE_VAULT_PASSWORD_FILE = "${WORKSPACE}/ansible/.vault_pass"
     }
@@ -206,6 +204,9 @@ pipeline {
                 script {
                     def initProxmox = (env.NEEDS_TF_PROXMOX == 'true' || env.ANSIBLE_PLAYBOOKS?.trim())
                     if (initProxmox) {
+                        // No -reconfigure: with it, init offers to migrate the inventory
+                        // copy terraform.tfstate in this directory and fails without input.
+                        // The workspace was reconfigured to the local backend once by hand.
                         dir('terraform/proxmox') { sh 'terraform init -input=false' }
                     }
                     if (!initProxmox) {
@@ -296,6 +297,15 @@ pipeline {
             steps {
                 dir('terraform/proxmox') {
                     sh 'terraform apply -input=false tfplan'
+                    // Keep one copy per state serial beside the state.
+                    sh '''
+                        set -eu
+                        state=/var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
+                        serial=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$state")
+                        case "$serial" in ''|*[!0-9]*) echo "Cannot read the state serial" >&2; exit 1 ;; esac
+                        install -d -m 0700 "$(dirname "$state")/backups"
+                        install -m 0600 "$state" "$(dirname "$state")/backups/terraform.tfstate.serial-$serial"
+                    '''
                 }
             }
         }
@@ -378,7 +388,7 @@ pipeline {
         always {
             // Cleanup sensitive files
             sh 'rm -f $ANSIBLE_VAULT_PASSWORD_FILE'
-            sh 'rm -f terraform/proxmox/secrets.auto.tfvars terraform/remotecc/secrets.auto.tfvars'
+            sh 'rm -f terraform/proxmox/secrets.auto.tfvars'
             sh 'rm -f terraform/oci/secrets.auto.tfvars'
         }
         success {

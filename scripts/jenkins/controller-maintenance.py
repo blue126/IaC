@@ -24,7 +24,7 @@ SERVICE_CONFIG=Path('/etc/systemd/system/jenkins.service.d')
 CLEANUP_FIELDS={'unit_stopped','cgroup_empty','netns_removed','bindings_removed','workspace_removed'}
 FENCE=HOME/'init.groovy.d/00-peer-recovery-fence.groovy'
 FENCE_SOURCE='jenkins.model.Jenkins.get().doQuietDown()\n'
-EXPECTED_JOBS={'IaC-Homelab-Pipeline','Webhook-Router','n8n-rental','n8n-rental-clasp-validation','IaC-ReadOnly-Plan'}
+EXPECTED_JOBS={'IaC-Homelab-Pipeline','Webhook-Router','n8n-rental','n8n-rental-clasp-validation'}
 
 
 def tuple_for(home=HOME):
@@ -86,7 +86,7 @@ def validate_evidence(envelope,policy,now=None,zero=False,require_armed=True):
     if zero:
         jobs=evidence.get('jobs',{})
         if set(jobs)!=EXPECTED_JOBS:
-            raise Refused('every surviving job and the new plan entry needs migration evidence')
+            raise Refused('every surviving job needs migration evidence')
         migration=policy.get('migration_inputs',{})
         if set(migration)!=EXPECTED_JOBS:raise Refused('current approved migration input map is required')
         for job,record in jobs.items():
@@ -114,7 +114,7 @@ def validate_evidence(envelope,policy,now=None,zero=False,require_armed=True):
                     or observed['isolation_verified'] is not True or not isinstance(cleanup,dict) or set(cleanup)!=CLEANUP_FIELDS
                     or any(value is not True for value in cleanup.values())):
                     raise Refused('job migration execution evidence did not verify: '+job)
-                expected='iac-plan' if job=='IaC-ReadOnly-Plan' else 'iac-deploy' if job=='IaC-Homelab-Pipeline' else 'iac-apps'
+                expected='iac-deploy' if job=='IaC-Homelab-Pipeline' else 'iac-apps'
                 if job!='Webhook-Router' and observed['node']!=expected:raise Refused('job ran on the wrong identity')
         required_extra={'agent_reconnect','second_ansible_run','normal_plan','normal_deploy','oom_budget','failed_maintenance_restore'}
         command_names={item['name'] for item in evidence['commands'] if item['exit_code']==0}
@@ -445,7 +445,7 @@ class Controller:
                 if self.status()['ActiveState'] not in {'inactive','failed'}:raise Refused('failure stop did not stop Jenkins')
             result=self.status()
         elif phase=='agent-status':
-            script="import groovy.json.JsonOutput; import jenkins.model.Jenkins; println(JsonOutput.toJson(['iac-plan','iac-deploy','iac-apps'].collectEntries { name -> def c=Jenkins.get().getComputer(name); [name,[offline:c==null || c.isOffline(),connect_time:c==null ? 0 : c.getConnectTime()]] }))"
+            script="import groovy.json.JsonOutput; import jenkins.model.Jenkins; println(JsonOutput.toJson(['iac-deploy','iac-apps'].collectEntries { name -> def c=Jenkins.get().getComputer(name); [name,[offline:c==null || c.isOffline(),connect_time:c==null ? 0 : c.getConnectTime()]] }))"
             result=json.loads(self.api('scriptText',True,{'script':script}))
         elif phase=='status':result=self.status()
         elif phase=='stop':self.stop();result=self.status()

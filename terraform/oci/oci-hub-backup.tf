@@ -25,3 +25,49 @@ resource "oci_core_volume_backup_policy_assignment" "oci_hub_boot_volume" {
   asset_id  = oci_core_instance.oracle_cloud_ubuntu2404.boot_volume_id
   policy_id = oci_core_volume_backup_policy.oci_hub_weekly.id
 }
+
+# Backup alert (AD-15): OCI itself emails the admin; nothing here needs the
+# executor to hold OCI credentials. The subscription stays pending until the
+# admin clicks the confirmation link in OCI's first email.
+# The topic name is unique in the tenancy and cannot be changed in place.
+resource "oci_ons_notification_topic" "oci_hub_backup_alerts" {
+  compartment_id = var.tenancy_ocid
+  name           = "oci-hub-backup-alerts"
+  description    = "OCI Hub boot volume backup alerts (AD-32)"
+}
+
+resource "oci_ons_subscription" "oci_hub_backup_alerts_email" {
+  compartment_id = var.tenancy_ocid
+  topic_id       = oci_ons_notification_topic.oci_hub_backup_alerts.id
+  protocol       = "EMAIL"
+  endpoint       = "hello@willfan.me"
+}
+
+# Matches only boot volume backup end events whose status is operationFailed,
+# scheduled and manual alike. The status path was read from a real event on
+# 2026-12-08: data.additionalDetails.status, operationSucceed on success.
+# It cannot alert when no backup is attempted at all: a detached policy, an
+# assignment left on an old volume, and possibly the 5-backup limit.
+# Events delivery is at least once, so an alert can arrive twice.
+resource "oci_events_rule" "oci_hub_backup_end" {
+  compartment_id = var.tenancy_ocid
+  display_name   = "oci-hub-backup-end"
+  description    = "Email the admin when a boot volume backup fails (AD-32)"
+  is_enabled     = true
+  condition = jsonencode({
+    eventType = ["com.oraclecloud.blockvolumes.createbootvolumebackup.end"]
+    data = {
+      additionalDetails = {
+        status = ["operationFailed"]
+      }
+    }
+  })
+
+  actions {
+    actions {
+      action_type = "ONS"
+      is_enabled  = true
+      topic_id    = oci_ons_notification_topic.oci_hub_backup_alerts.id
+    }
+  }
+}

@@ -10,6 +10,8 @@ resource "oci_core_instance" "oracle_cloud_ubuntu2404" {
     ocpus         = 2
   }
 
+  # Ignored by lifecycle below: edits to source_id (the image) or
+  # boot_volume_size_in_gbs change nothing on the running instance.
   source_details {
     source_id               = "ocid1.image.oc1.ap-sydney-1.aaaaaaaay46dnss2xv46ueh6osq5q6u33h5bateig3az4e6eo24ru2vb4zea"
     source_type             = "image"
@@ -19,6 +21,11 @@ resource "oci_core_instance" "oracle_cloud_ubuntu2404" {
   metadata = {
     ssh_authorized_keys = file(var.ssh_public_key)
   }
+
+  # If prevent_destroy is ever bypassed, a destroy keeps the boot volume
+  # instead of deleting it with the instance (it then costs storage until
+  # someone deletes it).
+  preserve_boot_volume = true
 
   create_vnic_details {
     assign_public_ip = true
@@ -32,7 +39,9 @@ resource "oci_core_instance" "oracle_cloud_ubuntu2404" {
   # instance, either of which would discard the restore. prevent_destroy refuses
   # plans that destroy this resource only while this block stays in the
   # configuration: rename it only with a moved block, and never remove it
-  # without a removed block that sets destroy = false.
+  # without a removed block that sets destroy = false. The backup policy
+  # assignment in oci-hub-backup.tf refers to this instance, so removing the
+  # instance also needs a removed block for that assignment.
   lifecycle {
     prevent_destroy = true
     ignore_changes  = [metadata, defined_tags, freeform_tags, create_vnic_details[0].defined_tags, source_details]

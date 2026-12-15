@@ -15,13 +15,13 @@
     that:
       - jenkins_agent_controller_url | length > 0
       - ci_toolchain_bom.jenkins.agent_jar.sha256 is match('^[0-9a-f]{64}$')
-      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-plan']
-      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 3
+      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
+      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 2
       - jenkins_agent_base_dir == '/var/lib/jenkins-agent'
       - jenkins_agent_config_dir == '/etc/jenkins-agent'
       - jenkins_agent_jar_path == '/opt/jenkins-agent/agent.jar'
     fail_msg: >-
-      Jenkins agent URL, pinned agent.jar checksum, and the exact plan/deploy/apps
+      Jenkins agent URL, pinned agent.jar checksum, and the exact deploy/apps
       identities are required.
 
 - name: Validate Jenkins agent connection secrets
@@ -155,7 +155,7 @@
   rescue:
     - name: Stop all remoting identities after partial configuration
       ansible.builtin.command:
-        argv: [systemctl, stop, 'jenkins-agent@iac-plan.service', 'jenkins-agent@iac-deploy.service', 'jenkins-agent@iac-apps.service']
+        argv: [systemctl, stop, 'jenkins-agent@iac-deploy.service', 'jenkins-agent@iac-apps.service']
       changed_when: true
       failed_when: false
 

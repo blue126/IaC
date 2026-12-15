@@ -7,7 +7,7 @@ paradigm: '三层所有权：Terraform 管云和虚拟化资源，Ansible 管 OS
 scope: '公开 IaC 仓库中服务员工工作区的部分：terraform/oci、terraform/remotecc、oci-hub 与 oci-hub-pve role、scripts/oci-hub/firewall.py'
 status: final
 created: '2026-11-22'
-updated: '2026-11-22'
+updated: '2026-12-08'
 binds: [terraform-oci, terraform-oci-hub-workspaces, oci-hub, oci-hub-pve, firewall, wireguardusrmgr, wsctl]
 sources: [私有 remotecc 仓库的员工生命周期 spine（architecture-employee-lifecycle.md）]
 ---
@@ -71,7 +71,7 @@ flowchart LR
 
 - **Binds:** `terraform/remotecc`、bpg/proxmox、`oci-hub-pve`、`pve-sdn.py`
 - **Prevents:** VM 和 VNet 分属两个写者；SDN 清理靠单独脚本
-- **Rule:** 目标状态下 zone、VNet、子网和 VM 由同一份 Terraform 输入创建和删除，`pve-sdn.py` 退役。实现 story 先升级 provider 并确认 plan 没有意外差异，版本钉在 1.0 以下，再导入现有对象。provider 不支持 SDN 全局锁，applier 会提交全部 pending，所以 Terraform 运行前做预检：取锁确认没有无关 pending 后释放，依靠 `wsctl` 运行锁串行，接受预检到提交之间的窗口。升级前核实共享模块 `proxmox-vm`、`terraform/proxmox` 和 API token 的 SDN 权限。完成前 `oci-hub-pve` 仍是 SDN 唯一写者，部署合同里“固定 0.70、不升级”一条由该 story 修订
+- **Rule:** 目标状态下 zone、VNet、子网和 VM 由同一份 Terraform 输入创建和删除，`pve-sdn.py` 退役。实现 story 先升级 provider 并确认 plan 没有意外差异，版本钉在 1.0 以下，再导入现有对象。provider 不支持 SDN 全局锁，applier 会提交全部 pending，所以 Terraform 运行前做预检：取锁确认没有无关 pending 后释放，依靠 `wsctl` 运行锁串行，接受预检到提交之间的窗口。升级前核实共享模块 `proxmox-vm`、`terraform/proxmox` 和 API token 的 SDN 权限。完成前 `oci-hub-pve` 仍是 SDN 唯一写者。provider 升级已完成（2026-12-09，两个 root 都钉 0.118.1，部署合同已改为该版本）；部署合同里“不创建 Terraform SDN 资源”一条由导入 SDN 的 story 修订
 
 ### AD-30 — 防火墙代码只由 role 下发 [ADOPTED]
 
@@ -85,12 +85,17 @@ flowchart LR
 - **Prevents:** 线上文件成为唯一副本；role 无法重跑
 - **Rule:** 静态配置放 role 和 inventory，`wireguardusrmgr.json` 由 role 生成，字段固定为现有的 `profile`、`database`、`portal_url`、`portal_username`、`portal_token`，加 AD-27 的 `interfaces`、`pairs_url`、`pairs_token`。Portal 的 4 个密钥（管理员密码、API 令牌、session、CSRF）和配对接口的只读令牌放 Ansible Vault，role 可随时重跑。密钥迁移属于凭据改动，需单独授权
 - **落地（2026-11-17，用户授权）：** 4 个 Portal 密钥原样从线上 `portal.yaml` 复制进 IaC Vault（`vault_oci_hub_portal_*`，未轮换，BWS 仍有恢复副本，轮换时两边一起改）；`executor.json` 由 role 用现有字段加 `usage_file` 生成；Portal 程序改为从上游 Release 下载并校验固定 sha256；`boundary.json` 只在新主机上写入，已有主机由 `wsctl` 维护。文件名仍是 `executor.json`，AD-27 的 `interfaces`、`pairs_url`、`pairs_token` 等 AD-27 落地再加
+- **落地（2026-12-08，用户授权）：** 配对接口和 `paid_through` 快照接口共用的 OCI Hub 只读令牌随机生成（64 个小写十六进制字符），放 IaC Vault 的 `vault_oci_hub_site_read_token`，只在 Vault、没有 BWS 副本；网站的 Worker Secret 和 role 的引用由私有仓库的后续 story 加入
 
 ### AD-32 — Hub 备份与恢复 [ADOPTED]
 
 - **Binds:** `terraform/oci`、OCI Hub 启动卷、`endpoint`、`wsctl`
 - **Prevents:** 给执行器加 OCI 凭据；恢复时才发现 IP 变了没有预案；恢复后账本和 D1 不一致
-- **Rule:** OCI Hub 整机丢失靠启动卷备份恢复，从零重建是备用。Terraform 自定义备份策略，每周一次，保留期 4 周，留在 5 份免费额度内，手动备份也计入。策略实际分配失败时改用定时任务调 OCI API，并自己清理旧备份，运行位置由 story 定，不放执行器（AD-15 不变）。恢复优先在同一实例上替换启动卷以保留临时 IP。同机的 Anki、unified-proxy、BookOrbit 会一起回退，恢复前确认它们空闲。恢复前用 `terraform/oci` 的隔离开关关闭 WireGuard 入站，防止备份里的旧身份重新生效，隔离期间 NSG 只经这个开关变更。恢复后先确认备份里的服务版本和配置兼容，按 AD-27 的顺序升级。恢复后 OCI timer 用只读令牌从网站拉取 `paid_through` 快照（AD-12），按 D1 双向对账，执行器不推送、不持 OCI 凭据。对账补登记备份之后开户的员工，清掉备份之后退役或改址的身份。全部通过才解除隔离，任一步失败就保持。备份之后的月用量、采样基线和 Portal 人工原因会回退，这是接受的数据损失，恢复报告要列出。Hub 实例设 `prevent_destroy`，`ignore_changes` 加 `source_details`。公网 IP 保持临时 IP，变更时按 `docs/deployment/oci-hub-ip-change.md` 处理。上线前置：演练替换启动卷后 IP 不变、`terraform plan` 无漂移、备份策略绑定仍有效。新实例恢复分支在“全量切换 endpoint” story 完成前受阻
+- **Rule:** OCI Hub 整机丢失靠启动卷备份恢复，从零重建是备用。Terraform 自定义备份策略，每周一次，保留期 4 周，留在 5 份免费额度内，手动备份也计入。策略实际分配失败时改用定时任务调 OCI API，并自己清理旧备份，运行位置由 story 定，不放执行器（AD-15 不变）。恢复优先在同一实例上替换启动卷以保留临时 IP。同机的 Anki、unified-proxy、BookOrbit 会一起回退，恢复前确认它们空闲。恢复前用 `terraform/oci` 的隔离开关关闭 WireGuard 入站，防止备份里的旧身份重新生效，隔离期间 NSG 只经这个开关变更。开关只删放 Hub 规则的那个 NSG（现为 `existing_nsg_id` 指向的 unified-proxy NSG）里的 WireGuard 规则。隔离成立看有效入口，不看开关本身，分三段（2026-12-08 用户决定），见下方列表。恢复后先确认备份里的服务版本和配置兼容，按 AD-27 的顺序升级。恢复后 OCI timer 用只读令牌从网站拉取 `paid_through` 快照（AD-12），按 D1 双向对账，执行器不推送、不持 OCI 凭据。对账补登记备份之后开户的员工，清掉备份之后退役或改址的身份。全部通过才解除隔离，任一步失败就保持。备份之后的月用量、采样基线和 Portal 人工原因会回退，这是接受的数据损失，恢复报告要列出。Hub 实例设 `prevent_destroy`，`ignore_changes` 加 `source_details`。公网 IP 保持临时 IP，变更时按 `docs/deployment/oci-hub-ip-change.md` 处理。上线前置：演练按下方三段隔离，替换启动卷后 IP 不变；换卷后第一次 `terraform plan` 只替换备份策略绑定一项（启动卷 ID 变了），紧接着 apply，之后 plan 无漂移，新启动卷带着备份策略。新实例恢复分支在“全量切换 endpoint” story 完成前受阻
+- **隔离三段：**
+  1. 换卷前：Hub VNIC 上的每个 NSG 和子网安全列表都不放行 Hub 的两个 WireGuard 端口（`wg-users`、`wg-workspaces`，现为 UDP 51824、51825）。不成立就不换卷；别的 NSG 放行时先经 Terraform 改掉，子网安全列表不在 Terraform，人工改掉并记入恢复报告，再重新核对。
+  2. 换卷开机后、解除隔离前，第一件事在 Hub 本机核对：没有 UDP 51824/51825 流量进来，`wg show` 没有新的握手，恢复出的配置里没有带 Endpoint 的对端（`wsctl` 从不创建这种对端，只可能来自人工改 Portal）。任一项不成立就立即停掉 WireGuard 接口并保持隔离，人工处理。停机是否清掉 NSG 已跟踪的流未经验证（OCI 只要有流量就保持跟踪，对端每 15 秒 keepalive），上线前的演练要用一个在线对端确认它被切断。在线对端指测试员工的一台设备（只有一套生产环境，测试靠测试员工隔离，见私有 spine 的环境约定）：打开隔离开关前已握手并持续发 keepalive，打开后在 Hub 上 `wg show` 看它的最近握手时间不再更新、计数不再增长才算切断。
+  3. 对账通过（第 4 步）、第 2 段的核对在解除前重做一次仍成立，才解除隔离；任一段不成立就保持隔离。
 
 ## 与私有 spine 的接口
 
@@ -115,7 +120,7 @@ flowchart LR
 | Name | Version |
 | --- | --- |
 | ansible-core（`.venv`，uv 管理） | `>=2.16,<2.21`（当前 2.20.10） |
-| Terraform provider bpg/proxmox | 0.70.0（AD-29 要升级，目标版本在实现 story 核验并钉在 1.0 以下；2026-11 最新为 0.120.0） |
+| Terraform provider bpg/proxmox | 0.118.1（`terraform/remotecc` 与 `terraform/proxmox` 同版本，钉在 1.0 以下；2026-12-09 升级，真实 plan 无 replace/destroy） |
 | Terraform provider oracle/oci | 8.3.0 |
 | wg-portal | v2.3.1 |
 
@@ -130,11 +135,11 @@ ansible/roles/           # oci-hub、oci-hub-pve、执行器 VM 角色
 
 | 重建顺序 | OCI Hub 整机恢复 | 从零重建（备用，账本丢失的处理未定，受阻） |
 | --- | --- | --- |
-| 1 | 确认同机服务空闲，打开隔离开关，恢复启动卷，优先同一实例替换；不能替换就走 IP 预案（受阻，见 AD-32） | Terraform 建实例和网络，按 IP 预案改地址 |
-| 2 | `terraform plan` 确认无漂移，核对备份策略绑定 | `deploy-oci-hub.yml --skip-tags verify` |
+| 1 | 确认同机服务空闲，打开隔离开关，核对隔离第 1 段（不成立就停在这一步），恢复启动卷，优先同一实例替换；不能替换就走 IP 预案（受阻，见 AD-32）；开机后立即做隔离第 2 段的核对 | Terraform 建实例和网络，按 IP 预案改地址 |
+| 2 | 隔离开关保持打开；`terraform plan` 应只替换备份策略绑定一项，多于这一项就停下，紧接着 apply，再 plan 确认无漂移，核对新启动卷带着备份策略；plan 无变化或唯一的变化不是这项绑定也停下 | `deploy-oci-hub.yml --skip-tags verify` |
 | 3 | `oci-hub-release` 确认服务版本兼容，再跑 `oci-hub` role（AD-31 落地后才能重跑） | `wsctl oci-hub-release --new-hub` |
 | 4 | OCI timer 拉取 `paid_through` 快照，按 D1 双向对账 | `wsctl` 从 D1 重新登记全部身份；快照由 OCI timer 拉取，执行器不推送 |
-| 5 | `wireguardusrmgr.py` 从 D1 填入 nft set，解除隔离 | `deploy-oci-hub.yml --tags verify` |
+| 5 | `wireguardusrmgr.py` 从 D1 填入 nft set，隔离三段都成立后解除隔离 | `deploy-oci-hub.yml --tags verify` |
 
 ## Deferred
 

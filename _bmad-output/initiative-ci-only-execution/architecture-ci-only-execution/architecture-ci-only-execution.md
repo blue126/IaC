@@ -214,7 +214,7 @@ ansible/
 - Finishing the IaC and RemoteCC separation: RemoteCC Terraform and Ansible files, including `terraform-remotecc.yml`, move to the private `remotecc` repository under `IaC/`; `terraform/modules`, shared Ansible roles, and shared physical hosts follow. Moving `iac-remotecc` to its own HCP organization is the route to real token isolation, and is unverified on Free. Revisit in the RemoteCC work.
 - Per-workspace HCP tokens; they need a paid tier with teams, and were declined on 2026-11-06. Revisit if Jenkins and RemoteCC tokens cannot be separated by organization.
 - Technical mutual exclusion between Jenkins and RemoteCC on shared hosts; the operator confirmation in AD-14 stands. Revisit if the two planes collide.
-- Provider and tool upgrades: bpg 0.70 predates its PVE 9 compatibility statement and works today; Terraform, oracle/oci, and ansible/ansible pins are behind. Upgrade separately with a real plan.
+- Provider and tool upgrades: bpg/proxmox is pinned to 0.118.1 in both `terraform/proxmox` and `terraform/remotecc` (upgraded with a real plan, 2026-11-16 and 2026-12-09); Terraform, oracle/oci, and ansible/ansible pins are behind. Upgrade them separately with a real plan.
 - An alert when `main` is ahead of the watermark; GitHub does not redeliver failed webhooks, so until then a missed push waits for the next push or a manual build.
 - Technically enforcing the local no-write rule; host-side key restriction was declined on 2026-11-05 because it costs Mac root SSH and the pre-merge Ansible dry run. Revisit if that trade-off changes.
 - Retiring Gitea; revisit if private application repositories leave it.

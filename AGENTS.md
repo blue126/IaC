@@ -11,7 +11,6 @@ This is a **homelab Infrastructure as Code** repository managing VM/LXC provisio
 ```
 terraform/
   proxmox/          # Primary - internal homelab Proxmox VMs/LXCs (bpg/proxmox provider)
-  remotecc/         # Outward-facing RemoteCC VMs: employee workspaces, VM500, template, remotecc-ops
   esxi/             # ESXi host management (vmware/vsphere provider)
   oci/              # Oracle Cloud Infrastructure
   netbox-integration/ # Netbox resource management
@@ -25,9 +24,11 @@ scripts/            # Helper scripts (secrets bridge, Netbox fetch, Jenkins test
 docs/               # Deployment guides, technical guides, learning notes
 ```
 
+RemoteCC lives in the private remotecc repository (`IaC/`), not here: `remotecc-ops` (VM 116), its Terraform root `terraform/remotecc`, the employee workspaces, and the OCI Hub and HAPI playbooks and roles. The shared roles `common`, `ubuntu-vm`, `tailscale` and `caddy` and `terraform/modules/proxmox-vm` stay here and are pinned by SHA from there, so never rewrite their history.
+
 ## Key Commands
 
-**Where these run:** by default on the macOS host, from the checkout or task worktree being worked on, using that checkout's own uv toolchain. Run `./scripts/setup-dev-env.sh` once per checkout (and again after `requirements.txt` or `ansible/requirements.yml` changes); it creates `.venv` from `requirements.txt` and installs the pinned collections into `ansible/collections`. Then `source .venv/bin/activate`. The host's `~/.local/bin/ansible` belongs to another project: it is ansible-core 2.21, outside this repository's `<2.21` pin, and cannot load the `cloud.terraform` dynamic inventory. Never use or change it for this repository. Git-ignored per-checkout state is not shared between worktrees: a new worktree needs `terraform init` in each Terraform root it uses, and `ansible/.vault_pass` comes from the main checkout (pass `--vault-password-file` with that path rather than copying it). Employee lifecycle writes (including onboarding) run only on the `remotecc-ops` VM, as stated under Ansible Vault.
+**Where these run:** by default on the macOS host, from the checkout or task worktree being worked on, using that checkout's own uv toolchain. Run `./scripts/setup-dev-env.sh` once per checkout (and again after `requirements.txt` or `ansible/requirements.yml` changes); it creates `.venv` from `requirements.txt` and installs the pinned collections into `ansible/collections`. Then `source .venv/bin/activate`. The host's `~/.local/bin/ansible` belongs to another project: it is ansible-core 2.21, outside this repository's `<2.21` pin, and cannot load the `cloud.terraform` dynamic inventory. Never use or change it for this repository. Git-ignored per-checkout state is not shared between worktrees: a new worktree needs `terraform init` in each Terraform root it uses, and `ansible/.vault_pass` comes from the main checkout (pass `--vault-password-file` with that path rather than copying it). Employee lifecycle writes (including onboarding) run only on the `remotecc-ops` VM from the private remotecc repository, as stated under Ansible Vault.
 
 ```bash
 # Terraform
@@ -44,7 +45,7 @@ ansible-playbook playbooks/<service>.yml --tags verify     # health check
 ./scripts/get-secrets.sh
 ```
 
-PR validation is `.github/workflows/repo-validation.yml`: it classifies the changed files, then runs `scripts/ci/validate-repository.sh`, which applies only the relevant checks (`terraform fmt -check` / `validate` with `init -backend=false`, `ansible-lint` and `--syntax-check`, documentation and Hugo builds, and the hermetic suites in `tests/employee-workspace/`, `tests/oci-hub/`, `tests/hapi-workspace/` and `tests/gateway-backup/` via `scripts/ci/validate-test-suites.sh` when their inputs change) plus the contract tests under `tests/ci/`. The suites use the checkout `.venv`; run them locally with `scripts/ci/validate-test-suites.sh <suite>...` (missing tools or root-only tests are reported as `NOT RUN`). There is no Makefile or general-purpose test framework; deployment behavior is still validated manually. Jenkins pipelines and the GitHub Pages workflow deploy or publish. Never treat a deploy, publish, apply, release, image-push, or other external-write pipeline as PR validation.
+PR validation is `.github/workflows/repo-validation.yml`: it classifies the changed files, then runs `scripts/ci/validate-repository.sh`, which applies only the relevant checks (`terraform fmt -check` / `validate` with `init -backend=false`, `ansible-lint` and `--syntax-check`, documentation and Hugo builds, the `terraform/oci` mock-provider tests in `tests/oci-ingress/`, and the hermetic suite in `tests/gateway-backup/` via `scripts/ci/validate-test-suites.sh` when its inputs change) plus the contract tests under `tests/ci/`. The suites use the checkout `.venv`; run them locally with `scripts/ci/validate-test-suites.sh <suite>...` (missing tools or root-only tests are reported as `NOT RUN`). There is no Makefile or general-purpose test framework; deployment behavior is still validated manually. Jenkins pipelines and the GitHub Pages workflow deploy or publish. Never treat a deploy, publish, apply, release, image-push, or other external-write pipeline as PR validation.
 
 ## Code Style Guidelines
 
@@ -54,8 +55,8 @@ PR validation is `.github/workflows/repo-validation.yml`: it classifies the chan
 - **File organization**: `versions.tf`, `provider.tf`, `variables.tf`, then **one `.tf` file per service** (module call + outputs + `ansible_host` resource)
 - **Module structure**: `main.tf`, `variables.tf`, `outputs.tf` (3-file standard)
 - **Sensitive variables**: Always mark `sensitive = true`
-- **Backend**: HCP Terraform Cloud (`cloud { organization = "homelab-roseville" }`), **Local execution mode** — plan/apply run on this machine, HCP only stores state
-- **Workspaces**: `iac-proxmox-lab` → `terraform/proxmox/` (internal homelab), `iac-remotecc` → `terraform/remotecc/` (employee workspaces, VM500, employee template, remotecc-ops; driven by `wsctl`, not Jenkins), `iac-oci` → `terraform/oci/`. The retired `iac-esxi-lab` workspace was backed up and deleted with user approval on 2026-09-21; `terraform/esxi/` is historical and has no cloud binding. Do not recreate it during init. `terraform/netbox-integration/` intentionally has no `cloud` block and keeps local state; do not add a backend. Read active `cloud` blocks rather than assuming workspace names.
+- **Backend**: local state everywhere since HCP Terraform was suspended on 2026-12-09 (no `cloud` blocks). `terraform/proxmox` keeps its state on the Jenkins controller CT 107 (`/var/lib/jenkins/terraform-state/iac-proxmox-lab/`) and runs only in Jenkins; a guard output fails the plan anywhere else. `terraform/oci` keeps `terraform.tfstate` in the main Mac checkout and runs only there (guard output too); run `scripts/backup-oci-state.sh` after each apply. For Ansible inventory, `scripts/refresh-terraform-state.sh` copies states; it never runs `state pull`.
+- **Roots**: `terraform/proxmox/` (internal homelab; formerly HCP `iac-proxmox-lab`), `terraform/oci/` (formerly HCP `iac-oci`). `terraform/esxi/` is historical (the `iac-esxi-lab` workspace was deleted on 2026-09-21); do not init it. `terraform/netbox-integration/` keeps its own local state. Read each `versions.tf` backend rather than assuming. `terraform/remotecc` (formerly HCP `iac-remotecc`) is in the private remotecc repository (`IaC/`).
 - **Lifecycle blocks**: Use `ignore_changes` for clone, full_clone, efidisk, ostemplate, description
 
 ### Ansible
@@ -113,8 +114,9 @@ When working on specific areas, read the relevant design doc for detailed patter
 
 ## Project-local Employee Provisioning
 
-- HAPI and WireGuard are access methods for the same employee workspace VM. HAPI is on by default: `wsctl provision` installs the `hapi` role with the desktop, and `wsctl hapi-sync` keeps VM500, the PVE 9443 grants and Cloudflare Access in step with the D1 employee table (no separate onboarding flow). Application code lives in `hapi-control/` of the private RemoteCC repository and is published with `wsctl hapi-release`; see `docs/architecture/hapi-control-plane.md`. Do not create a second VM or manage one VM from two Terraform states.
-- Preserve existing HAPI services, infrastructure prototypes, credentials and runtime evidence. The historical standalone HAPI onboarding executor remains withdrawn; do not invoke it or integrate it into `wsctl` without the new design. See `docs/planning/2026-10-31-hapi-onboarding-withdrawal.md`.
+- RemoteCC lives in the private remotecc repository (`IaC/`), not here: `remotecc-ops` (VM 116), its Terraform root `terraform/remotecc`, the employee workspaces, and the OCI Hub and HAPI playbooks and roles. The shared roles `common`, `ubuntu-vm`, `tailscale` and `caddy` and `terraform/modules/proxmox-vm` stay here and are pinned by SHA from there, so never rewrite their history.
+- HAPI and WireGuard are access methods for the same employee workspace VM. HAPI is on by default: `wsctl provision` installs the `hapi` role with the desktop, and `wsctl hapi-sync` keeps VM500, the PVE 9443 grants and Cloudflare Access in step with the D1 employee table (no separate onboarding flow). Application code lives in `hapi-control/` of the private RemoteCC repository and is published with `wsctl hapi-release`; the HAPI control-plane design now lives in that repository under `IaC/docs/architecture/hapi-control-plane.md`. Do not create a second VM or manage one VM from two Terraform states.
+- Preserve existing HAPI services, infrastructure prototypes, credentials and runtime evidence. The historical standalone HAPI onboarding executor remains withdrawn; do not invoke it or integrate it into `wsctl` without the new design. See `IaC/docs/planning/2026-10-31-hapi-onboarding-withdrawal.md` in the private remotecc repository.
 - Reuse the existing administrator `wsctl` entry and read its README before changing the workflow. Extend the existing workflow instead of creating another provisioning engine.
 - This section does not apply to generic infrastructure VM work or employee-side bootstrap. Discussion and review are read-only; preserve the explicitly selected BMad workflow.
 - Nothing in this section authorizes apply, credential changes, uploads, email, commits, pushes, or other external writes.

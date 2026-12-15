@@ -74,11 +74,28 @@ output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sh
 assert_output "${output}" "terraform_applicable=true"
 assert_output "${output}" "terraform_roots=terraform/oci"
 
+# The OCI mock tests, their fixture builder and the validator that runs them
+# select terraform/oci.
+while IFS='|' read -r terraform_path expected_roots; do
+  base_sha="${head_sha}"
+  commit_fixture "${terraform_path}" "# terraform root trigger fixture"
+  head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
+  output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
+  assert_output "${output}" "terraform_roots=${expected_roots}"
+done <<'TERRAFORM_ROOTS'
+tests/oci-ingress/ingress.tftest.hcl|terraform/oci
+tests/oci-ingress/hub-instance.tftest.hcl|terraform/oci
+tests/oci-ingress/prepare-oci-terraform.py|terraform/oci
+tests/oci-ingress/restored-hub/main.tf|terraform/oci
+tests/oci-ingress/other.tftest.hcl|terraform/oci
+scripts/ci/validate-terraform.sh|terraform/oci
+TERRAFORM_ROOTS
+
 base_sha="${head_sha}"
 commit_fixture "terraform/modules/proxmox-vm/main.tf" "variable \"name\" {}"
 head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
 output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
-assert_output "${output}" "terraform_roots=terraform/proxmox,terraform/remotecc,terraform/oci,terraform/netbox-integration"
+assert_output "${output}" "terraform_roots=terraform/proxmox,terraform/oci,terraform/netbox-integration"
 
 for retired_path in terraform/esxi/main.tf terraform/modules/esxi-vm/main.tf; do
   base_sha="${head_sha}"
@@ -156,24 +173,11 @@ while IFS='|' read -r suite_path expected_suites; do
   output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
   assert_output "${output}" "test_suites=${expected_suites}"
 done <<'SUITES'
-ansible/roles/kasmvnc/tasks/presentation.yml|employee-workspace
-ansible/playbooks/prepare-employee-desktop.yml|employee-workspace
-ansible/roles/employee-workspace/tasks/locale.yml|employee-workspace,oci-hub
-ansible/roles/employee-workspace/files/workspace-login.py|employee-workspace,oci-hub,hapi-workspace
-ansible/roles/oci-hub-mosh/templates/sshd-mosh.conf.j2|employee-workspace,oci-hub
-ansible/roles/oci-hub-spoke/tasks/vpn.yml|oci-hub
-scripts/oci-hub/boundary.py|oci-hub,hapi-workspace
-tests/oci-hub/test-offline.py|oci-hub,hapi-workspace
-ansible/vars/oci-hub-static-config.json|oci-hub
-ansible/roles/oci-hub/tasks/main.yml|oci-hub
-ansible/roles/oci-hub-pve/tasks/main.yml|oci-hub
-ansible/roles/hapi/files/claude-login-agent.py|hapi-workspace
-ansible/roles/hapi-shared-hub/files/hapi-hub-config.py|hapi-workspace
-tests/employee-workspace/test-login.py|employee-workspace,hapi-workspace
 scripts/gateway-backup/gateway-backup.sh|gateway-backup
 tests/gateway-backup/gateway-backup-test.sh|gateway-backup
-scripts/ci/validate-test-suites.sh|employee-workspace,oci-hub,hapi-workspace,gateway-backup
-requirements.txt|employee-workspace,oci-hub,hapi-workspace,gateway-backup
+scripts/ci/validate-test-suites.sh|gateway-backup
+requirements.txt|gateway-backup
+tests/ci/fixtures/ansible.cfg|gateway-backup
 ansible/roles/netbox/tasks/main.yml|
 SUITES
 
@@ -199,7 +203,7 @@ if [[ "${tool}" == ansible-* && -n "${MOCK_EXPECT_CI_ROOT:-}" ]]; then
   [[ -z "${ANSIBLE_VAULT_PASSWORD_FILE+x}" ]]
   [[ -z "${ANSIBLE_VAULT_IDENTITY_LIST+x}" ]]
 fi
-if [[ "${tool}" == python3 && -n "${MOCK_EXPECT_SUITE_ENV:-}" ]]; then
+if [[ ( "${tool}" == python3 || "${tool}" == suite-bash ) && -n "${MOCK_EXPECT_SUITE_ENV:-}" ]]; then
   [[ "${ANSIBLE_HOME}" == "${TMPDIR}/.ansible" ]]
   [[ "${ANSIBLE_LOCAL_TEMP}" == "${ANSIBLE_HOME}/tmp" ]]
   [[ "${ANSIBLE_REMOTE_TEMP}" == "${ANSIBLE_HOME}/remote-tmp" ]]
@@ -209,9 +213,12 @@ fi
 if [[ -n "${MOCK_FAIL_MATCH:-}" && "${tool} $*" == *"${MOCK_FAIL_MATCH}"* ]]; then
   exit 9
 fi
+if [[ -n "${MOCK_FAIL_SUFFIX:-}" && "${tool} $*" == *"${MOCK_FAIL_SUFFIX}" ]]; then
+  exit 9
+fi
 EOF
 chmod +x "${MOCK_BIN}/mock-tool"
-for tool in terraform python3 ansible-galaxy ansible-lint ansible-playbook; do
+for tool in terraform python3 ansible-galaxy ansible-lint ansible-playbook suite-bash; do
   ln -s "${MOCK_BIN}/mock-tool" "${MOCK_BIN}/${tool}"
 done
 for tool in terraform-validator ansible-validator documentation-validator test-suites-validator; do
@@ -241,6 +248,38 @@ grep -Fq "terraform -chdir=${REPOSITORY_ROOT}/terraform/oci init -backend=false 
   fail "Terraform OCI init command was not executed without a backend"
 grep -Fq "terraform -chdir=${REPOSITORY_ROOT}/terraform/proxmox validate" "${MOCK_LOG}" || \
   fail "Terraform Proxmox validation command was not executed"
+
+# The OCI and startup mock tests run in fixtures built by the real prepare
+# scripts (terraform is mocked), and the fixtures are removed afterwards.
+mock_test_fixture() {
+  local pattern="$1"
+  { grep -E "^terraform -chdir=[^ ]+/${pattern} test\$" "${MOCK_LOG}" || true; } | \
+    sed -E 's/^terraform -chdir=([^ ]+) test$/\1/' | tail -n 1
+}
+oci_fixture="$(mock_test_fixture 'oci-terraform-[^/ ]+')"
+[[ -n "${oci_fixture}" ]] || fail "Terraform OCI mock tests were not executed"
+grep -Fq "terraform -chdir=${oci_fixture} init -backend=false -input=false" "${MOCK_LOG}" || \
+  fail "Terraform OCI test fixture was not initialized without a backend"
+[[ ! -e "${oci_fixture}" ]] || fail "Terraform OCI test fixture was not removed: ${oci_fixture}"
+if grep -Eq "^terraform -chdir=[^ ]+/proxmox test\$" "${MOCK_LOG}"; then
+  fail "terraform/proxmox has no mock tests"
+fi
+
+# terraform/remotecc now lives in the private remotecc repository (IaC/).
+if TERRAFORM_BIN="${MOCK_BIN}/terraform" "${TERRAFORM_VALIDATOR}" terraform/remotecc >/dev/null 2>&1; then
+  fail "terraform/remotecc must be rejected by the Terraform validator"
+fi
+
+for failing_root in terraform/oci; do
+  : >"${MOCK_LOG}"
+  if TERRAFORM_BIN="${MOCK_BIN}/terraform" MOCK_FAIL_SUFFIX=" test" \
+    "${TERRAFORM_VALIDATOR}" "${failing_root}" >/dev/null 2>&1; then
+    fail "Terraform mock test failure must propagate for ${failing_root}"
+  fi
+  failed_fixture="$(mock_test_fixture 'oci-[^ ]+')"
+  [[ -n "${failed_fixture}" ]] || fail "Terraform mock tests were not executed for ${failing_root}"
+  [[ ! -e "${failed_fixture}" ]] || fail "Terraform test fixture was not removed after a failure: ${failed_fixture}"
+done
 
 if TERRAFORM_BIN="${MOCK_BIN}/terraform" MOCK_FAIL_MATCH="terraform/oci validate" \
   "${TERRAFORM_VALIDATOR}" terraform/oci >/dev/null 2>&1; then
@@ -302,14 +341,14 @@ fi
 
 mock_venv="${MOCK_BIN}/venv"
 mock_tools="${MOCK_BIN}/tools"
-mock_tools_without_tmux="${MOCK_BIN}/tools-without-tmux"
-mkdir -p "${mock_venv}" "${mock_tools}" "${mock_tools_without_tmux}"
+mock_tools_without_setsid="${MOCK_BIN}/tools-without-setsid"
+mkdir -p "${mock_venv}" "${mock_tools}" "${mock_tools_without_setsid}"
 for tool in python3 ansible-playbook; do
   ln -s "${MOCK_BIN}/mock-tool" "${mock_venv}/${tool}"
 done
-for tool in openssl sshd ssh-keygen tmux wg-quick ip nft iptables setsid flock; do
+for tool in setsid flock; do
   ln -s "${MOCK_BIN}/mock-tool" "${mock_tools}/${tool}"
-  [[ "${tool}" == tmux ]] || ln -s "${MOCK_BIN}/mock-tool" "${mock_tools_without_tmux}/${tool}"
+  [[ "${tool}" == setsid ]] || ln -s "${MOCK_BIN}/mock-tool" "${mock_tools_without_setsid}/${tool}"
 done
 
 : >"${MOCK_LOG}"
@@ -318,43 +357,33 @@ output="$(
   ANSIBLE_CONFIG="/ci-test/deployment.cfg" \
   ANSIBLE_VAULT_PASSWORD_FILE="/ci-test/must-not-read-vault" \
   TEST_SUITES_VENV_BIN="${mock_venv}" \
+  TEST_SUITES_BASH_BIN="${MOCK_BIN}/suite-bash" \
   TEST_SUITES_TOOL_PATH="${mock_tools}" \
-    "${SUITES_VALIDATOR}" hapi-workspace employee-workspace
+    "${SUITES_VALIDATOR}" gateway-backup
 )"
-for suite_test in hapi-workspace/test-login-agent.py hapi-workspace/test-hub-config.py \
-  hapi-workspace/test-hub-boundary.py employee-workspace/test-desktop-oci.py \
-  employee-workspace/test-locale.py employee-workspace/test-login.py; do
-  grep -Fxq "python3 tests/${suite_test}" "${MOCK_LOG}" || fail "suite validator did not run ${suite_test}"
-done
-assert_output "${output}" "test_suite_status=passed suite=hapi-workspace passed=3 not_run=0"
-assert_output "${output}" "test_suites_status=passed suites=hapi-workspace,employee-workspace not_run=0"
+grep -Fxq "suite-bash tests/gateway-backup/gateway-backup-test.sh" "${MOCK_LOG}" || \
+  fail "suite validator did not run gateway-backup-test.sh"
+assert_output "${output}" "test_suites_status=passed suites=gateway-backup not_run=$( [[ "$(uname -s)" == Linux ]] && echo 0 || echo 1 )"
 
-output="$(TEST_SUITES_VENV_BIN="${mock_venv}" TEST_SUITES_TOOL_PATH="${mock_tools_without_tmux}" \
-  "${SUITES_VALIDATOR}" hapi-workspace)"
-assert_output "${output}" "NOT RUN: tests/hapi-workspace/test-login-agent.py (needs tmux)"
-if REPO_VALIDATION_REQUIRE_ALL=1 TEST_SUITES_VENV_BIN="${mock_venv}" \
-  TEST_SUITES_TOOL_PATH="${mock_tools_without_tmux}" "${SUITES_VALIDATOR}" hapi-workspace >/dev/null 2>&1; then
+# A test whose tool or platform is missing is reported NOT RUN.
+output="$(TEST_SUITES_VENV_BIN="${mock_venv}" TEST_SUITES_BASH_BIN="${MOCK_BIN}/suite-bash" \
+  TEST_SUITES_TOOL_PATH="${mock_tools_without_setsid}" "${SUITES_VALIDATOR}" gateway-backup)"
+grep -Eq '^NOT RUN: tests/gateway-backup/gateway-backup-ctl-test\.sh \(needs (Linux|setsid)\)' <<<"${output}" || \
+  fail "a test without its tool or platform must be reported NOT RUN"
+if REPO_VALIDATION_REQUIRE_ALL=1 TEST_SUITES_VENV_BIN="${mock_venv}" TEST_SUITES_BASH_BIN="${MOCK_BIN}/suite-bash" \
+  TEST_SUITES_TOOL_PATH="${mock_tools_without_setsid}" "${SUITES_VALIDATOR}" gateway-backup >/dev/null 2>&1; then
   fail "a NOT RUN test must fail when REPO_VALIDATION_REQUIRE_ALL=1"
 fi
 
-# Root-only tests never run unless explicitly allowed on a disposable host.
-output="$(TEST_SUITES_VENV_BIN="${mock_venv}" TEST_SUITES_TOOL_PATH="${mock_tools}" \
-  REPO_VALIDATION_ALLOW_ROOT=0 "${SUITES_VALIDATOR}" oci-hub)"
-grep -Eq '^NOT RUN: tests/oci-hub/test-network\.py \(needs (Linux|root; set REPO_VALIDATION_ALLOW_ROOT=1)' <<<"${output}" || \
-  fail "root-only network test must be reported NOT RUN without REPO_VALIDATION_ALLOW_ROOT=1"
-if REPO_VALIDATION_REQUIRE_ALL=1 REPO_VALIDATION_ALLOW_ROOT=0 TEST_SUITES_VENV_BIN="${mock_venv}" \
-  TEST_SUITES_TOOL_PATH="${mock_tools}" "${SUITES_VALIDATOR}" oci-hub >/dev/null 2>&1; then
-  fail "skipped root-only tests must fail when REPO_VALIDATION_REQUIRE_ALL=1"
-fi
-
-if MOCK_FAIL_MATCH="test-hub-config.py" TEST_SUITES_VENV_BIN="${mock_venv}" \
-  TEST_SUITES_TOOL_PATH="${mock_tools}" "${SUITES_VALIDATOR}" hapi-workspace >/dev/null 2>&1; then
+if MOCK_FAIL_MATCH="gateway-backup-test.sh" TEST_SUITES_VENV_BIN="${mock_venv}" \
+  TEST_SUITES_BASH_BIN="${MOCK_BIN}/suite-bash" \
+  TEST_SUITES_TOOL_PATH="${mock_tools}" "${SUITES_VALIDATOR}" gateway-backup >/dev/null 2>&1; then
   fail "suite test failure must propagate"
 fi
 status=0
 TEST_SUITES_VENV_BIN="${mock_venv}" "${SUITES_VALIDATOR}" unknown-suite >/dev/null 2>&1 || status=$?
 [[ "${status}" -eq 2 ]] || fail "unknown test suite must be rejected"
-if TEST_SUITES_VENV_BIN="${MOCK_BIN}/missing-venv" "${SUITES_VALIDATOR}" hapi-workspace >/dev/null 2>&1; then
+if TEST_SUITES_VENV_BIN="${MOCK_BIN}/missing-venv" "${SUITES_VALIDATOR}" gateway-backup >/dev/null 2>&1; then
   fail "missing .venv toolchain must fail suite validation"
 fi
 
@@ -367,7 +396,7 @@ mock_classification="$(printf '%s\n' \
   'hugo_applicable=false' \
   'shell_applicable=false' \
   'python_applicable=false' \
-  'test_suites=employee-workspace,gateway-backup' \
+  'test_suites=gateway-backup' \
   'governance_sensitive=true')"
 : >"${MOCK_LOG}"
 output="$(
@@ -389,7 +418,7 @@ grep -Fxq "ansible-validator " "${MOCK_LOG}" || \
   fail "Repository validator did not run Ansible validation"
 grep -Fq "documentation-validator false" "${MOCK_LOG}" || \
   fail "Repository validator did not forward Hugo applicability"
-grep -Fxq "test-suites-validator employee-workspace gateway-backup" "${MOCK_LOG}" || \
+grep -Fxq "test-suites-validator gateway-backup" "${MOCK_LOG}" || \
   fail "Repository validator did not forward selected test suites"
 grep -Fq "Governance-sensitive change" "${MOCK_BIN}/summary.md" || \
   fail "Governance-sensitive changes must be visible in the job summary"
@@ -427,7 +456,7 @@ python_classification="${mock_classification/terraform_applicable=true/terraform
 python_classification="${python_classification/ansible_applicable=true/ansible_applicable=false}"
 python_classification="${python_classification/docs_applicable=true/docs_applicable=false}"
 python_classification="${python_classification/python_applicable=false/python_applicable=true}"
-python_classification="${python_classification/test_suites=employee-workspace,gateway-backup/test_suites=}"
+python_classification="${python_classification/test_suites=gateway-backup/test_suites=}"
 real_git="$(command -v git)"
 cat >"${MOCK_BIN}/git" <<EOF
 #!/bin/bash

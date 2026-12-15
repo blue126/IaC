@@ -47,21 +47,19 @@ class Fixture(unittest.TestCase):
 
 
 class RunnerTests(Fixture):
-    def execute_fixture(self,notion_error=None,complete_error=None,profile_name='deploy'):
+    def execute_fixture(self,notion_error=None,complete_error=None):
         service=runner.Runner(self.base,{'keys':self.keys,'profiles':{},'evidence_key_id':'current','evidence_signing_key':str(self.key)})
         payload={'nonce':'lifecycle_fixture_123456','build':1,'sha':'a'*40,'scope':[],'credential_versions':{},'job':'fixture','profile_sha256':'b'*64}
         archive=self.base/'source.tar'
         with tarfile.open(archive,'w') as target:
             item=tarfile.TarInfo('fixture.txt');item.size=7;target.addfile(item,io.BytesIO(b'fixture'))
         payload['bundle_sha256']=control.sha_file(archive)
-        profile={'name':profile_name,'user':'iac-plan' if profile_name=='plan' else 'iac-deploy','scope':[],'timeout':60,'executable':'/opt/jenkins-agent/control/job-entry.py'}
-        ca=self.base/'broker-ca.pem'
-        if profile_name=='plan':subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN=SyntheticBroker','-keyout',str(self.base/'broker.key'),'-out',str(ca)],check=True,capture_output=True)
+        profile={'name':'deploy','user':'iac-deploy','scope':[],'timeout':60,'executable':'/opt/jenkins-agent/control/job-entry.py'}
         executable=self.base/'entry.py';executable.write_text('# synthetic entry');executable.chmod(0o500)
         actual_chmod=os.chmod
         def chmod(path,mode,**kwargs):
             if not str(path).startswith('/run/jenkins-control-canary-'):actual_chmod(path,mode,**kwargs)
-        calls=[];events=iter([{'phase':'isolation-verified'},{'phase':'starting' if profile_name=='plan' else 'notion-sync'},{'phase':'verified'},{'phase':'verified'}]);ticks=[0]
+        calls=[];events=iter([{'phase':'isolation-verified'},{'phase':'notion-sync'},{'phase':'verified'},{'phase':'verified'}]);ticks=[0]
         def transport(operation,data,stream=None):
             if operation=='bundle':stream.write_bytes(archive.read_bytes())
             elif operation=='secrets':
@@ -70,7 +68,6 @@ class RunnerTests(Fixture):
             elif operation=='complete':
                 self.assertTrue((self.base/('result-'+payload['nonce']+'.json')).exists())
                 if complete_error:raise complete_error
-            elif operation=='finalize':return self.sign('plan-result',nonce=payload['nonce'],status='fresh')
             return {}
         def command(argv):
             calls.append(argv)
@@ -79,7 +76,7 @@ class RunnerTests(Fixture):
                 ticks[0]+=1
                 return 'SubState='+('exited' if ticks[0]>=3 else 'running')+'\nExecMainStatus=0\nResult=success'
             return ''
-        with patch.object(runner,'validate_admission',return_value=(payload,profile)),patch.object(runner,'private_file',side_effect=lambda path:ca if str(path)=='/etc/jenkins-agent/control/broker-ca.pem' else executable),patch.object(runner.os,'chown'),patch.object(runner.os,'chmod',side_effect=chmod),patch.object(runner.os,'readlink',return_value='synthetic-namespace'),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_gid=os.getgid())),patch.object(runner.shutil,'disk_usage',return_value=types.SimpleNamespace(free=10*1024**3)),patch.object(runner.socket,'socket') as sockets,patch.object(runner,'command',side_effect=command),patch.object(service,'controller',side_effect=transport),patch.object(service,'start_network',return_value='/run/netns/synthetic'),patch.object(service,'prepare_proc_probe',side_effect=lambda record,_:record.update(remoting_pid=123,remoting_canary='/synthetic/canary')),patch.object(service,'refresh_lease'),patch.object(service,'release_initial_secrets'),patch.object(service,'cleanup'),patch.object(service.cancelled,'wait',return_value=False),patch.object(runner,'read_job_report',side_effect=lambda *args:next(events)):
+        with patch.object(runner,'validate_admission',return_value=(payload,profile)),patch.object(runner,'private_file',return_value=executable),patch.object(runner.os,'chown'),patch.object(runner.os,'chmod',side_effect=chmod),patch.object(runner.os,'readlink',return_value='synthetic-namespace'),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_gid=os.getgid())),patch.object(runner.shutil,'disk_usage',return_value=types.SimpleNamespace(free=10*1024**3)),patch.object(runner.socket,'socket') as sockets,patch.object(runner,'command',side_effect=command),patch.object(service,'controller',side_effect=transport),patch.object(service,'start_network',return_value='/run/netns/synthetic'),patch.object(service,'prepare_proc_probe',side_effect=lambda record,_:record.update(remoting_pid=123,remoting_canary='/synthetic/canary')),patch.object(service,'refresh_lease'),patch.object(service,'release_initial_secrets'),patch.object(service,'cleanup'),patch.object(service.cancelled,'wait',return_value=False),patch.object(runner,'read_job_report',side_effect=lambda *args:next(events)):
             sockets.return_value.getsockname.return_value=('127.0.0.1',12345)
             result=service.execute({},os.getuid())
         unit=next(argv for argv in calls if argv[0]=='systemd-run')
@@ -87,28 +84,6 @@ class RunnerTests(Fixture):
         directory=self.base/('job-'+payload['nonce'])
         self.assertIn('user',json.loads((directory/'control/isolation.json').read_text())['host_namespaces'])
         return result,directory
-
-    def test_plan_ca_staging_and_execute_hook_use_public_readable_certificate(self):
-        import ssl
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}});job=self.base/'plan';(job/'control').mkdir(parents=True)
-        ca=self.base/'ca.pem'
-        subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN=SyntheticCA','-keyout',str(self.base/'ca.key'),'-out',str(ca)],check=True,capture_output=True)
-        def source(path):
-            self.assertEqual(str(path),'/etc/jenkins-agent/control/broker-ca.pem');return ca
-        target=job/'control/broker-ca.pem'
-        with patch.object(runner,'private_file',side_effect=source):service.prepare_plan_ca(job,{'name':'plan'})
-        self.assertEqual(target.read_bytes(),ca.read_bytes());self.assertEqual(target.stat().st_mode&0o777,0o444)
-        ssl.create_default_context(cafile=str(target));target.unlink()
-        with patch.object(runner,'private_file') as read:
-            service.prepare_plan_ca(job,{'name':'deploy'});read.assert_not_called()
-        ca.write_text('invalid certificate')
-        with patch.object(runner,'private_file',side_effect=source),self.assertRaises(ssl.SSLError):service.prepare_plan_ca(job,{'name':'plan'})
-        self.assertFalse(target.exists())
-        with FixtureContext(self):
-            result,directory=self.execute_fixture(profile_name='plan')
-            self.assertEqual(result['status'],'completed')
-            staged=directory/'control/broker-ca.pem';self.assertEqual(staged.stat().st_mode&0o777,0o444)
-            self.assertEqual(staged.read_bytes(),(self.base/'broker-ca.pem').read_bytes())
 
     def test_execute_persists_success_before_failed_completion_notification(self):
         result,_=self.execute_fixture(complete_error=OSError('synthetic controller unavailable'))
@@ -121,26 +96,6 @@ class RunnerTests(Fixture):
         self.assertEqual(json.loads((directory/'control/notion-ready.json').read_text()),{'ready':False})
         with FixtureContext(self):
             with self.assertRaisesRegex(control.Refused,'version changed'):self.execute_fixture(notion_error=control.Refused('version changed'))
-
-    def test_plan_command_uses_root_projected_broker_ca_in_clean_environment(self):
-        task=load('plan-task');workspace=self.base/'workspace';workspace.mkdir()
-        (workspace/'terraform/proxmox').mkdir(parents=True)
-        manifest=self.sign('plan-snapshot',source_sha='a'*40,files={},coverage={'status':'partial'})
-        control.atomic_json(workspace/'manifest.json',manifest)
-        trust=self.base/'trust.json';control.atomic_json(trust,{'keys':self.keys})
-        report=self.base/'report.json';actual=Path
-        def paths(value):
-            return {'/job/workspace':workspace,'/opt/jenkins-agent/control/trust.json':trust,'/job/report/status.json':report}.get(str(value),actual(value))
-        calls=[];actual_run=subprocess.run
-        def run(argv,**kwargs):
-            if argv[0]!='terraform':return actual_run(argv,**kwargs)
-            calls.append((argv,kwargs));return types.SimpleNamespace(returncode=0,stdout='{"resource_changes":[]}')
-        with patch.object(task,'Path',side_effect=paths),patch.object(task.sys,'argv',['plan-task.py','a'*40,'1','synthetic_nonce_123456789']),patch.object(task.subprocess,'run',side_effect=run),patch.dict(os.environ,{'SSL_CERT_FILE':'/untrusted/caller-ca.pem'},clear=True):task.main()
-        self.assertEqual(len(calls),3)
-        for argv,values in calls:
-            self.assertEqual(values['env']['SSL_CERT_FILE'],'/job/control/broker-ca.pem')
-            self.assertEqual(values['cwd'],workspace/'terraform/proxmox')
-        self.assertEqual(json.loads(report.read_text())['phase'],'prediction-finished')
 
     def test_bounded_job_report_rejects_fifo_links_owner_size_and_types(self):
         path=self.base/'report'
@@ -162,7 +117,7 @@ class RunnerTests(Fixture):
     def test_reservation_persists_before_status_and_allows_only_one_start(self):
         service=runner.Runner(self.base,{'keys':{},'profiles':{}})
         payload={'nonce':'reserved_nonce_123456789','build':1,'sha':'a'*40,'scope':[],'credential_versions':{}}
-        profile={'name':'plan'}
+        profile={'name':'deploy'}
         with patch.object(runner,'validate_admission',return_value=(payload,profile)):
             def start(_):
                 try:return service.reserve({},os.getuid())
@@ -174,7 +129,7 @@ class RunnerTests(Fixture):
     def test_cleanup_skips_stop_only_for_proved_not_found(self):
         service=runner.Runner(self.base,{'keys':{},'profiles':{}})
         nonce='absent_unit_nonce_123456'
-        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(self.base/('job-'+nonce)),'profile':'plan'}
+        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(self.base/('job-'+nonce)),'profile':'deploy'}
         for state in ['not-found','unknown','']:
             calls=[]
             with patch.object(runner,'command',side_effect=lambda argv:calls.append(argv) or state),patch.object(runner.subprocess,'run'):
@@ -232,16 +187,16 @@ class RunnerTests(Fixture):
             for fence in ['quarantine.json','maintenance.json','agent-update-incomplete','agent-update-pending']:
                 (self.base/fence).touch();service.resume_agents();(self.base/fence).unlink()
             call.assert_not_called();self.assertFalse(runner.REMOTING_READY.exists())
-            service.resume_agents();self.assertEqual(call.call_count,3);self.assertTrue(runner.REMOTING_READY.exists())
+            service.resume_agents();self.assertEqual(call.call_count,2);self.assertTrue(runner.REMOTING_READY.exists())
             (self.base/'maintenance.json').touch();service.resume_agents();self.assertFalse(runner.REMOTING_READY.exists())
 
     def test_cleanup_removes_only_this_runs_same_uid_probe_canary(self):
         service=runner.Runner(self.base,{'profiles':{},'keys':{}})
         nonce='cleanup_proc_nonce_123456789';directory=self.base/('job-'+nonce);directory.mkdir()
-        homes=self.base/'homes';home=homes/'iac-plan';home.mkdir(parents=True)
+        homes=self.base/'homes';home=homes/'iac-deploy';home.mkdir(parents=True)
         canary=home/('.proc-boundary-'+nonce);canary.write_text('synthetic-remoting-boundary:'+nonce)
         sibling=home/'keep-remoting-state';sibling.write_text('preserve')
-        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(directory),'profile':'plan','unix_user':'iac-plan','uid':os.getuid(),'remoting_canary':str(canary)}
+        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(directory),'profile':'deploy','unix_user':'iac-deploy','uid':os.getuid(),'remoting_canary':str(canary)}
         original=Path
         def paths(value,*parts):return homes if str(value)=='/var/lib/jenkins-agent' else original(value,*parts)
         with patch.object(runner,'Path',side_effect=paths),patch.object(runner,'command',return_value='not-found'),patch.object(runner.subprocess,'run'):
@@ -319,23 +274,21 @@ class AdmissionTests(Fixture):
         self.assertEqual(approve('terraform')['payload'],results[0]['payload'])
     def test_active_archive_survives_gc_then_terminal_or_expired_is_reclaimed(self):
         service=self.service();nonce='a'*48
-        for suffix in ['.tar','-source.tar','-snapshot.json']:(self.base/(nonce+suffix)).write_text('synthetic')
-        projection=self.base/(nonce+'-projection');projection.mkdir();(projection/'synthetic-state').write_text('synthetic')
-        service.collect_expired();self.assertTrue((self.base/(nonce+'.tar')).exists());self.assertTrue(projection.exists())
+        for suffix in ['.tar','-source.tar']:(self.base/(nonce+suffix)).write_text('synthetic')
+        service.collect_expired()
+        for suffix in ['.tar','-source.tar']:self.assertTrue((self.base/(nonce+suffix)).exists())
         service.request('complete',{'nonce':nonce},True)
-        for suffix in ['.tar','-source.tar','-snapshot.json']:self.assertFalse((self.base/(nonce+suffix)).exists())
-        self.assertFalse(projection.exists())
+        for suffix in ['.tar','-source.tar']:self.assertFalse((self.base/(nonce+suffix)).exists())
         record=json.loads((self.base/(nonce+'.json')).read_text());self.assertEqual(set(record),{'terminal','deadline','nonce'})
         nonce='b'*48
         control.atomic_json(self.base/(nonce+'.json'),{'terminal':False,'deadline':int(time.time())-1,'preparing':True})
         (self.base/(nonce+'.tar')).touch();service.collect_expired();self.assertFalse((self.base/(nonce+'.tar')).exists())
-    def test_failed_sign_and_failed_projection_remove_exact_run_files(self):
+    def test_failed_sign_removes_exact_run_files(self):
         service=self.service();service.base=self.base/'registry';service.base.mkdir()
         profile=service.policy['profiles']['fixture'];profile.update(uid=os.getuid(),application_inputs={})
         service.metadata=lambda *args,**kwargs:{'source_binding':{'kind':'fixture'},'sha':'a'*40}
         service.resolve_source=lambda metadata,profile:(self.base,'a'*40)
         service.changed_paths=lambda *args:[]
-        policy=self.base/'projection-policy.json';policy.write_text('{}');service.policy['projection_policy']=str(policy)
         keep=service.base/'unrelated';keep.write_text('preserve')
         def archive(argv,**kwargs):
             if '--output' in argv:
@@ -343,12 +296,6 @@ class AdmissionTests(Fixture):
                 with tarfile.open(argv[argv.index('--output')+1],'w'):pass
             return types.SimpleNamespace(returncode=0)
         with patch.object(admission.subprocess,'run',side_effect=archive),patch.object(admission,'sign',side_effect=control.Refused('synthetic signing failure')):
-            with self.assertRaises(control.Refused):service.admit('fixture',1)
-        profile['name']='plan'
-        fake_projection=types.SimpleNamespace(produce=lambda *args:(_ for _ in ()).throw(control.Refused('synthetic projection failure')))
-        fake_unpack=types.SimpleNamespace(check_archive=lambda source:None)
-        def loader(name,path):return types.SimpleNamespace(load_module=lambda:fake_projection if name=='snapshot_admission' else fake_unpack)
-        with patch.object(admission.subprocess,'run',side_effect=archive),patch('importlib.machinery.SourceFileLoader',side_effect=loader):
             with self.assertRaises(control.Refused):service.admit('fixture',1)
         self.assertEqual(sorted(path.name for path in service.base.iterdir()),['registry.lock','unrelated']);self.assertEqual(keep.read_text(),'preserve')
     def test_binding_rechecks_the_exact_bytes_after_version_resolution(self):
@@ -470,6 +417,62 @@ class AdmissionTests(Fixture):
         self.assertNotIn('DO_NOT_LOG',str(audits))
 
 
+class RetiredProfileTests(Fixture):
+    """The retired read-only plan profile and unknown jobs are refused, never KeyError."""
+    def policy(self,**profiles):
+        return {'registry':str(self.base/'registry'),'signing_key':str(self.key),'input_digest_key':str(self.key),'jenkins_api_credentials':str(self.key),
+                'keys':self.keys,'key_id':'current','profiles':profiles}
+    def deploy(self,**values):
+        return {'name':'deploy','user':'iac-deploy','enabled':True,'uid':os.getuid(),'scope':[],'secrets':{},**values}
+    def test_admission_refuses_unknown_job_and_plan_profile_before_metadata(self):
+        service=admission.Admission(self.policy(fixture=self.deploy(name='plan',enabled=False),deploy=self.deploy()))
+        with patch.object(service,'metadata',side_effect=AssertionError('metadata must not be read')):
+            for job in ['Retired-Plan-Job','fixture']:
+                with self.subTest(job=job),self.assertRaises(control.Refused):service.admit(job,1)
+            service.policy['profiles']['fixture']['enabled']=True
+            with self.assertRaises(control.Refused):service.admit('fixture',1)
+    def test_admission_startup_skips_disabled_retired_profile_but_refuses_enabled_or_third_identity(self):
+        admission.Admission(self.policy(plan=self.deploy(name='plan',user='iac-retired',enabled=False),deploy=self.deploy()))
+        for profile in [self.deploy(name='plan'),self.deploy(user='iac-retired')]:
+            with self.subTest(profile=profile),self.assertRaises(control.Refused):admission.Admission(self.policy(fixture=profile))
+    def test_admission_approval_refuses_plan_profile(self):
+        service=admission.Admission.__new__(admission.Admission);service.base=self.base
+        profile=self.deploy(name='plan')
+        service.policy={'profiles':{'fixture':profile},'keys':self.keys,'key_id':'current','signing_key':str(self.key)}
+        service.versions=lambda profile:{}
+        metadata={'source_binding':{'kind':'fixture'},'sha':'a'*40,'approvals':{'TF-'+'a'*64:'operator'}}
+        service.metadata=lambda *args,**kwargs:copy.deepcopy(metadata)
+        payload={'job':'fixture','build':1,'nonce':'a'*48,'sha':'a'*40,'source_binding':metadata['source_binding'],
+                 'profile_sha256':control.digest(control.canonical(profile)),'credential_versions':{}}
+        control.atomic_json(self.base/('a'*48+'.json'),{'admission':{'payload':payload},'approvals':{},'deadline':int(time.time())+600,'terminal':False})
+        with self.assertRaisesRegex(control.Refused,'unknown execution profile'):
+            service.request('approval',{'nonce':'a'*48,'stage':'terraform','digest':'a'*64},True)
+    def test_runner_refuses_unknown_job_and_plan_profile(self):
+        payload={'job':'fixture','uid':os.getuid(),'unix_user':'iac-deploy','profile':'plan','scope':[],'sha':'a'*40}
+        for job,profiles in [('fixture',{'fixture':self.deploy(name='plan')}),('fixture',{}),('Retired-Plan-Job',{'fixture':self.deploy()})]:
+            candidate=dict(payload,job=job)
+            with self.subTest(job=job,profiles=list(profiles)):
+                with patch.object(runner,'verify',return_value=candidate),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())):
+                    with self.assertRaises(control.Refused):runner.validate_admission({},{'keys':{},'profiles':profiles},os.getuid())
+    def test_entry_refuses_plan_profile_before_isolation_probe_or_secrets(self):
+        job=self.base/'job';(job/'control').mkdir(parents=True);(job/'report').mkdir()
+        payload={'sha':'a'*40,'build':1,'nonce':'synthetic_nonce_123456789','profile':'plan','application_inputs':{}}
+        control.atomic_json(job/'control/admission.json',self.sign('job-admission',**payload))
+        control.atomic_json(job/'control/lease.json',self.sign('job-lease',**payload))
+        trust=self.base/'trust.json';control.atomic_json(trust,{'keys':self.keys,'application_wrappers':{}})
+        real_path=Path
+        def paths(value):
+            path=real_path(value)
+            if str(path).startswith('/job'):return job/str(path).removeprefix('/job/')
+            if str(path)=='/opt/jenkins-agent/control/trust.json':return trust
+            return path
+        probe_stub=types.SimpleNamespace(check=unittest.mock.Mock(return_value={'fixture':True}))
+        with patch.object(entry,'Path',side_effect=paths),patch.object(entry,'SourceFileLoader',return_value=types.SimpleNamespace(load_module=lambda:probe_stub)),patch.object(entry.os,'execv') as execute,patch.object(sys,'argv',['entry','a'*40,'1',payload['nonce']]):
+            with self.assertRaisesRegex(control.Refused,'unknown execution profile'):entry.main()
+        probe_stub.check.assert_not_called();execute.assert_not_called()
+        self.assertFalse((job/'report/status.json').exists())
+
+
 class TransactionTests(Fixture):
     def setup_transaction(self):
         workspace=self.base/'workspace';root=workspace/'terraform/proxmox';root.mkdir(parents=True)
@@ -577,7 +580,7 @@ class FixtureContext:
 class WatchdogTests(Fixture):
     def test_agent_update_fences_until_strictly_new_connections(self):
         self.install(watchdog,'BASE',self.base);(self.base/'agent-update-pending').touch()
-        names=['iac-plan','iac-deploy','iac-apps'];calls=[];connections=[1,1,2]
+        names=['iac-deploy','iac-apps'];calls=[];connections=[1,1,2]
         def request(policy,payload,stream=None):
             value=connections.pop(0);return {name:{'offline':False,'connect_time':value} for name in names}
         def command(argv):
@@ -587,17 +590,17 @@ class WatchdogTests(Fixture):
         with patch.object(watchdog,'request',side_effect=request),patch.object(watchdog,'command',side_effect=command),patch.object(watchdog.time,'sleep'):
             watchdog.update_agents({})
         self.assertFalse((self.base/'agent-update-pending').exists());self.assertFalse((self.base/'maintenance.json').exists());self.assertEqual(connections,[])
-        self.assertEqual(sum(argv[:2]==['systemctl','stop'] for argv in calls),3)
+        self.assertEqual(sum(argv[:2]==['systemctl','stop'] for argv in calls),2)
         self.assertLess(calls.index(['systemctl','daemon-reload']),calls.index(['systemctl','restart','jenkins-job-runner.service']))
     def test_agent_update_failure_stops_all_and_keeps_pending_quarantine(self):
         self.install(watchdog,'BASE',self.base);(self.base/'agent-update-pending').touch()
-        names=['iac-plan','iac-deploy','iac-apps']
+        names=['iac-deploy','iac-apps']
         def command(argv):
             if argv[:2]==['systemctl','restart']:raise control.Refused('synthetic restart failure')
             return ''
         with patch.object(watchdog,'request',return_value={name:{'offline':False,'connect_time':1} for name in names}),patch.object(watchdog,'command',side_effect=command),patch.object(watchdog.subprocess,'run') as stopped:
             with self.assertRaises(control.Refused):watchdog.update_agents({})
-        self.assertEqual(stopped.call_count,3);self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue((self.base/'agent-update-pending').exists())
+        self.assertEqual(stopped.call_count,2);self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue((self.base/'agent-update-pending').exists())
         with patch.object(watchdog,'request') as request:watchdog.update_agents({});request.assert_not_called()
 
 
@@ -657,7 +660,7 @@ class IsolationTests(Fixture):
                     self.assertTrue(ready.exists());self.assertEqual(alive.call_count,4)
                 else:
                     with self.assertRaisesRegex(control.Refused,'before secret binding'):service.release_initial_secrets(record,profile)
-                    bind.assert_not_called();self.assertFalse(ready.exists());self.assertEqual(stopped.call_count,3)
+                    bind.assert_not_called();self.assertFalse(ready.exists());self.assertEqual(stopped.call_count,2)
                     self.assertTrue((self.base/'quarantine.json').exists())
     def test_entry_requires_current_bound_lease_and_reviewed_apps_hash(self):
         job=self.base/'job';(job/'control').mkdir(parents=True);(job/'report').mkdir()
@@ -720,7 +723,7 @@ class EvidenceTests(Fixture):
                 receipt=self.sign('router-run-evidence',job=job,build=1,source_sha='a'*40,script_sha256='b'*64,no_workspace=True,no_shell_or_secret_binding=True,result='SUCCESS')
                 inputs[job]={'build':1,'source_sha':'a'*40,'script_sha256':'b'*64}
             else:
-                node='iac-plan' if job=='IaC-ReadOnly-Plan' else 'iac-deploy' if job=='IaC-Homelab-Pipeline' else 'iac-apps'
+                node='iac-deploy' if job=='IaC-Homelab-Pipeline' else 'iac-apps'
                 receipt=self.sign('job-run-evidence',job=job,build=1,source_sha='a'*40,node=node,uid=1001,scope=['root:fixture'],credential_versions={},runner_sha256='c'*64,profile_sha256='d'*64,isolation_verified=True,exit_code=0,cleanup={name:True for name in maintenance.CLEANUP_FIELDS})
                 inputs[job]={'build':1,'source_sha':'a'*40,'uid':1001,'scope':['root:fixture'],'credential_versions':{},'profile_sha256':'d'*64}
             control.atomic_json(self.base/name,receipt);files[name]=control.sha_file(self.base/name);self.receipts[job]=(name,receipt)

@@ -27,7 +27,7 @@ def main():
     args=parser.parse_args()
     if args.operation=='start':
         identity=pwd.getpwuid(os.getuid()).pw_name
-        if identity not in {'iac-plan','iac-deploy','iac-apps'}:raise Refused('unknown remoting identity')
+        if identity not in {'iac-deploy','iac-apps'}:raise Refused('unknown remoting identity')
         directory=Path('/etc/jenkins-agent')/identity
         context=ssl.create_default_context(cafile=directory/'controller-ca.pem')
         context.load_cert_chain(directory/'admission.crt',directory/'admission.key')

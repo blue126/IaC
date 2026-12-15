@@ -3,6 +3,7 @@
 *.tfstate
 *.tfstate.backup
 *.tfstate.*.backup
+*.tfstate.serial-*
 # Saved plans include resolved sensitive inputs.
 *.tfplan
 *.plan
@@ -12,7 +13,6 @@
 secrets.auto.tfvars
 # OCI Hub roster is executor runtime state (employee-data), never tracked
 terraform/proxmox/oci-hub-workspaces.auto.tfvars.json
-terraform/remotecc/oci-hub-workspaces.auto.tfvars.json
 #Python Related
 venv/
 .venv/
