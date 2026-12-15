@@ -292,7 +292,7 @@ terraform/
 
 ### Per-Service 文件模式
 
-通用 `proxmox-vm` 模块适用于按模板名称克隆、单网卡和标准 Cloud-Init 的 VM。员工网关和个人 VM 是当前例外：多张隔离网卡、vendor-data、启动 hook、受控首次启动及保盘约束写在员工专属 Terraform 资源中。员工资源统一使用已有的 `proxmox.pve2` token provider；它不是 VM 模块，也不创建独立 state。原 `proxmox.employee` 别名使用同一节点的 `root@pam` API 认证，已在六个员工资源的零资源变更计划及 state provider 绑定核验后移除。今后迁移到通用模块仍须审查 state 与计划，不能使已登记 VM 或磁盘重建。实施细节见[员工工作区部署指引](../guides/employee-claude-workspace.md#terraform-模块与-provider)。
+通用 `proxmox-vm` 模块适用于按模板名称克隆、单网卡和标准 Cloud-Init 的 VM。员工网关和个人 VM 是当前例外：多张隔离网卡、vendor-data、启动 hook、受控首次启动及保盘约束写在员工专属 Terraform 资源中。员工资源统一使用已有的 `proxmox.pve2` token provider；它不是 VM 模块，也不创建独立 state。原 `proxmox.employee` 别名使用同一节点的 `root@pam` API 认证，已在六个员工资源的零资源变更计划及 state provider 绑定核验后移除。今后迁移到通用模块仍须审查 state 与计划，不能使已登记 VM 或磁盘重建。实施细节见员工工作区部署指引 `docs/guides/employee-claude-workspace.md`（该文件已移至私有 remotecc 仓库的 `IaC/` 下）。
 
 每个服务一个独立的 `.tf` 文件，包含三个资源：
 

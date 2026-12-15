@@ -17,6 +17,8 @@ This directory contains the Infrastructure as Code (IaC) definitions for the hom
 *   **`oci/`**:  
     Configuration for Oracle Cloud Infrastructure.
 
+RemoteCC 不在这里：`remotecc-ops`（VM 116）、它的 Terraform root `terraform/remotecc`、员工工作区，以及 OCI Hub 和 HAPI 的 playbook 与 role，都在私有 remotecc 仓库的 `IaC/` 下管理。共享 role `common`、`ubuntu-vm`、`tailscale`、`caddy` 和 `terraform/modules/proxmox-vm` 留在本仓库，由私有仓库按 SHA 固定引用，因此不要改写它们的历史。
+
 ## Known Gaps
 
 * **PBS 已纳入 state，Proxmox workspace 已完成对账。** 2026-09-21完成PBS仅state导入、pbs/pve2 inventory新增和后续授权的默认值归一化。该更新触发旧provider的自动重启并造成服务中断，之后经用户授权停止/启动恢复；服务active、tank healthy、datastore挂载正常。最终完整plan返回0，无资源变更。详见任务规格中的执行与恢复记录；这不是无中断更新。
