@@ -15,10 +15,8 @@ fixture = Path(tempfile.mkdtemp(prefix='oci-terraform-'))
 for source in sorted((root / 'terraform/oci').glob('*.tf')):
     if source.name not in ('versions.tf', 'provider.tf'):
         shutil.copy2(source, fixture / source.name)
-# Every OCI test file; startup.tftest.hcl belongs to terraform/remotecc.
 for test in sorted(here.glob('*.tftest.hcl')):
-    if test.name != 'startup.tftest.hcl':
-        shutil.copy2(test, fixture / 'tests' / test.name)
+    shutil.copy2(test, fixture / 'tests' / test.name)
 shutil.copytree(here / 'restored-hub', fixture / 'restored-hub')
 (fixture / 'versions.tf').write_text('''terraform {
   # Run-level state_key in the tests needs a newer Terraform; 1.14 is CI's tested pin.

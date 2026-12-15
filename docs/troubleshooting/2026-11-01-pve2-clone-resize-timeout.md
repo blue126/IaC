@@ -59,7 +59,7 @@
 
 | 改动 | 位置 |
 |---|---|
-| `vm.dirty_background_bytes=536870912`（512 MiB）：后台写回在脏页达到 512 MiB 时就开始 | `ansible/roles/oci-hub-pve`，PR #212 |
+| `vm.dirty_background_bytes=536870912`（512 MiB）：后台写回在脏页达到 512 MiB 时就开始 | `ansible/roles/oci-hub-pve`（现在私有 remotecc 仓库的 `IaC/` 下），PR #212 |
 | `vm.dirty_bytes=1073741824`（1 GiB）：脏页上限，克隆被限速到磁盘写入速度，扩容时最多剩约 1 GiB 待写 | 同上，PR #213 |
 
 两项写入 `/etc/sysctl.d/90-oci-hub-guest-writeback.conf`，与该 role 已有的 `90-oci-hub-forwarding.conf` 同一管理方式；该 role 在每次开户时运行。只加后台阈值时，扩容从 10 秒降到 3 秒（克隆仍快于 SSD 写入）；加上限后完全消除。

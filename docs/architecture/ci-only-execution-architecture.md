@@ -150,7 +150,7 @@ flowchart LR
 
 - **Binds:** `terraform/proxmox`, `terraform/oci`, `terraform/remotecc`, and everything the two sides reach.
 - **Prevents:** One side changing an object the other owns, because their locks cannot see each other.
-- **Rule:** Jenkins never targets a RemoteCC object: employee VMs, the employee SDN, VM500, `remotecc-ops`, or the hub services on the OCI host. The OCI hub's cloud firewall stays in `terraform/oci` under Jenkins: `oci_core_network_security_group.oci_hub` and `oci_core_network_security_group_security_rule.oci_hub`. `terraform/oci/oci-hub-ingress.auto.tfvars.json` is a `shared` path under AD-6. There is no cross-plane lock. Whole-host operations on a shared host need the operator to confirm that the other side is idle.
+- **Rule:** Jenkins never targets a RemoteCC object: employee VMs, the employee SDN, VM500, `remotecc-ops`, or the hub services on the OCI host. `terraform/remotecc` and the RemoteCC playbooks and roles live in the private `remotecc` repository under `IaC/`, not in this repository. The OCI hub's cloud firewall stays in `terraform/oci` under Jenkins: `oci_core_network_security_group.oci_hub` and `oci_core_network_security_group_security_rule.oci_hub`. `terraform/oci/oci-hub-ingress.auto.tfvars.json` is a `shared` path under AD-6. There is no cross-plane lock. Whole-host operations on a shared host need the operator to confirm that the other side is idle.
 
 ### AD-15 — Every shared deployment object has one owner
 
@@ -211,7 +211,7 @@ ansible/
 - Moving Terraform execution from Jenkins-local to HCP remote/agent execution; revisit only if Jenkins-local networking or executor reproducibility becomes inadequate.
 - Automated NetBox events (AD-12) and NetBox Terraform takeover (AD-8); revisit after handoff.
 - Moving IaC authority to Gitea, or a GitHub mirror; declined on 2026-11-05 because validation, review, and documentation flows all run on GitHub.
-- Finishing the IaC and RemoteCC separation: RemoteCC Terraform and Ansible files, including `terraform-remotecc.yml`, move to the private `remotecc` repository under `IaC/`; `terraform/modules`, shared Ansible roles, and shared physical hosts follow. Moving `iac-remotecc` to its own HCP organization is the route to real token isolation, and is unverified on Free. Revisit in the RemoteCC work.
+- Finishing the IaC and RemoteCC separation: RemoteCC Terraform and Ansible files, including `terraform-remotecc.yml`, now live in the private `remotecc` repository under `IaC/`; `terraform/modules` and the shared Ansible roles stay here, pinned by SHA from there. Moving `iac-remotecc` to its own HCP organization is the route to real token isolation, and is unverified on Free. Revisit in the RemoteCC work.
 - Per-workspace HCP tokens; they need a paid tier with teams, and were declined on 2026-11-06. Revisit if Jenkins and RemoteCC tokens cannot be separated by organization.
 - Technical mutual exclusion between Jenkins and RemoteCC on shared hosts; the operator confirmation in AD-14 stands. Revisit if the two planes collide.
 - Provider and tool upgrades: bpg/proxmox is pinned to 0.118.1 in both `terraform/proxmox` and `terraform/remotecc` (upgraded with a real plan, 2026-11-16 and 2026-12-09); Terraform, oracle/oci, and ansible/ansible pins are behind. Upgrade them separately with a real plan.

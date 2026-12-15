@@ -1,5 +1,0 @@
----
-# Units change without a restart: a running service moves to new code at the next activate.
-- name: Reload HAPI control units
-  ansible.builtin.systemd_service:
-    daemon_reload: true

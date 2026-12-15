@@ -18,7 +18,7 @@ fi
 selected_roots=()
 for root in "$@"; do
   case "${root}" in
-    terraform/proxmox | terraform/remotecc | terraform/oci | terraform/netbox-integration)
+    terraform/proxmox | terraform/oci | terraform/netbox-integration)
       selected_roots+=("${root}")
       ;;
     *)
@@ -28,7 +28,7 @@ for root in "$@"; do
   esac
 done
 
-# Mock-provider test fixtures are temporary roots built by tests/oci-hub/prepare-*.py
+# Mock-provider test fixtures are temporary roots built by tests/oci-ingress/prepare-oci-terraform.py
 # under the temp directory. Cleanup is registered before any of them is built and
 # removes only a non-empty <temp>/oci-* directory, never anything else.
 temp_root="${TMPDIR:-/tmp}"
@@ -62,16 +62,9 @@ run_mock_tests() {
   case "${root}" in
     terraform/oci)
       # Prints the fixture root, <temp>/oci-terraform-*.
-      output="$(python3 "${REPOSITORY_ROOT}/tests/oci-hub/prepare-oci-terraform.py")"
+      output="$(python3 "${REPOSITORY_ROOT}/tests/oci-ingress/prepare-oci-terraform.py")"
       [[ -n "${output}" ]] || { echo "OCI test fixture path is empty" >&2; return 1; }
       fixture_dirs+=("${output}")
-      fixture="${output}"
-      ;;
-    terraform/remotecc)
-      # Prints <temp>/oci-hub-terraform-*/proxmox; the whole parent is the fixture.
-      output="$(python3 "${REPOSITORY_ROOT}/tests/oci-hub/prepare-terraform.py")"
-      [[ "${output}" == ?*/proxmox ]] || { echo "Unexpected startup test fixture path: ${output}" >&2; return 1; }
-      fixture_dirs+=("${output%/proxmox}")
       fixture="${output}"
       ;;
     *)
