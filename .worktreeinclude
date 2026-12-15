@@ -22,7 +22,8 @@ terraform/esxi/terraform.tfvars
 # Deliberately not copied:
 #   terraform/*/.terraform/   provider binaries, ~66MB per environment.
 #                             Run `terraform init` in the worktree instead.
-#   *.tfstate                 state lives in HCP Terraform, not on disk.
+#   *.tfstate                 state lives outside the checkout (CT 107, the
+#                             executor) or only in the main Mac checkout (oci).
 #   .ssh/                     never copy it: repository-local SSH private keys
 #                             are prohibited; authentication uses a forwarded host agent.
 #   .claude/                  worktrees are created inside it.

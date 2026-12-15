@@ -12,8 +12,9 @@ resource "proxmox_virtual_environment_vm" "containerlab" {
   name      = "containerlab"
   node_name = "pve2"
   vm_id     = 234
-  started   = true
-  on_boot   = false
+  # Kept stopped (user decision, 2026-12-15); start it by hand when needed.
+  started = false
+  on_boot = false
 
   bios            = "ovmf"
   machine         = "q35"
