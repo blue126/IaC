@@ -134,7 +134,7 @@ When working on specific areas, read the relevant design doc for detailed patter
 - State reasoning and sources when making judgments, and investigate uncertainty instead of fabricating.
 - Place learning notes in `docs/learningnotes/` using `YYYY-MM-DD-topic.md`; write Chinese Markdown, define key concepts, and include Q&A summaries.
 - Never install packages or system dependencies without explicit user permission.
-- If Ansible reports "no hosts matched" or a Terraform dynamic inventory parse failure, run `./scripts/refresh-terraform-state.sh` from the repository root. Inventory uses `cloud.terraform.terraform_provider`.
+- If Ansible reports "no hosts matched" or a Terraform dynamic inventory parse failure, run `./scripts/refresh-terraform-state.sh` from the repository root. Inventory uses `cloud.terraform.terraform_provider` and reads the copied `terraform/proxmox/terraform.tfstate`; off CT 107 that root needs only `terraform init -backend=false` (a full init would point at the controller-only state path).
 
 ## Project-Specific Credential Handling
 
