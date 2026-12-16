@@ -76,11 +76,17 @@
     group: root
     mode: "0755"
 
+- name: Create shared Jenkins agent marker group
+  ansible.builtin.group:
+    name: "{{ jenkins_agent_marker_group }}"
+    system: true
+    state: present
+
 - name: Create Jenkins agent accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
-    groups: ""
+    groups: "{{ jenkins_agent_marker_group }}"
     append: false
     home: "{{ jenkins_agent_base_dir }}/{{ item.name }}"
     shell: /bin/bash
@@ -104,6 +110,59 @@
     that:
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | min > 0
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 2
+
+- name: Read the peer DNS resolver configuration
+  ansible.builtin.slurp:
+    src: /etc/resolv.conf
+  register: jenkins_agent_resolv_conf
+
+- name: Require every configured nameserver to be a declared egress resolver
+  ansible.builtin.assert:
+    that:
+      - jenkins_agent_nameservers | length > 0
+      - jenkins_agent_nameservers | difference(jenkins_agent_dns_resolvers) | length == 0
+    fail_msg: >-
+      /etc/resolv.conf names {{ jenkins_agent_nameservers }}; only
+      {{ jenkins_agent_dns_resolvers }} are allowed through the egress rules.
+  vars:
+    jenkins_agent_nameservers: >-
+      {{ jenkins_agent_resolv_conf.content | b64decode
+         | regex_findall('^\s*nameserver\s+(\S+)', multiline=True) }}
+
+- name: Create nftables include directory
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy per-identity egress rules
+  ansible.builtin.template:
+    src: jenkins-agent-egress.nft.j2
+    dest: /etc/nftables.d/jenkins-agent-egress.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  register: jenkins_agent_egress_rules
+
+- name: Include drop-in rules from the boot-time nftables configuration
+  ansible.builtin.lineinfile:
+    path: /etc/nftables.conf
+    line: include "/etc/nftables.d/*.nft"
+    create: false
+
+- name: Enable nftables at boot
+  ansible.builtin.systemd:
+    name: nftables
+    enabled: true
+
+# A task, not a handler, and on every run: an interrupted earlier run must
+# not leave old rules live. Loading replaces only this table.
+- name: Load egress rules before any agent starts or restarts
+  ansible.builtin.command: nft -f /etc/nftables.d/jenkins-agent-egress.nft
+  changed_when: jenkins_agent_egress_rules is changed
 
 - name: Create Jenkins agent installation directory
   ansible.builtin.file:
@@ -188,16 +247,16 @@
     path: "{{ jenkins_agent_marker_dir }}"
     state: directory
     owner: root
-    group: root
-    mode: "0755"
+    group: "{{ jenkins_agent_marker_group }}"
+    mode: "0750"
 
 - name: Create per-identity Jenkins agent marker directories
   ansible.builtin.file:
     path: "{{ jenkins_agent_marker_dir }}/{{ item.name }}"
     state: directory
     owner: "{{ item.name }}"
-    group: "{{ item.name }}"
-    mode: "0755"
+    group: "{{ jenkins_agent_marker_group }}"
+    mode: "0750"
   loop: "{{ jenkins_agent_instances }}"
   loop_control:
     label: "{{ item.name }}"

@@ -3,6 +3,74 @@
   hosts: jenkins_agent
   gather_facts: true
   become: true
+  # Update gate (AD-1, AD-11): runs before `common`, so a refused run changes
+  # nothing on the host. First install (no units) needs no confirmation.
+  pre_tasks:
+    - name: Read installed Jenkins agent unit state
+      ansible.builtin.systemd:
+        name: "jenkins-agent@{{ item }}"
+      loop:
+        - iac-deploy
+        - iac-apps
+      register: jenkins_agent_gate_units
+
+    - name: Require operator maintenance confirmation before updating installed agents
+      ansible.builtin.assert:
+        that:
+          - jenkins_agent_maintenance_confirmed | default(false) | bool
+        fail_msg: >-
+          Jenkins agent units are installed. Quiet down the controller, verify a
+          backup, then rerun with -e jenkins_agent_maintenance_confirmed=true.
+      when: >-
+        jenkins_agent_gate_units.results
+        | selectattr('status.LoadState', 'defined')
+        | selectattr('status.LoadState', 'equalto', 'loaded') | list | length > 0
+
+    - name: Check for in-progress markers of either identity
+      ansible.builtin.stat:
+        path: "/var/lib/jenkins-agent-markers/{{ item }}/in-progress"
+      loop:
+        - iac-deploy
+        - iac-apps
+      register: jenkins_agent_gate_markers
+
+    - name: Refuse while either identity has a run in progress
+      ansible.builtin.assert:
+        that:
+          - not item.stat.exists
+        fail_msg: "{{ item.item }} has an in-progress marker; let the run finish or review it first."
+      loop: "{{ jenkins_agent_gate_markers.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Read existing Jenkins agent accounts
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: List processes of each existing agent identity
+      check_mode: false
+      ansible.builtin.command:
+        argv: [pgrep, -u, "{{ ansible_facts.getent_passwd[item.item][1] }}"]
+      loop: "{{ jenkins_agent_gate_units.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: jenkins_agent_gate_processes
+      changed_when: false
+      failed_when: jenkins_agent_gate_processes.rc not in [0, 1]
+      when: item.item in ansible_facts.getent_passwd
+
+    - name: Refuse while an identity runs anything besides its agent JVM
+      ansible.builtin.assert:
+        that:
+          - >-
+            item.stdout_lines | default([]) | map('int')
+            | difference([item.item.status.MainPID | default(0) | int]) | length == 0
+        fail_msg: "{{ item.item.item }} has processes other than its agent JVM: {{ item.stdout_lines }}"
+      loop: "{{ jenkins_agent_gate_processes.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: item is not skipped
+
   roles:
     - common
     - jenkins-agent
@@ -110,16 +178,55 @@
 
     - name: Check Jenkins agent marker directories
       ansible.builtin.stat:
-        path: "/var/lib/jenkins-agent-markers/{{ item }}"
+        path: "/var/lib/jenkins-agent-markers{{ '/' + item if item else '' }}"
       loop:
+        - ""
         - iac-deploy
         - iac-apps
       register: jenkins_agent_marker_stats
 
-    - name: Assert Jenkins agent marker directories exist
+    - name: Assert marker directories are readable by both identities and writable only by their owner
       ansible.builtin.assert:
         that:
           - item.stat.isdir | default(false)
+          - item.stat.pw_name | default('') == (item.item or 'root')
+          - item.stat.gr_name | default('') == 'jenkins-agent-markers'
+          - item.stat.mode | default('') == '0750'
       loop: "{{ jenkins_agent_marker_stats.results }}"
       loop_control:
-        label: "{{ item.item }}"
+        label: "{{ item.item or 'markers' }}"
+
+    - name: Check the egress rules are loaded
+      check_mode: false
+      ansible.builtin.command: nft list table inet jenkins_agent_egress
+      register: jenkins_agent_egress_table
+      changed_when: false
+
+    # Each refused target is also probed from the identity that declares it,
+    # so a refusal counts only while the other identity reaches that target.
+    - name: Probe egress as each identity
+      check_mode: false
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ item.user }}"
+          - --
+          - timeout
+          - "5"
+          - bash
+          - -c
+          - "exec 3<>/dev/tcp/{{ item.target }}"
+      loop:
+        - {user: iac-deploy, target: 192.168.1.107/8080, allowed: true}
+        - {user: iac-deploy, target: 192.168.1.50/8006, allowed: true}
+        - {user: iac-deploy, target: 192.168.1.107/3000, allowed: false}
+        - {user: iac-apps, target: 192.168.1.107/8080, allowed: true}
+        - {user: iac-apps, target: 192.168.1.107/3000, allowed: true}
+        - {user: iac-apps, target: 192.168.1.50/8006, allowed: false}
+      loop_control:
+        label: "{{ item.user }} -> {{ item.target }} {{ 'allowed' if item.allowed else 'refused' }}"
+      register: jenkins_agent_egress_probes
+      changed_when: false
+      failed_when: (jenkins_agent_egress_probes.rc == 0) != item.allowed
+      when: jenkins_agent_activate | default(false) | bool

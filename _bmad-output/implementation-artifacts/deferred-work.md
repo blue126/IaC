@@ -10,3 +10,15 @@
 - source_spec: `_bmad-output/initiative-ci-only-execution/plan-t7910-engine-iac.md`
   summary: Make `do_power_off()` in `homeassistant/scripts/t7910_engine.py` stop treating a socket state of `unavailable`/`unknown` as off, so a transient integration outage cannot end the cycle with the host still powered and a "socket off" status.
   evidence: PR #323 Claude review (non-blocking); the code path finishes the cycle without requesting switch_turn_off. Pre-existing engine behavior, kept verbatim by this PR.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: The git plugin on CT107 is 5.10.1 while ci/toolchain-bom.yml plugin_upgrade.lock pins 5.8.1; reconcile the controller BOM in the controller story.
+  evidence: read-only ssh to CT107 on 2026-12-16 (MANIFEST Plugin-Version of /var/lib/jenkins/plugins/git.jpi) versus ci/toolchain-bom.yml plugin_upgrade.lock entry for git.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Decide whether CT110 egress must also refuse LAN hosts reached on global IPv6 addresses or via hairpin NAT on TCP 443, which the private-range sets do not cover.
+  evidence: Review of story 3; unverified (maybe-false): depends on whether the LAN has a global IPv6 prefix or hairpin NAT. If yes, both identities can reach LAN services on 443.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Before enabling the Terraform stage on CT110, declare SSH egress for `iac-deploy` to the Proxmox node addresses the bpg provider's `ssh {}` blocks use.
+  evidence: terraform/proxmox/provider.tf has ssh blocks (username root) for every proxmox provider; the story 3 egress list only declares 8006, so disk-import style operations would be refused.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Before CT110 runs Terraform, declare egress for `iac-deploy` to the pg state backend on TCP 5432, by its stable internal DNS name and LAN-only.
+  evidence: Architecture session 2026-12-17 (AD-16 draft, not yet committed) chose the official pg backend for terraform/proxmox and terraform/oci; the story 3 egress list has no 5432 target.

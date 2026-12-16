@@ -72,7 +72,16 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         users=['iac-deploy','iac-apps']
         files={path:{'exists':True,'isreg':True,'pw_name':'root','gr_name':'root','mode':mode} for path,mode in [
             ('/etc/systemd/system/jenkins-agent@.service','0644'),('/opt/jenkins-agent/agent.jar','0555')]}
-        for user in users:files['/var/lib/jenkins-agent-markers/'+user]={'exists':True,'isdir':True}
+        files['/var/lib/jenkins-agent-markers']={'exists':True,'isdir':True,'pw_name':'root','gr_name':'jenkins-agent-markers','mode':'0750'}
+        for user in users:files['/var/lib/jenkins-agent-markers/'+user]={'exists':True,'isdir':True,'pw_name':user,'gr_name':'jenkins-agent-markers','mode':'0750'}
+        # nft and runuser are replaced on PATH: the table query reads the
+        # fixture, and a probe connects only to the declared targets of its
+        # identity; in the target-down case 192.168.1.107:3000 is unreachable.
+        for name,body in [('nft','[[ "$*" == "list table inet jenkins_agent_egress" ]] && [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" != *no-egress-table* ]]'),
+                          ('runuser','echo "$*" >> "$JENKINS_VERIFY_LOG"; [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *open-egress* ]] && exit 0\n'
+                           '[[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *target-down* && "$*" == */192.168.1.107/3000 ]] && exit 1\n'
+                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.107/3000) exit 0;; *) exit 1;; esac')]:
+            path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
         staged={name:{'LoadState':'loaded','ActiveState':'inactive','SubState':'dead','MainPID':'0','User':user}
                 for user in users for name in ['jenkins-agent@'+user]}
         active=copy.deepcopy(staged)
@@ -88,14 +97,54 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
             cases.append(('missing-marker-'+user,True,active,unmarked,False))
         missing=copy.deepcopy(files);missing['/opt/jenkins-agent/agent.jar']={'exists':False}
         cases.append(('staged-missing-runtime',False,staged,missing,False))
+        readable=copy.deepcopy(files);readable['/var/lib/jenkins-agent-markers']['mode']='0755'
+        cases.append(('world-readable-markers',True,active,readable,False))
+        shared=copy.deepcopy(files);shared['/var/lib/jenkins-agent-markers/iac-apps']['gr_name']='iac-apps'
+        cases.append(('marker-group-not-shared',True,active,shared,False))
+        cases.append(('no-egress-table',False,staged,files,False))
+        cases.append(('open-egress',True,active,files,False))
+        cases.append(('target-down',True,active,files,False))
         for name,activated,services,installation,success in cases:
-            fixture.write_text(json.dumps({'services':services,'files':installation}));log.write_text('')
+            fixture.write_text(json.dumps({'services':services,'files':installation,'case':name}));log.write_text('')
             result=self.play(tasks,{'jenkins_agent_activate':activated})
             with self.subTest(case=name):
                 self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
                 # The replacement module accepts only `name`; a state/enabled
                 # request would fail rather than starting any real service.
                 self.assertTrue(log.read_text().splitlines())
+
+    def test_actual_update_gate_refuses_unconfirmed_or_busy_agents_and_passes_first_install(self):
+        # The deploy play's real pre_tasks, with unit, marker, account and
+        # process queries answered from a synthetic fixture.
+        tasks=self.tasks('ansible/playbooks/deploy-jenkins-agent.yml')[0]['pre_tasks']
+        library=self.base/'library';library.mkdir();self.env['ANSIBLE_LIBRARY']=str(library)
+        fixture=self.base/'gate.json';self.env['JENKINS_GATE_FIXTURE']=str(fixture)
+        shared='''import json, os
+from ansible.module_utils.basic import AnsibleModule
+with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(source)
+'''
+        (library/'systemd.py').write_text(shared+"module=AnsibleModule(argument_spec={'name':{'type':'str','required':True}})\nmodule.exit_json(changed=False,status=fixture['units'][module.params['name']])\n")
+        (library/'stat.py').write_text(shared+"module=AnsibleModule(argument_spec={'path':{'type':'str','required':True}})\nmodule.exit_json(changed=False,stat={'exists':module.params['path'] in fixture['markers']})\n")
+        (library/'getent.py').write_text(shared+"module=AnsibleModule(argument_spec={'database':{'type':'str','required':True}})\nmodule.exit_json(changed=False,ansible_facts={'getent_passwd':fixture['passwd']})\n")
+        pgrep=self.bin/'pgrep'
+        pgrep.write_text('#!/bin/bash\nprocesses="$(python3 -c \'import json,os,sys;print(" ".join(map(str,json.load(open(os.environ["JENKINS_GATE_FIXTURE"]))["processes"].get(sys.argv[1],[]))))\' "$2")"\n[[ -n "$processes" ]] || exit 1\ntr " " "\\n" <<<"$processes"\n')
+        pgrep.chmod(0o755)
+        absent={'LoadState':'not-found'}
+        def active(pid):return {'LoadState':'loaded','ActiveState':'active','MainPID':str(pid)}
+        installed={'jenkins-agent@iac-deploy':active(11),'jenkins-agent@iac-apps':active(12)}
+        accounts={'iac-deploy':['x','1001'],'iac-apps':['x','1002']}
+        idle={'1001':[11],'1002':[12]}
+        cases=[
+            ('update-without-confirmation',installed,[],accounts,idle,{},False),
+            ('confirmed-update',installed,[],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},True),
+            ('busy-agent-process',installed,[],accounts,{'1001':[11,99],'1002':[12]},{'jenkins_agent_maintenance_confirmed':True},False),
+            ('busy-agent-marker',installed,['/var/lib/jenkins-agent-markers/iac-apps/in-progress'],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},False),
+            ('first-install',{'jenkins-agent@iac-deploy':absent,'jenkins-agent@iac-apps':absent},[],{},{},{},True),
+        ]
+        for name,units,markers,passwd,processes,variables,success in cases:
+            fixture.write_text(json.dumps({'units':units,'markers':markers,'passwd':passwd,'processes':processes}))
+            result=self.play(tasks,variables)
+            with self.subTest(case=name):self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
 
     def test_actual_tls_preflight_accepts_valid_gateway_and_rejects_bad_material(self):
         ca_key=self.base/'ca.key';ca=self.base/'ca.crt'

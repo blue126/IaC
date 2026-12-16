@@ -1,0 +1,43 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (jenkins-agent role).
+# Per-identity egress for the Jenkins agent accounts (AD-10). Only this table
+# is replaced; other tables on the host are left alone.
+table inet jenkins_agent_egress
+delete table inet jenkins_agent_egress
+
+table inet jenkins_agent_egress {
+	set private_v4 {
+		type ipv4_addr
+		flags interval
+		elements = { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+	}
+
+	set private_v6 {
+		type ipv6_addr
+		flags interval
+		elements = { fc00::/7, fe80::/10 }
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid { {{ jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | sort | join(', ') }} } jump agent_egress
+	}
+
+	chain agent_egress {
+		oif "lo" accept
+		ct state established,related accept
+{% for result in jenkins_agent_provisioned_ids.results | sort(attribute='item.name') %}
+{%   for target in jenkins_agent_egress_targets[result.item.name] %}
+		meta skuid {{ result.stdout | int }} {{ 'ip6' if ':' in (target.ip | string) else 'ip' }} daddr {{ target.ip }} {{ target.proto }} dport {{ target.port }} accept
+{%   endfor %}
+{% endfor %}
+{% for resolver in jenkins_agent_dns_resolvers %}
+		{{ 'ip6' if ':' in (resolver | string) else 'ip' }} daddr {{ resolver }} udp dport 53 accept
+		{{ 'ip6' if ':' in (resolver | string) else 'ip' }} daddr {{ resolver }} tcp dport 53 accept
+{% endfor %}
+		ip daddr @private_v4 reject
+		ip6 daddr @private_v6 reject
+		tcp dport 443 accept
+		reject
+	}
+}
