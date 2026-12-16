@@ -147,7 +147,6 @@ if [[ "${python_applicable}" == true ]]; then
   peer_suites=(
     jenkins-peer-test.py
     jenkins-controller-state-test.py
-    jenkins-runner-boundary-test.py
     jenkins-source-preflight-test.py
     jenkins-toolchain-unpack-test.py
     jenkins-peer-repair-test.py
@@ -181,9 +180,13 @@ echo "t7910_engine_contract_status=passed"
 echo "t7910_engine_power_off_status=passed"
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/ha-t7910-sync-test.py"
 echo "ha_t7910_sync_status=passed"
-# Always run: job entries must reference existing pipelines, nodes and profiles.
+# Always run: job entries must reference existing pipelines and nodes, stay
+# disabled on the peer identities and bind no HCP credential.
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-agent-jobs-test.py"
 echo "jenkins_agent_jobs_contract_status=passed"
+# Always run: Jenkinsfile-peer flow contract and lock names in every Jenkinsfile.
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-peer-pipeline-test.py"
+echo "jenkins_peer_pipeline_contract_status=passed"
 
 if [[ "${governance_sensitive}" == true ]]; then
   echo "governance_status=human_required enforcement=shadow"
