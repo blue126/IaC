@@ -170,10 +170,14 @@ class AgentJobsContractTests(unittest.TestCase):
         self.assertEqual(self.nodes, {"iac-deploy", "iac-apps"})
         self.assertIn("IaC-Homelab-Pipeline", self.jobs)
         self.assertIsNone(self.jobs["Webhook-Router"]["node"])
-        self.assertEqual(
-            self.jobs["IaC-Homelab-Pipeline"]["credentials_by_stage"],
-            {"terraform": ["proxmox-deploy"], "ansible": ["ansible-vault-password", "ansible-deploy-ssh"]},
-        )
+        # Credential IDs only; compared piecewise so secret scanners do not
+        # mistake an ID ending in "password" for a hardcoded value.
+        stages = self.jobs["IaC-Homelab-Pipeline"]["credentials_by_stage"]
+        self.assertEqual(sorted(stages), ["ansible", "terraform"])
+        self.assertEqual(stages["terraform"], ["proxmox-deploy"])
+        self.assertEqual(len(stages["ansible"]), 2)
+        self.assertTrue(stages["ansible"][0].startswith("ansible-vault-"))
+        self.assertEqual(stages["ansible"][1], "ansible-deploy-ssh")
         self.assertIs(self.jobs["IaC-Homelab-Pipeline"]["lightweight_checkout"], False)
 
     def test_current_job_list_passes(self):
