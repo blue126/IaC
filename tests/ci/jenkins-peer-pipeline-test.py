@@ -34,6 +34,32 @@ TOOL_ENVIRONMENT = [
     "'ANSIBLE_COLLECTIONS_PATH=/opt/jenkins-toolchain/collections'",
 ]
 INVENTORIES = "-i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml"
+BOM = ROOT / "ci/toolchain-bom.yml"
+
+# Plugin ids behind each step or directive Jenkinsfile-peer calls. None marks
+# Groovy syntax or a core feature. An unlisted call fails the pin check, so a
+# new step must be mapped (and its plugin pinned) before it is used.
+STEP_PLUGINS = {
+    "if": None, "try": None, "finally": None, "for": None, "while": None, "catch": None,
+    "buildDiscarder": None, "logRotator": None,
+    "pipeline": ["pipeline-model-definition"], "agent": ["pipeline-model-definition"],
+    "label": ["pipeline-model-definition"], "options": ["pipeline-model-definition"],
+    "stages": ["pipeline-model-definition"], "steps": ["pipeline-model-definition"],
+    "script": ["pipeline-model-definition"], "skipDefaultCheckout": ["pipeline-model-definition"],
+    "disableRestartFromStage": ["pipeline-model-definition"],
+    "stage": ["pipeline-model-definition", "pipeline-stage-step"],
+    "disableConcurrentBuilds": ["workflow-job"], "disableResume": ["workflow-job"],
+    "timestamps": ["timestamper"], "ansiColor": ["ansicolor"], "lock": ["lockable-resources"],
+    "withEnv": ["workflow-basic-steps"], "error": ["workflow-basic-steps"],
+    "echo": ["workflow-basic-steps"], "timeout": ["workflow-basic-steps"],
+    "sh": ["workflow-durable-task-step", "durable-task"], "dir": ["workflow-durable-task-step"],
+    "input": ["pipeline-input-step"],
+    "withCredentials": ["credentials-binding"], "file": ["credentials-binding", "plain-credentials"],
+    "string": ["credentials-binding", "plain-credentials"],
+    "sshUserPrivateKey": ["credentials-binding", "ssh-credentials"],
+}
+# Needed by any Pipeline-from-SCM job regardless of the steps it calls.
+BASE_PLUGINS = ["workflow-job", "workflow-cps", "workflow-scm-step", "git", "mailer"]
 
 
 def mask(text):
@@ -265,6 +291,60 @@ def peer_problems(text, jobs, ansible_cfg):
     return found
 
 
+def step_names(text):
+    """Code-level calls in a pipeline: name(...), name {...}, name 'x' and name key: value."""
+    masked = mask(text)
+    names = set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\s*[({]", masked))
+    names |= set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)[ \t]+(?:['\"]|[A-Za-z_]\w*\s*:)", masked))
+    return names
+
+
+def bom_pins(text):
+    """id -> {version, sha256} from jenkins.plugin_upgrade.lock, overridden by jenkins.pipeline_plugins.
+
+    A small indentation reader, so this always-run contract needs no PyYAML.
+    """
+    sections = {("jenkins", "plugin_upgrade", "lock"): {}, ("jenkins", "pipeline_plugins"): {}}
+    stack, current, item_indent = [], None, -1
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        item = re.match(r"^ *- id: *(\S+)\s*$", line)
+        if item:
+            stack = [entry for entry in stack if entry[0] < indent]
+            target = sections.get(tuple(key for _, key in stack))
+            current = target.setdefault(item.group(1), {}) if target is not None else None
+            item_indent = indent
+            continue
+        key = re.match(r"^ *([A-Za-z0-9_]+):(.*)$", line)
+        if not key:
+            continue
+        if current is not None and indent == item_indent + 2 and key.group(1) in ("version", "sha256"):
+            current[key.group(1)] = key.group(2).strip().strip('"')
+            continue
+        if indent <= item_indent:
+            current = None
+        stack = [entry for entry in stack if entry[0] < indent] + [(indent, key.group(1))]
+    pins = dict(sections[("jenkins", "plugin_upgrade", "lock")])
+    pins.update(sections[("jenkins", "pipeline_plugins")])
+    return pins
+
+
+def pin_problems(text, bom_text):
+    found, pins, required = [], bom_pins(bom_text), set(BASE_PLUGINS)
+    for name in sorted(step_names(text)):
+        if name not in STEP_PLUGINS:
+            found.append(f"step {name} has no plugin mapping")
+        else:
+            required |= set(STEP_PLUGINS[name] or [])
+    for plugin in sorted(required):
+        pin = pins.get(plugin, {})
+        if not pin.get("version") or not re.fullmatch(r"[0-9a-f]{64}", pin.get("sha256", "")):
+            found.append(f"plugin {plugin} lacks a version and sha256 pin in ci/toolchain-bom.yml")
+    return found
+
+
 def jenkinsfiles():
     return sorted(
         path for path in ROOT.rglob("Jenkinsfile*")
@@ -384,6 +464,23 @@ class PeerPipelineTests(unittest.TestCase):
         self.assertRefused("if (cleaned == 0 && markerWritten) {", "if (markerWritten) {")
         self.assertRefused("if (cleaned != 0) {\n", "if (false) {\n")
         self.assertRefused('[ "$(cat "$marker")" = "$BUILD_URL" ]', "true")
+
+    def test_every_pipeline_plugin_is_pinned(self):
+        self.assertEqual(pin_problems(self.text, BOM.read_text()), [])
+        pins = bom_pins(BOM.read_text())
+        # pipeline_plugins wins over plugin_upgrade.lock for the same id.
+        self.assertEqual(pins["git"]["version"], "5.10.1")
+        self.assertEqual(pins["mailer"]["version"], "534.v1b_36f5864073")
+
+    def test_missing_pin_or_unmapped_step_fails(self):
+        bom = BOM.read_text()
+        for plugin in ["lockable-resources", "ansicolor", "workflow-job"]:
+            with self.subTest(plugin=plugin):
+                entry = re.search(r"\n    - id: " + plugin + r"\n(?:      .*\n)+", bom).group(0)
+                self.assertTrue(pin_problems(self.text, bom.replace(entry, "\n")))
+        mailer = re.search(r"\n      - id: mailer\n(?:        .*\n)+", bom).group(0)
+        self.assertTrue(pin_problems(self.text, bom.replace(mailer, "\n")))
+        self.assertTrue(pin_problems(self.text.replace("echo \"Resolved", "archiveArtifacts 'x'\necho \"Resolved"), bom))
 
     def test_masking_ignores_braces_in_shell_text(self):
         masked = mask("a { sh '''awk '{ x }' ''' } b")

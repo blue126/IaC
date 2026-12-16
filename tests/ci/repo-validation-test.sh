@@ -495,6 +495,17 @@ if MOCK_CLASSIFICATION="${python_classification}" \
   fail "peer pipeline contract failure must propagate through repository validation"
 fi
 
+grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/jenkins-agent-egress-test.py" "${MOCK_LOG}" || \
+  fail "validator did not execute jenkins-agent-egress-test.py"
+if MOCK_CLASSIFICATION="${python_classification}" \
+  CLASSIFIER_BIN="${MOCK_BIN}/classifier" \
+  PYTHON_BIN="${MOCK_BIN}/python3" \
+  MOCK_FAIL_MATCH="jenkins-agent-egress-test.py" \
+  GITHUB_OUTPUT="" \
+  "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
+  fail "egress contract failure must propagate through repository validation"
+fi
+
 workflow="${REPOSITORY_ROOT}/.github/workflows/repo-validation.yml"
 jenkinsfile="${REPOSITORY_ROOT}/Jenkinsfile"
 [[ -f "${workflow}" ]] || fail "repository validation workflow is missing"
@@ -518,6 +529,8 @@ assert_file_contains "${workflow}" "path: ansible/collections"
 assert_file_contains "${workflow}" "if: steps.classify.outputs.test_suites != ''"
 assert_file_contains "${workflow}" "run: scripts/setup-dev-env.sh"
 assert_file_contains "${workflow}" "REPO_VALIDATION_REQUIRE_ALL: '1'"
+assert_file_contains "${workflow}" "if: steps.classify.outputs.ansible_applicable == 'true' || steps.classify.outputs.python_applicable == 'true'"
+assert_file_contains "${workflow}" "sudo apt-get install -y -qq --no-install-recommends nftables"
 assert_file_contains "${workflow}" "REPO_VALIDATION_ALLOW_ROOT: '1'"
 assert_file_contains "${workflow}" "key: \${{ runner.os }}-ansible-collections-\${{ hashFiles('ansible/requirements.yml') }}"
 grep -Fxq '        run: tests/ci/review-policy-gate-test.sh' "${workflow}" || {
