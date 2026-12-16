@@ -15,8 +15,4 @@ jenkins_agent_instances:
     secret: "{{ jenkins_agent_deploy_secret }}"
   - name: iac-apps
     secret: "{{ jenkins_agent_apps_secret }}"
-jenkins_agent_runner_config: {}
-jenkins_agent_wrapper_trust: {}
-jenkins_agent_client_certificates: []
-jenkins_agent_root_certificates: []
-jenkins_agent_public_keys: []
+jenkins_agent_marker_dir: /var/lib/jenkins-agent-markers

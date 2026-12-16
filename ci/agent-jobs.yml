@@ -8,13 +8,13 @@ jobs:
   IaC-Homelab-Pipeline:
     node: iac-deploy
     unix_user: iac-deploy
-    profile: deploy
     pipeline: Jenkinsfile-peer
+    lightweight_checkout: false
     branch: main
     scope: ['root:proxmox', 'service:n8n']
     credentials_by_stage:
-      terraform: [hcp-proxmox-deploy, proxmox-deploy]
-      ansible: [ansible-approved-scope]
+      terraform: [proxmox-deploy]
+      ansible: [ansible-vault-password, ansible-deploy-ssh]
     enabled: false
     evidence: null
   Webhook-Router:
@@ -31,7 +31,6 @@ jobs:
   n8n-rental:
     node: iac-apps
     unix_user: iac-apps
-    profile: apps-publish
     repository: private-owner-managed
     source_baseline: a1fd564534a7ec991b5b7fb0c0a13e71bad3fe8a
     scope: ['service:n8n']
@@ -44,7 +43,6 @@ jobs:
   n8n-rental-clasp-validation:
     node: iac-apps
     unix_user: iac-apps
-    profile: apps-validation
     source: retain-inline-repair-bundle-and-test-sha
     scope: ['service:n8n']
     patch_contract: docs/guides/jenkins-private-app-ci-contract.md

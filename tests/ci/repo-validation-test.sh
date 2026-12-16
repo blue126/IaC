@@ -473,16 +473,26 @@ CLASSIFIER_BIN="${MOCK_BIN}/classifier" \
 PYTHON_BIN="${MOCK_BIN}/python3" \
 GITHUB_OUTPUT="" \
   "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null
-for peer_suite in jenkins-peer-test.py jenkins-controller-state-test.py jenkins-runner-boundary-test.py jenkins-source-preflight-test.py jenkins-toolchain-unpack-test.py jenkins-peer-repair-test.py; do
+for peer_suite in jenkins-peer-test.py jenkins-controller-state-test.py jenkins-source-preflight-test.py jenkins-toolchain-unpack-test.py jenkins-peer-repair-test.py; do
   grep -Fxq "python3 tests/ci/${peer_suite}" "${MOCK_LOG}" || fail "validator did not execute ${peer_suite}"
 done
 if MOCK_CLASSIFICATION="${python_classification}" \
   CLASSIFIER_BIN="${MOCK_BIN}/classifier" \
   PYTHON_BIN="${MOCK_BIN}/python3" \
-  MOCK_FAIL_MATCH="jenkins-runner-boundary-test.py" \
+  MOCK_FAIL_MATCH="jenkins-source-preflight-test.py" \
   GITHUB_OUTPUT="" \
   "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
   fail "peer regression failure must propagate through repository validation"
+fi
+grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/jenkins-peer-pipeline-test.py" "${MOCK_LOG}" || \
+  fail "validator did not execute jenkins-peer-pipeline-test.py"
+if MOCK_CLASSIFICATION="${python_classification}" \
+  CLASSIFIER_BIN="${MOCK_BIN}/classifier" \
+  PYTHON_BIN="${MOCK_BIN}/python3" \
+  MOCK_FAIL_MATCH="jenkins-peer-pipeline-test.py" \
+  GITHUB_OUTPUT="" \
+  "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
+  fail "peer pipeline contract failure must propagate through repository validation"
 fi
 
 workflow="${REPOSITORY_ROOT}/.github/workflows/repo-validation.yml"

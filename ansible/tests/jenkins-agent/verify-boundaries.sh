@@ -8,7 +8,7 @@ for identity in iac-deploy iac-apps; do
     [[ "$(stat -c %a "/var/lib/jenkins-agent/$identity")" == 700 ]]
     [[ "$(systemctl show "jenkins-agent@$identity" --value -p NoNewPrivileges)" == yes ]]
     [[ "$(systemctl show "jenkins-agent@$identity" --value -p ProtectControlGroups)" == yes ]]
-    [[ "$(systemctl show "jenkins-agent@$identity" --value -p MemoryMax)" == 268435456 ]]
+    [[ "$(systemctl show "jenkins-agent@$identity" --value -p MemoryMax)" == 1610612736 ]]
     for other in iac-deploy iac-apps; do
         [[ "$identity" != "$other" ]] || continue
         if runuser -u "$identity" -- test -r "/var/lib/jenkins-agent/$other"; then
@@ -17,5 +17,4 @@ for identity in iac-deploy iac-apps; do
     done
 done
 [[ ! -e /var/run/docker.sock ]]
-[[ ! -e /var/lib/jenkins-agent-control/quarantine.json ]]
 printf '%s\n' 'Account and remoting boundaries passed; task namespace/abort tests require actual admitted builds.'

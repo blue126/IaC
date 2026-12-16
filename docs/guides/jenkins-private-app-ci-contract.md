@@ -15,6 +15,8 @@
 
 validation 作业保留原 bundle 和测试 SHA；它的输入不是 main。测试体仍需应用所有者审计，本记录不等于代码审核结论。
 
+> 2026-12-16 注：CT110 上的 root runner 链（`runner-client.py`、`job-entry.py`、`isolation-probe.py`、`transaction.py` 等）已删除，`ci/agent-jobs.yml` 也不再有 `profile` 字段；peer 作业改为标准 agent 流程（见 `Jenkinsfile-peer`）。下面第 1、2、6、7 条按 runner 模型写成，应用入口接入前需按标准流程重写本契约。
+
 所有者的补丁必须只调整 CI 身份、runner、锁和清理：
 
 1. 将发布与 validation 的 node 都改为 `iac-apps`，每个 node 一 executor。remoting 上仅运行受保护的 `runner-client.py`；checkout、Python、rsync、SSH、clasp 和任意应用代码均进入 root runner 的 transient job unit。
