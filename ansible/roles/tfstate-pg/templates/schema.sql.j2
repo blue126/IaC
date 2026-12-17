@@ -1,0 +1,50 @@
+-- Managed by Ansible (role tfstate-pg). Idempotent; run as the superuser.
+-- Objects mirror what the Terraform pg backend creates itself, so every
+-- client can set PG_SKIP_SCHEMA_CREATION/TABLE/INDEX (AD-16).
+\set ON_ERROR_STOP on
+CREATE SCHEMA IF NOT EXISTS terraform_remote_state AUTHORIZATION tfstate_admin;
+SET ROLE tfstate_admin;
+CREATE SEQUENCE IF NOT EXISTS public.global_states_id_seq AS bigint;
+CREATE TABLE IF NOT EXISTS terraform_remote_state.states (
+  id bigint NOT NULL DEFAULT nextval('public.global_states_id_seq') PRIMARY KEY,
+  name text UNIQUE,
+  data text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS states_by_name ON terraform_remote_state.states (name);
+
+-- Every write is kept, so any serial can be restored with `state push`.
+CREATE TABLE IF NOT EXISTS terraform_remote_state.states_history (
+  history_id bigserial PRIMARY KEY,
+  state_id bigint NOT NULL,
+  name text NOT NULL,
+  serial bigint,
+  lineage text,
+  sha256 text NOT NULL,
+  data text NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE FUNCTION terraform_remote_state.record_state_history()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, terraform_remote_state AS $$
+BEGIN
+  INSERT INTO terraform_remote_state.states_history
+    (state_id, name, serial, lineage, sha256, data)
+  VALUES (NEW.id, NEW.name, (NEW.data::jsonb ->> 'serial')::bigint,
+          NEW.data::jsonb ->> 'lineage',
+          encode(sha256(convert_to(NEW.data, 'UTF8')), 'hex'), NEW.data);
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS record_state_history ON terraform_remote_state.states;
+CREATE TRIGGER record_state_history
+  AFTER INSERT OR UPDATE ON terraform_remote_state.states
+  FOR EACH ROW EXECUTE FUNCTION terraform_remote_state.record_state_history();
+RESET ROLE;
+
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA terraform_remote_state, public TO {{ item.writer_role }}, tf_reader;
+GRANT SELECT, INSERT, UPDATE ON terraform_remote_state.states TO {{ item.writer_role }};
+GRANT USAGE ON SEQUENCE public.global_states_id_seq TO {{ item.writer_role }};
+GRANT SELECT ON terraform_remote_state.states, terraform_remote_state.states_history TO tf_reader;

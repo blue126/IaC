@@ -1,0 +1,29 @@
+---
+# Terraform state backend (AD-16): official pg backend on the N100 gateway.
+# The gateway has no Python, so every task in this role uses raw.
+tfstate_pg_dir: /mnt/data/tfstate-pg
+tfstate_pg_image: postgres:18.7-alpine
+tfstate_pg_listen_address: 192.168.1.1
+tfstate_pg_server_name: tfstate.willfan.me
+
+# One database per AD-4 root, plus a scratch database for acceptance tests T1-T4.
+# writer_hosts: the root's current writer only (AD-4 writer table).
+tfstate_pg_databases:
+  - name: tfstate_oci
+    writer_role: tf_oci_writer
+    writer_password: "{{ vault_tfstate_pg_oci_writer_password }}"
+    writer_hosts: ["{{ tfstate_pg_mac_address }}"]
+  - name: tfstate_proxmox
+    writer_role: tf_proxmox_writer
+    writer_password: "{{ vault_tfstate_pg_proxmox_writer_password }}"
+    writer_hosts: [192.168.1.107]
+  - name: tfstate_acceptance
+    writer_role: tf_acceptance_writer
+    writer_password: "{{ vault_tfstate_pg_acceptance_writer_password }}"
+    writer_hosts: ["{{ tfstate_pg_mac_address }}"]
+
+tfstate_pg_reader_password: "{{ vault_tfstate_pg_reader_password }}"
+tfstate_pg_reader_hosts: [192.168.1.110, "{{ tfstate_pg_mac_address }}"]
+tfstate_pg_mac_address: 192.168.1.192
+
+tfstate_pg_tls_key: "{{ vault_tfstate_pg_tls_key }}"
