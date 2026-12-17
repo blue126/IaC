@@ -839,10 +839,12 @@ jenkins:
           - id: script-security
             minimum_version: "1378.vf25626395f49"
   managed_plugins:
+    # caffeine-api follows CT107 (3.2.4 since 2026-12-17, required by
+    # lockable-resources); the jenkins role installs this exact version.
     - id: caffeine-api
-      version: "3.2.3-194.v31a_b_f7a_b_5a_81"
+      version: "3.2.4-208.v7e2da_a_7db_82b_"
       required_core: "2.479.1"
-      sha256: "93e218637e99ab794efe666387195af0f12b1bd7bef35c7e40e91ec0cf6c43ef"
+      sha256: "40e254ba2f031a6582044e09529b43c9a031bbaf6563a04c3273e045553aaaf1"
     - id: commons-lang3-api
       version: "3.20.0-109.ve43756e2d2b_4"
       required_core: "2.479.3"
@@ -869,14 +871,13 @@ jenkins:
       sha256: "4acc06b40ab85db772b004860c4d729ea0bd132ac5b9bf883e254e426fb2b34f"
   # Record-only pins for the plugins Jenkinsfile-peer uses that plugin_upgrade.lock
   # does not already pin; nothing deploys this section. Versions are what CT107
-  # runs (read on 2026-12-16). lockable-resources was installed on 2026-12-17,
-  # together with the dependency upgrades it requires (caffeine-api, credentials,
-  # matrix-project, junit, checks-api, echarts-api, jackson3-api, prism-api, plus
-  # new jackson-annotations2-api and woodstox-core-api); plugin_upgrade.lock still
-  # lists the older versions of those. Update these pins in the same change that
-  # upgrades a plugin.
-  # git: CT107 runs 5.10.1 while plugin_upgrade.lock still says 5.8.1; this pin
-  # takes precedence for the pipeline until the controller story reconciles it.
+  # runs (read on 2026-12-16); lockable-resources was installed on 2026-12-17
+  # with the dependency upgrades it requires. Update these pins in the same
+  # change that upgrades a plugin.
+  # plugin_upgrade above stages the one-time 2.541.1 -> 2.568.3 upgrade (every
+  # entry must load on the 2.541.1 source), so it keeps the versions of that
+  # upgrade; plugins upgraded since then (git, credentials, junit, ...) are
+  # newer on CT107 and are not back-ported into it.
   pipeline_plugins:
     - id: ansicolor
       version: "536.v13fa_b_860c267"
