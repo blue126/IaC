@@ -869,8 +869,12 @@ jenkins:
       sha256: "4acc06b40ab85db772b004860c4d729ea0bd132ac5b9bf883e254e426fb2b34f"
   # Record-only pins for the plugins Jenkinsfile-peer uses that plugin_upgrade.lock
   # does not already pin; nothing deploys this section. Versions are what CT107
-  # runs (read on 2026-12-16), except lockable-resources, which is not yet on the
-  # controller. Update these pins in the same change that upgrades a plugin.
+  # runs (read on 2026-12-16). lockable-resources was installed on 2026-12-17,
+  # together with the dependency upgrades it requires (caffeine-api, credentials,
+  # matrix-project, junit, checks-api, echarts-api, jackson3-api, prism-api, plus
+  # new jackson-annotations2-api and woodstox-core-api); plugin_upgrade.lock still
+  # lists the older versions of those. Update these pins in the same change that
+  # upgrades a plugin.
   # git: CT107 runs 5.10.1 while plugin_upgrade.lock still says 5.8.1; this pin
   # takes precedence for the pipeline until the controller story reconciles it.
   pipeline_plugins:
@@ -890,7 +894,6 @@ jenkins:
       version: "1582.v54e3b_a_8eda_3a_"
       url: https://updates.jenkins.io/download/plugins/lockable-resources/1582.v54e3b_a_8eda_3a_/lockable-resources.hpi
       sha256: "125f3ca7d126c7b3fa20a465b9ed00b942d7e4a836130bb540f24c44e405018a"
-      installed_on_controller: false
     - id: pipeline-input-step
       version: "540.v14b_100d754dd"
       url: https://updates.jenkins.io/download/plugins/pipeline-input-step/540.v14b_100d754dd/pipeline-input-step.hpi
