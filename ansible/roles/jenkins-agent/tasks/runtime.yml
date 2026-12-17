@@ -1,7 +1,10 @@
 ---
 - name: Install Debian runtime prerequisites after authorization
   ansible.builtin.apt:
-    name: [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv]
+    # The second line is the Debian runtime the Temurin JRE package depends on.
+    name:
+      [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv,
+       java-common, libasound2, libfontconfig1, libfreetype6, libx11-6, libxext6, libxi6, libxrender1, libxtst6]
     state: present
     update_cache: false
 

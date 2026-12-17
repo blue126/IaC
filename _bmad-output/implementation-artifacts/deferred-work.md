@@ -22,3 +22,6 @@
 - source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
   summary: Before CT110 runs Terraform, declare egress for `iac-deploy` to the pg state backend on TCP 5432, by its stable internal DNS name and LAN-only.
   evidence: Architecture session 2026-12-17 (AD-16 draft, not yet committed) chose the official pg backend for terraform/proxmox and terraform/oci; the story 3 egress list has no 5432 target.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Reconcile ci/toolchain-bom.yml plugin_upgrade.lock with the plugins upgraded on CT107 for Lockable Resources (caffeine-api, credentials, matrix-project, junit, checks-api, echarts-api, jackson3-api, prism-api; new jackson-annotations2-api, woodstox-core-api), so the guarded upgrade playbook does not downgrade them.
+  evidence: Lockable Resources 1582 install on 2026-12-17; Jenkins refused to load it until these minimum versions were present. Backups of the replaced .jpi files are in /root/plugin-backup-20261217 on CT107.
