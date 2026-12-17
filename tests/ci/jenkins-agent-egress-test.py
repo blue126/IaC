@@ -108,11 +108,14 @@ def matrix_problems(text):
         (apps, "192.168.1.107", "tcp", 3000, "accept"),
         (apps, "192.168.1.107", "tcp", 2222, "accept"),
         (apps, "192.168.1.106", "tcp", 22, "accept"),
+        (apps, "192.168.1.105", "tcp", 443, "accept"),
         # Another identity's target.
         (deploy, "192.168.1.107", "tcp", 3000, "reject"),
         (deploy, "192.168.1.107", "tcp", 2222, "reject"),
         (apps, "192.168.1.50", "tcp", 8006, "reject"),
         (apps, "192.168.1.52", "tcp", 8006, "reject"),
+        (deploy, "192.168.1.105", "tcp", 443, "reject"),
+        (apps, "192.168.1.105", "tcp", 22, "reject"),
         # DNS only to the declared resolver.
         (deploy, "192.168.1.1", "udp", 53, "accept"),
         (apps, "192.168.1.1", "tcp", 53, "accept"),
@@ -126,7 +129,7 @@ def matrix_problems(text):
         (deploy, "140.82.112.3", "udp", 443, "reject"),
     ]
     # Undeclared private destinations, including HTTPS on them.
-    for address in ["192.168.1.105", "10.0.0.5", "172.16.0.1", "100.64.0.1", "169.254.169.254",
+    for address in ["192.168.1.200", "10.0.0.5", "172.16.0.1", "100.64.0.1", "169.254.169.254",
                     "fd00::1", "fc00::1", "fe80::1"]:
         for uid in UIDS.values():
             for port in [22, 443]:
