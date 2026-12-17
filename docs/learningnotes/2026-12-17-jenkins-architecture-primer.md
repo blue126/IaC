@@ -160,7 +160,39 @@ flowchart LR
 
 规则只匹配这两个身份的进程（按数字 UID），对 root 和系统流量不起作用。agent 服务启动前会检查规则表已加载，没加载就不启动。
 
-## 六、谁来更新 Jenkins 自己
+## 六、CT110 上跑哪些任务
+
+`ci/agent-jobs.yml` 登记了要迁到 CT110 的任务，目前全部是 `enabled: false`：
+
+| 任务 | 身份 | 做什么 |
+|---|---|---|
+| IaC-Homelab-Pipeline | iac-deploy | 本仓库的 Terraform（proxmox）+ Ansible 部署 |
+| Webhook-Router | 未分配 | 按 webhook 类型转发给下游任务 |
+| n8n-rental | iac-apps | 发布租房工作流：私有仓库代码 → VM106 的 n8n，并用 clasp 推 Google Apps Script |
+| n8n-rental-clasp-validation | iac-apps | 只校验 clasp 部分，不带密钥 |
+
+```mermaid
+flowchart LR
+    subgraph deploy[iac-deploy：基础设施]
+        J1[IaC-Homelab-Pipeline]
+    end
+    subgraph apps[iac-apps：应用代码]
+        J2[n8n-rental]
+        J3[n8n-rental-clasp-validation]
+    end
+    J1 -- Terraform --> PVE[pve0 / pve2]
+    J1 -- ansible-playbook --> SVC[各服务主机]
+    J2 -- SSH :22 --> N8N[VM106 n8n]
+    J2 -- clasp :443 --> GAS[Google Apps Script]
+```
+
+区分两个身份的标准不是“是不是应用”，而是“代码从哪来”：
+
+- **iac-deploy**：代码来自本仓库。Immich、NetBox、Anki、Gitea、Homepage 等服务都由 `ansible/playbooks/deploy-*.yml` 装好并配置，走的是这一条线。本仓库改了哪个 playbook，pipeline 就跑哪个。
+- **iac-apps**：业务代码来自本仓库之外的私有仓库（本仓库只收基础设施）。目前只有 n8n 租房工作流这一个。
+- **两条都不走**：RemoteCC 的网站和 HAPI 代码用 `wsctl` 在 remotecc-ops 上发布，不经过 Jenkins。
+
+## 七、谁来更新 Jenkins 自己
 
 更新 controller 或 agent 本身（例如 `deploy-jenkins-agent.yml`）属于 **control-plane** 操作，由操作者在 Mac 上执行，Jenkins 不跑它们。原因是：让 Jenkins 自己重启自己，正在跑的构建和审批状态会丢。
 
@@ -175,7 +207,7 @@ flowchart LR
     Do --> V[Verify：账户、目录、规则、连通性实测]
 ```
 
-## 七、进度
+## 八、进度
 
 | 项目 | 状态 |
 |---|---|
@@ -205,3 +237,6 @@ A：在同一个改动里更新 `ci/toolchain-bom.yml` 里的版本钉。BOM 记
 
 **Q：为什么更新 agent 要先 quiet-down？**
 A：重启 agent 会中断正在跑的构建。先让 controller 不再接新构建，等现有构建跑完、确认有备份，再动 agent。
+
+**Q：iac-apps 只有一个应用吗？**
+A：经 Jenkins 发布的外部应用代码目前只有 n8n 租房工作流。Immich、NetBox 这类服务是由本仓库 playbook 部署的，属于 iac-deploy；RemoteCC 走 `wsctl`。以后再有私有仓库的应用要走 CI，就在 `ci/agent-jobs.yml` 里加一条 iac-apps 任务。
