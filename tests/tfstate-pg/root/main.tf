@@ -16,7 +16,7 @@ variable "hold_seconds" {
 }
 
 resource "terraform_data" "probe" {
-  input = var.revision
+  triggers_replace = var.revision
 
   provisioner "local-exec" {
     command = "sleep ${var.hold_seconds}"

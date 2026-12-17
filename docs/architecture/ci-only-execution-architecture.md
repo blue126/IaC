@@ -210,7 +210,6 @@ ansible/
 
 ## Open Questions
 
-- Backend acceptance tests T1–T4 of the research (lock and crash release, `tf_reader` init and plan, per-serial history trigger, state read across Terraform 1.14.4–1.17.1) are not run yet; no root moves to `pg` before they pass.
 - Terraform versions disagree: the BOM pins 1.14.4, CT107 runs 1.16.0, the Mac 1.17.1; AD-4 makes alignment at 1.16 or later a migration precondition.
 
 ## Deferred
@@ -236,6 +235,7 @@ Checked on 2026-11-06 unless stated. Recheck before relying on them.
 | --- | --- |
 | HCP Terraform is suspended for this organization since 2026-12-09; `terraform/proxmox` and `terraform/oci` use local backends (checked 2026-12-16) | #350, `terraform/*/versions.tf` |
 | The N100 gateway runs iStoreOS with Docker data on `/mnt/data`, 180 GB free, and about 3.9 GB RAM available (checked 2026-12-16) | Read-only check on the gateway |
+| The `pg` backend runs on the gateway (Postgres 18.7, `tfstate.willfan.me`); acceptance tests T1–T4 passed against `tfstate_acceptance` (2026-12-17) | `tests/tfstate-pg/run-acceptance.sh` |
 | Terraform is 1.14.4 in the BOM, 1.16.0 on CT107, and 1.17.1 on the Mac (checked 2026-12-16) | `ci/toolchain-bom.yml`, `terraform version` |
 | Latest Jenkins LTS is 2.580.2; published advisories cover versions up to 2.580.1 | Jenkins advisories, review-reality |
 | ansible-core 2.19 reaches end of life this month; 2.20 needs Python 3.12 or later; 2.21 removes a parameter `cloud.terraform` uses | review-reality |

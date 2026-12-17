@@ -42,7 +42,11 @@ sql() { # read-only query as tf_reader
 }
 
 pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*"; exit 1; }
+fail() {
+  echo "FAIL $*"
+  for log in "${work}"/*.log; do [[ -f "${log}" ]] && { echo "--- ${log##*/}"; tail -20 "${log}"; }; done
+  exit 1
+}
 
 mkdir -p "${work}/root"
 cp "${root_dir}/main.tf" "${work}/root/"

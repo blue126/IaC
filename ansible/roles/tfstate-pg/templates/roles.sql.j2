@@ -8,7 +8,9 @@ ALTER ROLE tf_reader LOGIN PASSWORD '{{ tfstate_pg_reader_password }}';
 {% for db in tfstate_pg_databases %}
 SELECT 'CREATE ROLE {{ db.writer_role }} LOGIN'
   WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ db.writer_role }}') \gexec
+{% if db.writer_password is defined %}
 ALTER ROLE {{ db.writer_role }} LOGIN PASSWORD '{{ db.writer_password }}';
+{% endif %}
 SELECT 'CREATE DATABASE {{ db.name }} OWNER tfstate_admin'
   WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ db.name }}') \gexec
 REVOKE ALL ON DATABASE {{ db.name }} FROM PUBLIC;
