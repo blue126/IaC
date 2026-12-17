@@ -47,7 +47,8 @@ flowchart LR
     D -- WebSocket :8080 主动连接 --> C107
     A -- WebSocket :8080 主动连接 --> C107
     D -- Proxmox API / SSH --> PVE[pve0 / pve2 / VM]
-    A -- SSH / Gitea --> APP[VM106 n8n / Gitea]
+    A -- Gitea :3000 / :2222 --> C107
+    A -- SSH :22 --> APP[VM106 n8n]
 ```
 
 要点：
@@ -139,7 +140,7 @@ flowchart LR
     end
     subgraph apps[iac-apps 能连]
         a1[CT107 :8080]
-        a2[Gitea :3000 / :2222]
+        a2[CT107 Gitea :3000 / :2222]
         a3[VM106 :22]
     end
     pub[公网 :443<br/>两个身份都放行]
