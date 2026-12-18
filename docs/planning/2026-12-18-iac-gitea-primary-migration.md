@@ -96,7 +96,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D3 — 主线触发改用 Gitea push webhook 和 `$.after`
 
-- `IaC-Homelab-Pipeline`（以及切换前的 controller 主线作业）的 SCM 改为 Gitea 上 IaC 仓库的匿名 HTTP 只读地址（暂定 `http://192.168.1.107:3000/<owner>/IaC.git`，owner 见 Q4），不绑定 SCM 凭据，与 n8n-rental 相同。
+- `IaC-Homelab-Pipeline`（以及切换前的 controller 主线作业）的 SCM 改为 Gitea 上 IaC 仓库的匿名 HTTP 只读地址（`http://192.168.1.107:3000/homelab/IaC.git`，组织见 Q4），不绑定 SCM 凭据，与 n8n-rental 相同。
 - 触发器从 `GitHubPushTrigger` 换成 Generic Webhook Trigger：变量 `webhook_after` = `$.after`，过滤 `$.ref` 必须等于 `refs/heads/main`，令牌用 `tokenCredentialId`（全局凭据）。Gitea webhook 填 `http://127.0.0.1:8080/generic-webhook-trigger/invoke`，令牌放在 Authorization 头里。Gitea 的 `[webhook] ALLOWED_HOST_LIST` 要允许 loopback。
 - webhook 不再经过公网：Cloudflare Tunnel 的 `/github-webhook/` 规则、GitHub webhook 及其 secret 都退役；`cloudflared` 在 CT107 上没有其他入口时一并停用。AD-13 由“签名校验 + 单一路径”改成“内网 + 令牌”，验收探针改为：不带令牌和带错误令牌的 POST 都不触发构建。
 - 手动“Build Now”没有 `webhook_after`，一律拒绝。漏掉的推送靠在 Gitea 里重新投递 webhook 补跑。
@@ -139,7 +139,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D8 — agent 工作流：`tea` 取代 `gh`
 
-- `origin` 指向 Gitea（SSH `ssh://git@192.168.1.107:2222/<owner>/IaC.git`），`github` remote 只读，仅用于核对。
+- `origin` 指向 Gitea（SSH `ssh://git@192.168.1.107:2222/homelab/IaC.git`），`github` remote 只读，仅用于核对。
 - PR 操作用 `tea`（`tea pr create`、`tea pr ls`、`tea pr checkout`、`tea pr merge`）；读取 CI 状态用 `tea` 或 Gitea API `GET /repos/{owner}/{repo}/commits/{sha}/status`。
 - Gitea 的“所有检查成功后自动合并”取代 GitHub auto-merge，适用范围不变（只用于文档、`_bmad-output/`、测试类 PR）。
 - `scripts/sync-deferred-work.py` 改为用 Gitea issue API；`.github/deferred-sync-map.json` 迁到 `ci/deferred-sync-map.json`，GitHub 上已有 issue 的编号映射作废，在 Gitea 上重开（Q8）。
@@ -316,7 +316,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
 2. **建立 Gitea 主仓库**：用 Gitea 的迁移功能从 GitHub 导入 IaC（git，可选带上 issue/PR，Q8）；核对 `main` 和全部标签的 SHA 与 GitHub 相同。
-3. **Gitea 保护**：`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。
+3. **Gitea 保护**：建组织 `homelab`（Q4），`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。
 4. **镜像**：配置 push mirror，在 GitHub 上加部署密钥，规则集改为只有部署密钥能写（D5），撤掉第 1 步的冻结；手动同步一次，`mirror-check` 通过。
 5. **Jenkins 改指向**：`pr/` 两个项目从 `IaC-staging` 改指向 IaC；主线作业的 SCM 改为 Gitea、触发器改为 Generic Webhook Trigger；去掉 `GitHubPushTrigger`；在 GitHub 上删除 Jenkins webhook；Cloudflare Tunnel 去掉 `/github-webhook/`。Jenkins 配置改动按 AD-11 走：quiet-down、已验证备份、修改、验证、恢复。
 6. **PR-B（第一个 Gitea PR）**：§5 的规则、文档、测试改动，删除 GitHub workflow，`docs-pages.yml` 去掉 `pull_request`。它要通过 Jenkins 的两个必需检查才能合并。
@@ -359,7 +359,7 @@ CT110 上不增加第三个身份。
 - **Q1（已决定，2026-12-18）**：在验证 LXC 上用 rootless Podman/Docker 的一次性容器跑需要 root 的测试；不行再退回 (b) 本地补跑。详见 G1。
 - **Q2（已决定，2026-12-18）**：放 pve0，与 CT107 同规格（2 vCPU / 2 GiB / 16 GB）；CT107 本身不变。详见 D1 的资源一段。
 - **Q3（已决定，2026-12-18）**：claude-review 继续用 Claude Code OAuth token，不改用按量计费的 API key。落地前仍要按 Anthropic 条款核实它能否用在自托管 CI 上。
-- **Q4**：IaC 在 Gitea 上放在哪个 owner 下：沿用 `admin`（与 n8n-rental 相同），还是新建组织（如 `homelab`）？
+- **Q4（已决定，2026-12-18）**：在 Gitea 上新建组织 `homelab`，IaC 放在 `homelab/IaC`。`jenkins-ci` 机器人账号、分支保护和 webhook 按组织管理。n8n-rental 是否搬进该组织另行决定，不影响本迁移。
 - **Q5**：Gitea 插件回写的 status context 名能否设成 `repo-validation`、`review-policy-gate`？不能的话，分支保护就按插件实际的名字写（P1 第 5 步核实）。
 - **Q6（已决定，2026-12-18）**：维持现状。Gitea 管理员可以绕过 `main` 的禁止强推，不另设非管理员账号；D4 的漂移检查依赖“不强推 `main`”的约定，前提和风险见 D5。
 - **Q7**：GitHub 端能否禁止外部人开 PR；Gitea 的 push mirror 能否只镜像 `main` 和标签？
