@@ -38,7 +38,7 @@ flowchart LR
 | `Jenkinsfile-peer` 从 `https://github.com/blue126/IaC.git` 取源码，漂移检查依赖 `env.GIT_COMMIT` | `Jenkinsfile-peer` |
 | CT110 出站：`iac-deploy` 只到 107:8080、PVE 8006、106:22；`iac-apps` 另有 107:3000、107:2222、105:443；公网只放行 TCP 443；`tests/ci/jenkins-agent-egress-test.py` 明确断言 `iac-deploy` 到 107:3000 被拒绝 | `ansible/roles/jenkins-agent/defaults/main.yml`、egress 测试 |
 | `ci/toolchain-bom.yml` 固定了 `github`、`github-api`、`github-branch-source` 插件，没有 Gitea 插件和 Generic Webhook Trigger 的条目 | `ci/toolchain-bom.yml` |
-| pve0、pve1 的 PBS 备份作业都是 `enabled=0`，CT107 目前没有自动备份 | `docs/architecture/backup-architecture-consolidation-spec.md` |
+| pve0 的主快照作业和 pve1 的作业都是 `enabled 0`；但另有一个启用中的作业（`686d6cc6`），每天 03:30 对 CT107 和 VM116 做 snapshot 模式的 vzdump，存在 pve0 本地 `local`，`keep-last=3`；作业注释说 PBS 副本来自 T7910 一侧的同步（未核实）。`/var/lib/vz/dump` 有 12-17、12-18 的 CT107 备份，每份约 3.8 GB | pve0 `/etc/pve/jobs.cfg` 与 `/var/lib/vz/dump`，2026-12-18 只读查看 |
 | `terraform/proxmox` 的 state 是 CT107 上的本地文件；PR #366（未合并）提议改为网关上的 pg backend | `terraform/proxmox/versions.tf`、PR #366 |
 
 与现有文档不符、需在迁移时一并更正的地方：`cicd-architecture.md` 和 `ci-only-execution-architecture.md` AD-2 仍说 `repo-validation`、`review-policy-gate` 是 shadow、没有被规则集要求，而规则集已经把两者设为必需检查。
@@ -245,18 +245,18 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### 6.1 风险
 
-按 Q11 的决定，Gitea 在切换前先搬到自己的 LXC，Gitea 和 Jenkins 不再共用一台主机，CT107 的整机恢复也不再回滚主仓库。两台都由 IaC 自己管理，所以 DR 仍要从外部起步。下面描述的是搬迁前的风险，用来说明为什么列为前提：现在 CT107 同时承载主仓库（`/var/lib/gitea`）、Gitea 独有的元数据（PR、评论、status、分支保护、webhook、push mirror 配置）、Jenkins 及其凭据，以及 `terraform/proxmox` 的 state（PR #366 合并前）。目前 CT107 没有任何自动备份（PBS 作业为 `enabled=0`）。
+按 Q11 的决定，Gitea 在切换前先搬到自己的 LXC，Gitea 和 Jenkins 不再共用一台主机，CT107 的整机恢复也不再回滚主仓库。两台都由 IaC 自己管理，所以 DR 仍要从外部起步。下面描述的是搬迁前的风险，用来说明为什么列为前提：现在 CT107 同时承载主仓库（`/var/lib/gitea`）、Gitea 独有的元数据（PR、评论、status、分支保护、webhook、push mirror 配置）、Jenkins 及其凭据，以及 `terraform/proxmox` 的 state（PR #366 合并前）。CT107 每天有一次整机 vzdump（§2），恢复只能整机进行，会把其中所有东西一起回滚到备份时刻。
 
 ### 6.2 各类数据的恢复来源
 
 | 数据 | 恢复来源 | 丢失窗口 |
 | --- | --- | --- |
 | Git 对象和引用 | GitHub 镜像（异地，按提交同步）；Mac 上任一 checkout | 最后一次镜像同步之后（正常为 0） |
-| Gitea 元数据 | 每日 `gitea dump` 存到 CT107 以外（位置见 Q10），定期演练恢复 | 最多一天 |
+| Gitea 元数据 | Gitea LXC 的每日整机 vzdump（加入 CT107 所在的同一作业，Q10），离机副本随该作业的 PBS 同步；不另做 `gitea dump` | 最多一天 |
 | Jenkins `JENKINS_HOME` 和凭据 | AD-11 的已验证备份 | 按 AD-11 |
 | `terraform/proxmox` state | PR #366 的 pg backend；在那之前，是 Mac 上 `refresh-terraform-state.sh` 拉到的副本 | 最后一次拉取之后 |
 
-**切换前提**：Gitea 搬到自己的 LXC，且 Gitea 元数据离机备份建立并演练通过之前，不切换（§7 P0）。
+**切换前提**：Gitea 搬到自己的 LXC，且新 Gitea LXC 已进入每日整机备份、做过一次恢复演练之前，不切换（§7 P0）。
 
 ### 6.3 Gitea LXC 或 CT107 丢失后的重建顺序
 
@@ -267,7 +267,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 1. **起点**：在 Mac 上用 GitHub 镜像（或核对过、与镜像 `main` 一致的本地 checkout）作为代码来源。此时 GitHub 是唯一可用的完整副本，在第 5 步对账完成前不往任何地方推送。
 2. **CT107 本身**：从 Mac 用 `terraform/proxmox` 重建 CT107（state 取自 pg backend 或最新副本；没有可用 state 时只对 CT107 做 import），属于 `control-plane`。
 3. **服务**：从 Mac 运行 `deploy-gitea.yml`、`deploy-jenkins.yml`。
-4. **Gitea 元数据**：用最近的 `gitea dump` 恢复。
+4. **Gitea 元数据**：用 Gitea LXC 最近一次整机备份恢复（本地 vzdump，本地也丢失时用 PBS 副本）；此时第 2、3 步改为整机恢复，不再新建。
 5. **仓库对账，只许快进**：在 Mac 上比较恢复后的 Gitea `main` 和 GitHub `main`。
    - Gitea 是 GitHub 的祖先：把 GitHub 的 `main` 和标签快进推到 Gitea（临时开放管理员推送，推完即关）；
    - 两者相同：不动；
@@ -279,7 +279,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 ### 6.4 只坏 Gitea（CT107 还在）
 
-从 `gitea dump` 恢复，再做 6.3 的第 5、6 步。
+从 Gitea LXC 的整机备份恢复，再做 6.3 的第 5、6 步。
 
 ### 6.5 用 PBS 整机恢复 CT107
 
@@ -296,7 +296,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 ### P0 前提（不改变现有行为）
 
 0. **Gitea 搬出 CT107（Q11）**：用 Terraform 建 Gitea LXC（AD-11 结构种子里的 `terraform/proxmox/gitea.tf`），加 `gitea` 主机组，`deploy-gitea.yml` 改为针对它、成为普通的 `jenkins` 所有的 playbook；迁移 `/var/lib/gitea` 和 `/etc/gitea`；n8n-rental 的 SCM 和 webhook 改指新地址；CT110 和 Jenkins 的出站改指新地址。这一步本身要单独设计和授权。
-1. Gitea 元数据离机备份，并演练一次恢复（§6.2）。
+1. 把新 Gitea LXC 加进每日整机备份作业（`686d6cc6`，与 CT107 同一作业），核实 PBS 副本确实覆盖它，并在隔离环境演练一次整机恢复（§6.2）。备份作业由 PVE/PBS 管理，不由 Ansible 下发。
 2. 核实 Gitea 版本和 Jenkins 插件没有未修复的安全公告；新插件 pin 进 BOM。
 3. 用 Terraform 和 Ansible 从 Mac 建验证 LXC（`control-plane`）。出站规则先证明：重启后仍加载；每个身份各有一个放行和一个拒绝的用例；宿主侧防火墙在容器内的 root 下也挡得住。
 4. 在 Mac 上安装 `tea`（需用户同意）。
@@ -366,6 +366,6 @@ CT110 上不增加第三个身份。
 - **Q7（已决定，2026-12-18）**：GitHub 的 Pull requests 设为 Collaborators only；接受 push mirror 全量镜像所有分支和标签；push mirror 能否用 SSH 部署密钥在 P1 演练时核实，不能用就按 D5 的退路改用 fine-grained PAT。详见 D5。
 - **Q8（已决定，2026-12-18）**：切换时用 Gitea 迁移功能一次导入全部 issue（36 个，31 个未关）、PR（336 个）、标签、里程碑和评论，编号保留；延期工作的 25 条映射只改仓库地址。编号保留在 P1 演练时核实，不保留就退回到在 Gitea 上重开。
 - **Q9（已决定，2026-12-18）**：`remotecc-ops` 上的 `/srv/iac` 改为只快进地跟随 Gitea 的 `homelab/IaC` `main`（匿名 HTTP，只读），不跟 GitHub 镜像。这样 AD-3 的例外和其他执行一样只有 Gitea 一个来源。Gitea 停机时 `/srv/iac` 暂不更新，影响很小。改动在私有 remotecc 仓库实施，本仓库只记录结论；Gitea 搬迁后地址随之改。
-- **Q10**：`gitea dump` 存到哪里（PBS、fileserver，还是 Mac）？
+- **Q10（已决定，2026-12-18）**：不做 `gitea dump`。Gitea 搬到自己的 LXC 后，加入 CT107 已在用的每日整机 vzdump 作业，离机副本随该作业的 PBS 同步。整机恢复会把 Gitea 回滚到备份时刻，由 §6.3 第 5 步的镜像快进对账补回代码；回滚期间丢失的 PR 评论和 status 只能接受。
 - **Q11（已决定，2026-12-18）**：Gitea 先搬出 CT107，列为切换前提（§7 P0 第 0 步）。
 - **Q12**：oink 文档整理的三个 workflow（G6）是直接退役，还是以后做 Jenkins 版？
