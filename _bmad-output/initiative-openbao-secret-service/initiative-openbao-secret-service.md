@@ -62,6 +62,11 @@ risk: high
 - Touch point: Hermes 网关 — 使用本 initiative 提供的取值方式和凭据；owner: Hermes 项目。
 - Touch point: WILL-29 测试床 VM112/113 — WILL-29 原定测试做完之前保持原样；owner: WILL-29。
 - Must not change: RemoteCC 的 `wsctl` 及其 BWS 凭据流程。
+- Touch point: N100 网关 DNS（现 dnsmasq，迁移后 AdGuard 重写）— 规范名称的 LAN 解析；改动需用户授权；owner: epic-openbao-server。
+- Touch point: tailnet ACL（`tag:openbao`）与 split DNS — tailnet 侧访问和解析；改动需用户授权；owner: epic-openbao-server。
+- Touch point: `terraform/modules/proxmox-vm` — 加可选 `tpm_state`；RemoteCC 按 SHA 钉用，不改写历史；owner: epic-openbao-server。
+- Touch point: T7910 周期（HA 调度器、vzdump 作业、pve2 同步）— 加入生产 VM 和快照目录；owner: epic-openbao-backup-alerting。
+- Touch point: 网关迁移 — 切换当晚 Hermes 源 CIDR 从 `.1` 改为 `.121`；owner: epic-openbao-service-access。
 - Tracer path: 运维者写入 secret → OpenBao 存储并记审计 → Hermes 用自己的凭据经 curl 取到 `API_SERVER_KEY` → 备份落到另一台物理机 → 从零恢复演练。
 
 ## References
@@ -70,6 +75,7 @@ risk: high
 - decisions — _bmad-output/initiative-openbao-secret-service/decisions-2026-12-18.md, 现状核查、用户决策
 - architecture — _bmad-output/initiative-openbao-secret-service/architecture-openbao-secret-service/architecture-openbao-secret-service.md, AD-1 至 AD-16
 - design — docs/architecture/openbao-secret-service.md
+- architecture — docs/architecture/ci-only-execution-architecture.md, AD-9（路径 B 的灾备例外）
 
 ## Notes
 
@@ -82,3 +88,5 @@ risk: high
 - Assumption: 第一期只覆盖 IaC 基础设施类 secret 和 Hermes。RemoteCC 存在 BWS 里的凭据由私有仓库的 `wsctl` 管理，不在本 initiative 内。
 - Decision: 2026-12-18 WILL-29 原定测试由用户在 Multica 单独执行，不在本 initiative 内。
 - Open question: 测试床的去留，以及生产实例放在哪台 VM，等 WILL-29 测试结果再定。
+- Decision: 2026-12-18 拆为 4 个 epic，按一起交付部署的能力切分：server → service-access → backup-alerting → recovery-drills。因为 `openbao` 角色被前三个 epic 共用，所以线性依赖。
+- Decision: 2026-12-18 审计全部失败时拒绝请求的实证，放在 epic-openbao-server 的验证里。

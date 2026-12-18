@@ -268,6 +268,7 @@ flowchart TB
 | `operator` 账号 | Ansible（只在不存在时创建） | 运维者本人 |
 | recovery key | `iac-admin` 运行 `sys/rotate/recovery/init` | 同一流程，按需重新生成 |
 | secret 值（`kv/services/*`） | `operator` | `operator` |
+| `kv/ops/canary`（非 secret 的探测标记） | Ansible | Ansible |
 | 服务的 secret_id | `deploy-openbao.yml --tags openbao_issue_secret_id -e service_id=<id>` | 同一 tag，先装新的再吊销旧的 |
 | 交付给服务端的凭据文件 | 服务所有者（Hermes 项目） | 服务所有者 |
 
