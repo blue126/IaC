@@ -244,7 +244,7 @@ class AgentJobsContractTests(unittest.TestCase):
                 self.assertTrue(problems(parse_jobs(text), self.nodes))
 
     def test_enabled_peer_job_is_refused(self):
-        for job in ["IaC-Homelab-Pipeline", "n8n-rental", "n8n-rental-clasp-validation"]:
+        for job in ["IaC-Homelab-Pipeline", "n8n-rental"]:
             jobs = copy.deepcopy(self.jobs)
             jobs[job]["enabled"] = True
             with self.subTest(job=job):

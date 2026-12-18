@@ -80,7 +80,7 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         for name,body in [('nft','[[ "$*" == "list table inet jenkins_agent_egress" ]] && [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" != *no-egress-table* ]]'),
                           ('runuser','echo "$*" >> "$JENKINS_VERIFY_LOG"; [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *open-egress* ]] && exit 0\n'
                            '[[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *target-down* && "$*" == */192.168.1.107/3000 ]] && exit 1\n'
-                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.107/3000) exit 0;; *) exit 1;; esac')]:
+                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.107/3000|"iac-apps "*/192.168.1.105/443) exit 0;; *) exit 1;; esac')]:
             path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
         staged={name:{'LoadState':'loaded','ActiveState':'inactive','SubState':'dead','MainPID':'0','User':user}
                 for user in users for name in ['jenkins-agent@'+user]}
