@@ -85,7 +85,7 @@ Multibranch 默认从被构建的分支读 Jenkinsfile。同仓库分支的 PR �
 
 | 项目 | pipeline 文件（在 `main`） | 节点 | 回写的 status |
 | --- | --- | --- | --- |
-| `pr/repo-validation` | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | `repo-validation`（具体 context 名以插件实际输出为准，见 Q5） |
+| `pr/repo-validation` | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | `repo-validation`（具体 context 名在 P1 演练时核实，见 Q5） |
 | `pr/claude-review` | `ci/jenkins/Jenkinsfile-pr-review` | `iac-review` | `review-policy-gate` |
 
 pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workflow 改动“在合并时审查”的规则一致。
@@ -114,15 +114,16 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D5 — 镜像方向和完整性
 
-- **唯一方向**：Gitea → GitHub。用 Gitea 的 push mirror（SSH，Gitea 生成密钥对），GitHub 那边加成带写权限的部署密钥，在提交时同步，另加定时同步。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
-- **GitHub 端只收镜像写入**：规则集改为对所有分支和标签限制创建、更新、删除，bypass 只给 Deploy keys。仓库管理员不在 bypass 里，所以连本人手动推送也会被拒。保留现有 `main` 的禁止非快进，bypass 只放行部署密钥。关闭 Issues、Wiki、Projects；README 顶部注明“只读镜像，PR 请到内网 Gitea”。能否禁止外部人在 GitHub 上开 PR，落地时核实（Q7）。
+- **唯一方向**：Gitea → GitHub。用 Gitea 的 push mirror，在提交时同步，另加定时同步。首选 SSH：Gitea 生成密钥对，GitHub 那边加成带写权限的部署密钥。现网 Gitea 28.2.0 的 push mirror API 只有地址、用户名/密码、同步间隔和提交时同步这几个参数，没有 SSH 选项，所以要在 P1 演练时到网页上核实能否用 SSH（Q7）。不能用 SSH 时，改用只对 `blue126/IaC` 有 contents 写权限的 fine-grained PAT。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
+- **GitHub 端只收镜像写入**：规则集改为对所有分支和标签限制创建、更新、删除，bypass 只给 Deploy keys。仓库管理员不在 bypass 里，所以连本人手动推送也会被拒。保留现有 `main` 的禁止非快进，bypass 只放行部署密钥。关闭 Issues、Wiki、Projects；Pull requests 设为 Collaborators only（GitHub 2026-02 新增的设置）：历史 PR 仍可查看，只有有写权限的人能开新 PR，而协作者只有本人，规则集又拒绝本人推送。README 顶部注明“只读镜像，PR 请到内网 Gitea”。
+- **退路（push mirror 不能用 SSH 时）**：PAT 推送和本人推送在 GitHub 上分不清，规则集无法只放行镜像。此时 GitHub 规则集只保留 `main` 禁止强推和删除（bypass 给本人账号，因为镜像强推删除的是已合并的 PR 分支而不是 `main`），镜像以外的写入靠约定，由 `mirror-check` 发现分叉。
 - **Gitea 端 `main` 保护**：禁止强推和删除；必需检查 `repo-validation`、`review-policy-gate`；PR 过期时阻止合并（对应 GitHub 的 strict）；推送白名单为空，只能经 PR 合并。
 - **管理员可以绕过（Q6，维持现状）**：日常操作继续用管理员账号，不另设非管理员账号。因此“`main` 只前进”不是技术保证，而是约定：任何人都不得强推或删除 `main`，DR 中也只许快进（§6.3 第 5 步）。风险是：一旦有人用管理员身份把 `main` 强推回旧提交，D4 的漂移检查可能把旧提交上的 pipeline 和源码当成一致而放行。缓解是：`mirror-check` 发现 GitHub `main` 不再是 Gitea `main` 的祖先时会报警（GitHub 端也禁止非快进，镜像推送会失败）；部署前还有两次人工审批。
 - **完整性检查**：新建一个不带凭据的 Jenkins 作业 `mirror-check`，跑在 `iac-validate` 上（只需 107:3000 和公网 443），在每次 `main` 推送后和每 15 分钟各跑一次：对两边 `git ls-remote`，Git SHA 两边相同，可以直接比。
   - GitHub `main` 等于 Gitea `main`：通过；
   - GitHub `main` 是 Gitea `main` 的祖先且落后不到 10 分钟：通过（同步延迟）；
   - 其他情况（落后超时、GitHub 上出现 Gitea 没有的提交、分叉）：失败并发邮件（Mailer）。
-- **镜像范围**：Gitea 的 push mirror 默认推送所有分支和标签，未合并的 PR 分支也会出现在公开的 GitHub 上。现在 GitHub 上的 PR 分支本来就是公开的，所以风险不变；如果 Gitea 版本支持只镜像 `main` 和标签，建议只镜像这些（Q7）。
+- **镜像范围（Q7 已决定）**：Gitea 的 push mirror 没有分支过滤，会推送所有分支和标签，并强推覆盖远端（删掉的分支也同步删除）。接受全量镜像：未合并的 PR 分支会出现在公开的 GitHub 上，但现在本来就是这样，暴露面不变，而且 gitleaks 在 PR 阶段就会拦截。只镜像 `main` 需要改用 Jenkins 作业推送，等于在 Jenkins 上多放一把 GitHub 写凭据，不采用。
 
 ### D6 — GitGuardian 换成 gitleaks，并保留 GitGuardian 的镜像事后扫描
 
@@ -360,9 +361,9 @@ CT110 上不增加第三个身份。
 - **Q2（已决定，2026-12-18）**：放 pve0，与 CT107 同规格（2 vCPU / 2 GiB / 16 GB）；CT107 本身不变。详见 D1 的资源一段。
 - **Q3（已决定，2026-12-18）**：claude-review 继续用 Claude Code OAuth token，不改用按量计费的 API key。落地前仍要按 Anthropic 条款核实它能否用在自托管 CI 上。
 - **Q4（已决定，2026-12-18）**：在 Gitea 上新建组织 `homelab`，IaC 放在 `homelab/IaC`。`jenkins-ci` 机器人账号、分支保护和 webhook 按组织管理。n8n-rental 是否搬进该组织另行决定，不影响本迁移。
-- **Q5**：Gitea 插件回写的 status context 名能否设成 `repo-validation`、`review-policy-gate`？不能的话，分支保护就按插件实际的名字写（P1 第 5 步核实）。
+- **Q5（已定为演练核实项，2026-12-18）**：不需要用户决定。插件能设 context 名就沿用 `repo-validation`、`review-policy-gate`；不能就按插件实际的名字写进 Gitea 分支保护。在 P1 第 5 步核实。
 - **Q6（已决定，2026-12-18）**：维持现状。Gitea 管理员可以绕过 `main` 的禁止强推，不另设非管理员账号；D4 的漂移检查依赖“不强推 `main`”的约定，前提和风险见 D5。
-- **Q7**：GitHub 端能否禁止外部人开 PR；Gitea 的 push mirror 能否只镜像 `main` 和标签？
+- **Q7（已决定，2026-12-18）**：GitHub 的 Pull requests 设为 Collaborators only；接受 push mirror 全量镜像所有分支和标签；push mirror 能否用 SSH 部署密钥在 P1 演练时核实，不能用就按 D5 的退路改用 fine-grained PAT。详见 D5。
 - **Q8**：GitHub 上的历史 issue 和 PR 是否导入 Gitea？延期工作的已开 issue 是否在 Gitea 上重开？
 - **Q9**：`remotecc-ops` 上的 `/srv/iac`（只快进地跟随 `origin/main`）改为跟 Gitea 还是跟 GitHub 镜像？这由 RemoteCC 一侧决定，本仓库只记录结果。
 - **Q10**：`gitea dump` 存到哪里（PBS、fileserver，还是 Mac）？
