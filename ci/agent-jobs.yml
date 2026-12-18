@@ -42,8 +42,11 @@ jobs:
     credentials_by_stage:
       publish: [n8n-api-key, ct106-publish-ssh]
       google: [google-clasp]
-    enabled: false
-    evidence: null
+    # Enabled as a named exception (tests/ci/jenkins-agent-jobs-test.py).
+    # Still owed: cleanup after agent reconnect, lock exclusion with IaC deploys.
+    enabled: true
+    evidence: 'Jenkins n8n-rental #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven; #29 approval timeout aborted with cleanup proven'
+
 # n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
 # clasp deploy path that n8n-rental main no longer uses. The Jenkins job is
 # disabled on the controller and has no peer entry.
