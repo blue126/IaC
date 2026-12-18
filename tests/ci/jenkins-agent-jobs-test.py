@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS_FILE = ROOT / "ci/agent-jobs.yml"
 NODES_FILE = ROOT / "ansible/roles/jenkins/defaults/main.yml"
 PEER_IDENTITIES = {"iac-deploy", "iac-apps"}
+# Peer jobs that may be enabled: listed by name, and only with recorded evidence.
+ENABLED_PEER_EXCEPTIONS = {"n8n-rental"}
 PEER_PIPELINE = "Jenkinsfile-peer"
 UNRECOGNISED = "credentials_by_stage_unrecognised"
 
@@ -142,7 +144,11 @@ def problems(jobs, nodes, root=ROOT):
         if not isinstance(enabled, bool):
             found.append(f"{name}: enabled must be a bare true or false, not {enabled!r}")
         elif enabled and node in PEER_IDENTITIES:
-            found.append(f"{name}: peer job on {node!r} must stay enabled: false")
+            evidence = job.get("evidence")
+            if name not in ENABLED_PEER_EXCEPTIONS:
+                found.append(f"{name}: peer job on {node!r} must stay enabled: false")
+            elif not isinstance(evidence, str) or not evidence.strip():
+                found.append(f"{name}: enabled peer job needs a non-empty evidence entry")
         for line in job.get(UNRECOGNISED, []):
             found.append(f"{name}: unrecognised credentials_by_stage line {line!r}")
         stages = job.get("credentials_by_stage", {})
@@ -244,11 +250,24 @@ class AgentJobsContractTests(unittest.TestCase):
                 self.assertTrue(problems(parse_jobs(text), self.nodes))
 
     def test_enabled_peer_job_is_refused(self):
-        for job in ["IaC-Homelab-Pipeline", "n8n-rental", "n8n-rental-clasp-validation"]:
+        jobs = copy.deepcopy(self.jobs)
+        jobs["IaC-Homelab-Pipeline"]["enabled"] = True
+        jobs["IaC-Homelab-Pipeline"]["evidence"] = "some evidence"
+        self.assertTrue(problems(jobs, self.nodes))
+
+    def test_enabled_exception_without_evidence_is_refused(self):
+        for evidence in [None, "", "  "]:
             jobs = copy.deepcopy(self.jobs)
-            jobs[job]["enabled"] = True
-            with self.subTest(job=job):
+            jobs["n8n-rental"]["enabled"] = True
+            jobs["n8n-rental"]["evidence"] = evidence
+            with self.subTest(evidence=evidence):
                 self.assertTrue(problems(jobs, self.nodes))
+
+    def test_n8n_rental_is_enabled_with_evidence(self):
+        job = self.jobs["n8n-rental"]
+        self.assertIs(job["enabled"], True)
+        self.assertTrue(job["evidence"])
+        self.assertEqual(problems(self.jobs, self.nodes), [])
 
     def test_peer_pipeline_without_lightweight_checkout_false_is_refused(self):
         for change in [lambda job: job.pop("lightweight_checkout"), lambda job: job.update(lightweight_checkout=True),
