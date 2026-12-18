@@ -143,7 +143,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - `origin` 指向 Gitea（SSH `ssh://git@192.168.1.107:2222/homelab/IaC.git`），`github` remote 只读，仅用于核对。
 - PR 操作用 `tea`（`tea pr create`、`tea pr ls`、`tea pr checkout`、`tea pr merge`）；读取 CI 状态用 `tea` 或 Gitea API `GET /repos/{owner}/{repo}/commits/{sha}/status`。
 - Gitea 的“所有检查成功后自动合并”取代 GitHub auto-merge，适用范围不变（只用于文档、`_bmad-output/`、测试类 PR）。
-- `scripts/sync-deferred-work.py` 改为用 Gitea issue API；`.github/deferred-sync-map.json` 迁到 `ci/deferred-sync-map.json`，GitHub 上已有 issue 的编号映射作废，在 Gitea 上重开（Q8）。
+- `scripts/sync-deferred-work.py` 改为用 Gitea issue API；`.github/deferred-sync-map.json` 迁到 `ci/deferred-sync-map.json`。切换时 issue 连同编号一起导入 Gitea（Q8），现有 25 条映射只需把 `repository` 改为 Gitea 仓库；若 P1 演练发现编号没有保留，映射作废，由脚本在 Gitea 上重开。
 - 安装 `tea` 是安装软件，要用户单独同意。
 
 ## 4. GitHub 项目的替代清单
@@ -161,8 +161,8 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | `doc-accuracy.yml` | 并入 `validate-repository.sh` 已有的文档检查（`tools/check-doc-claims.py` 已在其中）；只少了 artifact 上传 | 报告不再作为 artifact 保存 |
 | `doc-candidate-discovery.yml`、`doc-proposal.yml`、`doc-publisher.yml`（oink 文档整理） | 暂停 | G6 |
 | CODEOWNERS | Gitea 支持 `.gitea/CODEOWNERS` / `CODEOWNERS` 自动请求审查；单人仓库实际作用很小 | 无 |
-| GitHub issue（延期工作同步） | Gitea issue（D8） | 历史 issue 留在 GitHub，只读 |
-| 历史 PR、评论、审查记录 | 留在 GitHub 只读镜像上；可选用 Gitea 的迁移功能导入 | Q8 |
+| GitHub issue（延期工作同步） | Gitea issue（D8），随 Q8 一并导入 | 无 |
+| 历史 issue、PR、评论、审查记录 | 切换时用 Gitea 迁移功能全部导入（Q8），编号保留；GitHub 镜像上另有一份只读记录 | 导入的 PR 只是记录、不能合并；评论标为“原作者为某某” |
 | Claude Code 桌面版的 PR 工具（`ccd_pr`：绑定 PR、CI 监控、Auto-fix）、`/ship`、`/steward` | `tea` + Gitea API；`/steward` 在非 GitHub 主机上只能看推送的分支 | G7 |
 | claude.ai 云端会话、Multica 的 GitHub repo 资源 | 只能读 GitHub 镜像，不能推送到内网 Gitea | G8 |
 
@@ -307,7 +307,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 ### P1 演练（不碰 IaC 仓库）
 
-1. 在 Gitea 上建一个临时仓库 `IaC-staging`，导入 GitHub 当前 `main`。
+1. 在 Gitea 上建一个临时仓库 `IaC-staging`，用迁移功能从 GitHub 导入（带 issue、PR、标签、里程碑和评论），核实 issue 和 PR 编号与 GitHub 相同（Q8）。
 2. 在 Jenkins 上建 `pr/` 文件夹和两个 Multibranch 项目，指向 `IaC-staging`。
 3. 拿最近 3 个已合并的 GitHub PR，在 staging 上重放 head，结果要和 GitHub Actions 当时的结论一致；再开一个故意违规的 PR（含假密钥和 `needs_fix` 级问题），确认两个 status 都失败。
 4. 确认 PR 作业调度不到 `iac-deploy`、`iac-apps`（Job Restrictions 的拒绝用例）；确认 `iac-validate` 拿不到任何凭据。
@@ -316,7 +316,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 ### P2 切换窗口
 
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
-2. **建立 Gitea 主仓库**：用 Gitea 的迁移功能从 GitHub 导入 IaC（git，可选带上 issue/PR，Q8）；核对 `main` 和全部标签的 SHA 与 GitHub 相同。
+2. **建立 Gitea 主仓库**：用 Gitea 的迁移功能从 GitHub 导入 IaC（git 连同 issue、PR、标签、里程碑和评论，Q8；用一次性的只读 GitHub token，导入后删除）；核对 `main` 和全部标签的 SHA 与 GitHub 相同。
 3. **Gitea 保护**：建组织 `homelab`（Q4），`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。
 4. **镜像**：配置 push mirror，在 GitHub 上加部署密钥，规则集改为只有部署密钥能写（D5），撤掉第 1 步的冻结；手动同步一次，`mirror-check` 通过。
 5. **Jenkins 改指向**：`pr/` 两个项目从 `IaC-staging` 改指向 IaC；主线作业的 SCM 改为 Gitea、触发器改为 Generic Webhook Trigger；去掉 `GitHubPushTrigger`；在 GitHub 上删除 Jenkins webhook；Cloudflare Tunnel 去掉 `/github-webhook/`。Jenkins 配置改动按 AD-11 走：quiet-down、已验证备份、修改、验证、恢复。
@@ -364,7 +364,7 @@ CT110 上不增加第三个身份。
 - **Q5（已定为演练核实项，2026-12-18）**：不需要用户决定。插件能设 context 名就沿用 `repo-validation`、`review-policy-gate`；不能就按插件实际的名字写进 Gitea 分支保护。在 P1 第 5 步核实。
 - **Q6（已决定，2026-12-18）**：维持现状。Gitea 管理员可以绕过 `main` 的禁止强推，不另设非管理员账号；D4 的漂移检查依赖“不强推 `main`”的约定，前提和风险见 D5。
 - **Q7（已决定，2026-12-18）**：GitHub 的 Pull requests 设为 Collaborators only；接受 push mirror 全量镜像所有分支和标签；push mirror 能否用 SSH 部署密钥在 P1 演练时核实，不能用就按 D5 的退路改用 fine-grained PAT。详见 D5。
-- **Q8**：GitHub 上的历史 issue 和 PR 是否导入 Gitea？延期工作的已开 issue 是否在 Gitea 上重开？
+- **Q8（已决定，2026-12-18）**：切换时用 Gitea 迁移功能一次导入全部 issue（36 个，31 个未关）、PR（336 个）、标签、里程碑和评论，编号保留；延期工作的 25 条映射只改仓库地址。编号保留在 P1 演练时核实，不保留就退回到在 Gitea 上重开。
 - **Q9**：`remotecc-ops` 上的 `/srv/iac`（只快进地跟随 `origin/main`）改为跟 Gitea 还是跟 GitHub 镜像？这由 RemoteCC 一侧决定，本仓库只记录结果。
 - **Q10**：`gitea dump` 存到哪里（PBS、fileserver，还是 Mac）？
 - **Q11（已决定，2026-12-18）**：Gitea 先搬出 CT107，列为切换前提（§7 P0 第 0 步）。
