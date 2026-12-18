@@ -47,7 +47,7 @@ flowchart LR
 
 ### D1 — 验证身份放在新 LXC，拆成两个非 root 身份
 
-**决定**：新建一个专用 LXC（暂称 `jenkins-pr`，VMID 待定，放 pve0），运行两个 Jenkins inbound agent，各一个 executor：
+**决定**：新建一个专用 LXC（暂称 `jenkins-pr`，VMID 待定，放 pve0），运行两个 Jenkins inbound agent，各一个 executor（D9 为 oink 文档整理再加第三个身份 `iac-docbot`）：
 
 | 身份 | 运行 PR 代码 | 凭据 | 出站（除 DNS 192.168.1.1 外） |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ Gitea 的 status token 不发到任何 agent。Gitea 插件在 controller 上用
 **调度隔离**：PR 构建绝不能落到 `iac-deploy`、`iac-apps` 上；反过来，部署作业也不能落到 PR agent 上。为此做两层：
 
 - PR 作业的 pipeline 不来自 PR head（D2），所以 PR 改不了 `agent { label ... }`；
-- 节点侧白名单：用 Job Restrictions 插件给每个节点限定作业名（`iac-deploy` 只收部署文件夹，`iac-apps` 只收应用文件夹，PR 节点只收 `pr/` 文件夹）。即使有人在 PR 里写出部署节点的 label，也调度不上去。插件要进 BOM。
+- 节点侧白名单：用 Job Restrictions 插件给每个节点限定作业名（`iac-deploy` 只收部署文件夹，`iac-apps` 只收应用文件夹，PR 节点只收 `pr/` 和 `oink/` 文件夹）。即使有人在 PR 里写出部署节点的 label，也调度不上去。插件要进 BOM。
 
 凭据靠 AD-5 的文件夹隔离：PR 文件夹里只有 Claude Code OAuth token 和 Gitea 扫描 token；部署凭据在部署文件夹里，PR 作业读不到。
 
@@ -146,6 +146,24 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - `scripts/sync-deferred-work.py` 改为用 Gitea issue API；`.github/deferred-sync-map.json` 迁到 `ci/deferred-sync-map.json`。切换时 issue 连同编号一起导入 Gitea（Q8），现有 25 条映射只需把 `repository` 改为 Gitea 仓库；若 P1 演练发现编号没有保留，映射作废，由脚本在 Gitea 上重开。
 - 安装 `tea` 是安装软件，要用户单独同意。
 
+### D9 — oink 文档整理迁到 Jenkins（Q12）
+
+`doc-candidate-discovery`、`doc-proposal`、`doc-publisher` 本来就把“运行不可信代码”“调用 Claude”“写入仓库”分成三步，正好对应验证 LXC 上的身份划分。`tools/doc-gardening/` 的 Python 工具基本不变，只替换和 GitHub 打交道的部分。
+
+| 现在（GitHub） | Jenkins | 身份 |
+| --- | --- | --- |
+| discovery 的 prepare（用 PR head 的代码生成文档清单） | 第三个 Multibranch 项目 `pr/doc-discovery`，pipeline `ci/jenkins/Jenkinsfile-pr-doc-discovery` 从 `main` 读（D2） | `iac-validate` |
+| discovery 的 discover（在可信 merge base 上校验清单，调 Claude 找候选） | 同一 pipeline 的后续阶段；两步之间用 `stash`/`unstash` 跨节点传递，取代 artifact 上传下载 | `iac-review` |
+| `doc-proposal`（手动 `workflow_dispatch`） | 带参数的 Jenkins 作业 `oink/doc-proposal`；用 Copy Artifact 插件取 discovery 构建的产物，取代 `gh run download` | `iac-review` |
+| `doc-publisher`（手动 `workflow_dispatch`） | 带参数的 Jenkins 作业 `oink/doc-publisher`；复核 proposal、应用补丁、构建 Hugo、推 `oink/*` 分支，用 Gitea API 开 `WIP:` 草稿 PR，取代 `gh pr create` | `iac-docbot` |
+
+- discovery 的结果只保留为构建产物，不回写必需检查，与现在的 shadow 一致。
+- **新身份 `iac-docbot`**：放在验证 LXC 上，单独一个 executor。它不运行 PR 代码，也不调用 Claude，只处理 `oink/doc-proposal` 产出、已经校验过的 JSON，应用前再校验一次。出站：Gitea，加公网 TCP 443（Hugo 模块）。
+- **写凭据**：Gitea 机器人账号 `oink-bot`，对 `homelab/IaC` 只有写权限，token 只放在 `oink/` 文件夹，只绑给 `iac-docbot`。权限边界靠 Gitea：`main` 受保护，`oink-bot` 不在推送和合并白名单里；它开的 PR 同样要过 `repo-validation`、`review-policy-gate`，再由人合并；另开标签保护，防止它打标签。token 泄露时，最坏是多出一些分支和草稿 PR，碰不到 `main`。
+- D1 的“持凭据的身份不运行 PR 代码”仍然成立：写 token 和 Claude 凭据分属两个身份，两者都不运行 PR 代码。
+- 操作方式和现在一样：手动触发一次 proposal，再手动触发一次 publisher，Gitea 上直接出现草稿 PR，不经过 Mac。
+- 内存仍在 2 GiB 内，因为三个身份一般不会同时满载。
+
 ## 4. GitHub 项目的替代清单
 
 | GitHub 项目 | 替代 | 遗留缺口 |
@@ -159,7 +177,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | `refresh-ansible-collections-cache.yml` | 退役：它只为 Actions 缓存保温 | 无 |
 | `claude.yml`（issue/评论里 `@claude`） | 无替代，退役 | G5 |
 | `doc-accuracy.yml` | 并入 `validate-repository.sh` 已有的文档检查（`tools/check-doc-claims.py` 已在其中）；只少了 artifact 上传 | 报告不再作为 artifact 保存 |
-| `doc-candidate-discovery.yml`、`doc-proposal.yml`、`doc-publisher.yml`（oink 文档整理） | 暂停 | G6 |
+| `doc-candidate-discovery.yml`、`doc-proposal.yml`、`doc-publisher.yml`（oink 文档整理） | Jenkins：`pr/doc-discovery`、`oink/doc-proposal`、`oink/doc-publisher`（D9） | 无 |
 | CODEOWNERS | Gitea 支持 `.gitea/CODEOWNERS` / `CODEOWNERS` 自动请求审查；单人仓库实际作用很小 | 无 |
 | GitHub issue（延期工作同步） | Gitea issue（D8），随 Q8 一并导入 | 无 |
 | 历史 issue、PR、评论、审查记录 | 切换时用 Gitea 迁移功能全部导入（Q8），编号保留；GitHub 镜像上另有一份只读记录 | 导入的 PR 只是记录、不能合并；评论标为“原作者为某某” |
@@ -175,7 +193,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - **G3 并发**：每个身份只有一个 executor，PR 排队执行。单人仓库可以接受。
 - **G4 PR 评论**：评论要在 agent 上放一个能写 issue 评论的 Gitea token，违背 D1。暂时只在 Jenkins 构建摘要里提供结论，status 链接过去；Jenkins 只在内网可见。
 - **G5 `@claude`**：没有对应功能。
-- **G6 oink 文档整理流程**：三个 workflow 依赖 GitHub artifact、`workflow_dispatch` 和 PR API。迁移时先停用；以后要用，单独设计 Jenkins 版。
+- **G6 oink 文档整理流程**：已由 D9 迁到 Jenkins，不再是缺口。
 - **G7 桌面 PR 工具**：Claude Code 桌面版的 PR 绑定、CI 监控和 Auto-fix 只支持 GitHub。迁移后 agent 用 `tea` 和 Gitea API 自己查看状态。
 - **G8 外部访问**：Gitea 只在局域网（netbox 和 jenkins 暂不加入 tailnet）。云端会话和外网的 agent 无法向主仓库推送。
 
@@ -228,18 +246,18 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | 文件 | 改动 |
 | --- | --- |
 | `Jenkinsfile-peer` | D4 |
-| `ci/jenkins/Jenkinsfile-pr-validation`、`ci/jenkins/Jenkinsfile-pr-review`、`ci/jenkins/Jenkinsfile-mirror-check` | 新增 |
-| `ci/agent-jobs.yml` | 新增 `pr/repo-validation`、`pr/claude-review`、`mirror-check` 三个入口，节点为新身份，`credentials_by_stage` 分别为空、`[claude-code-oauth-token]`、空 |
-| `ci/toolchain-bom.yml` | 新增 Gitea 插件、Generic Webhook Trigger、Remote Jenkinsfile Provider、Job Restrictions、gitleaks、Claude Code CLI、验证 LXC 的 Go/Hugo/Terraform；切换完成后删 `github`、`github-api`、`github-branch-source` |
+| `ci/jenkins/Jenkinsfile-pr-validation`、`ci/jenkins/Jenkinsfile-pr-review`、`ci/jenkins/Jenkinsfile-pr-doc-discovery`、`ci/jenkins/Jenkinsfile-oink-doc-proposal`、`ci/jenkins/Jenkinsfile-oink-doc-publisher`、`ci/jenkins/Jenkinsfile-mirror-check` | 新增 |
+| `ci/agent-jobs.yml` | 新增 `pr/repo-validation`、`pr/claude-review`、`pr/doc-discovery`、`oink/doc-proposal`、`oink/doc-publisher`、`mirror-check` 六个入口，节点为新身份；`credentials_by_stage` 依次为空、`[claude-code-oauth-token]`、`[claude-code-oauth-token]`（只在 discover 阶段）、`[claude-code-oauth-token]`、`[oink-bot-gitea-token]`、空 |
+| `ci/toolchain-bom.yml` | 新增 Gitea 插件、Generic Webhook Trigger、Remote Jenkinsfile Provider、Job Restrictions、Copy Artifact、gitleaks、Claude Code CLI、验证 LXC 的 Go/Hugo/Terraform；切换完成后删 `github`、`github-api`、`github-branch-source` |
 | `ansible/roles/jenkins/defaults/main.yml` | `jenkins_casc_nodes` 加两个 PR 节点 |
 | `ansible/roles/jenkins-agent/defaults/main.yml` | `iac-deploy` 出站加 `{ip: 192.168.1.107, proto: tcp, port: 3000}`；PR 主机的身份和出站表放在它的 `host_vars` |
 | `ansible/inventory/host_vars/jenkins.yml` | 删 `cloudflared` 的 `/github-webhook/` 入口 |
-| `tests/ci/jenkins-agent-jobs-test.py` | `PEER_IDENTITIES` 保持 `{iac-deploy, iac-apps}`（CT110 仍拒绝第三个身份）；新增 `PR_IDENTITIES = {iac-validate, iac-review}`，断言 PR 入口只能落在 PR 身份上、部署入口只能落在 CT110 身份上，且 `iac-validate` 的 `credentials_by_stage` 必须为空 |
-| `tests/ci/jenkins-agent-egress-test.py` | `(deploy, 107, 3000, "reject")` 改为 `accept`；`(deploy, 107, 2222, "reject")` 保留；新增 PR 主机的矩阵：`iac-validate` 到 106:22、PVE 8006、105:443 都拒绝，公网 443 放行；`iac-review` 只能到 Anthropic 地址段 |
+| `tests/ci/jenkins-agent-jobs-test.py` | `PEER_IDENTITIES` 保持 `{iac-deploy, iac-apps}`（CT110 仍拒绝第三个身份）；新增 `PR_IDENTITIES = {iac-validate, iac-review, iac-docbot}`，断言 PR 和 oink 入口只能落在这三个身份上、部署入口只能落在 CT110 身份上；`iac-validate` 的 `credentials_by_stage` 必须为空，`oink-bot-gitea-token` 只能出现在 `iac-docbot` 的入口上，Claude 凭据不能出现在 `iac-docbot` 上 |
+| `tests/ci/jenkins-agent-egress-test.py` | `(deploy, 107, 3000, "reject")` 改为 `accept`；`(deploy, 107, 2222, "reject")` 保留；新增 PR 主机的矩阵：`iac-validate` 到 106:22、PVE 8006、105:443 都拒绝，公网 443 放行；`iac-review` 只能到 Anthropic 地址段；`iac-docbot` 只能到 Gitea 和公网 443 |
 | `tests/ci/jenkins-peer-pipeline-test.py` | D4 |
 | `tests/ci/repo-validation-test.sh`、`review-policy-gate-test.sh` | 改为针对 Jenkinsfile 和抽出来的 `scripts/ci/review-verdict.sh`（把现在 workflow 里内联的 `jq` 校验搬成脚本，两边共用到 GitHub workflow 删除为止） |
 | `scripts/sync-deferred-work.py` | D8 |
-| `.github/workflows/*` | 除 `docs-pages.yml` 外全部删除；`docs-pages.yml` 去掉 `pull_request` |
+| `.github/workflows/*` | 除 `docs-pages.yml` 外全部删除（oink 三个由 D9 接替）；`docs-pages.yml` 去掉 `pull_request` |
 
 ## 6. 灾难恢复
 
@@ -303,7 +321,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 ### PR-A（在 GitHub 上合并，此时 GitHub 仍是权威）
 
-只加对现行系统无效的代码：`ci/jenkins/Jenkinsfile-pr-*`、`Jenkinsfile-mirror-check`、抽出的 `scripts/ci/review-verdict.sh`、`Jenkinsfile-peer` 的 D4 修复（该作业仍是 `enabled: false`，Backend 阶段本来就会拒绝）、`ci/agent-jobs.yml` 新入口（`enabled: false`）、BOM、角色默认值和测试。GitHub Actions 照常验证它。
+只加对现行系统无效的代码：`ci/jenkins/Jenkinsfile-pr-*`、`ci/jenkins/Jenkinsfile-oink-*`、`Jenkinsfile-mirror-check`、抽出的 `scripts/ci/review-verdict.sh`、`Jenkinsfile-peer` 的 D4 修复（该作业仍是 `enabled: false`，Backend 阶段本来就会拒绝）、`ci/agent-jobs.yml` 新入口（`enabled: false`）、BOM、角色默认值和测试。GitHub Actions 照常验证它。
 
 ### P1 演练（不碰 IaC 仓库）
 
@@ -368,4 +386,4 @@ CT110 上不增加第三个身份。
 - **Q9（已决定，2026-12-18）**：`remotecc-ops` 上的 `/srv/iac` 改为只快进地跟随 Gitea 的 `homelab/IaC` `main`（匿名 HTTP，只读），不跟 GitHub 镜像。这样 AD-3 的例外和其他执行一样只有 Gitea 一个来源。Gitea 停机时 `/srv/iac` 暂不更新，影响很小。改动在私有 remotecc 仓库实施，本仓库只记录结论；Gitea 搬迁后地址随之改。
 - **Q10（已决定，2026-12-18）**：不做 `gitea dump`。Gitea 搬到自己的 LXC 后，加入 CT107 已在用的每日整机 vzdump 作业，离机副本随该作业的 PBS 同步。整机恢复会把 Gitea 回滚到备份时刻，由 §6.3 第 5 步的镜像快进对账补回代码；回滚期间丢失的 PR 评论和 status 只能接受。
 - **Q11（已决定，2026-12-18）**：Gitea 先搬出 CT107，列为切换前提（§7 P0 第 0 步）。
-- **Q12**：oink 文档整理的三个 workflow（G6）是直接退役，还是以后做 Jenkins 版？
+- **Q12（已决定，2026-12-18）**：oink 文档整理迁到 Jenkins，见 D9；验证 LXC 增加第三个身份 `iac-docbot`，Gitea 增加机器人账号 `oink-bot`。
