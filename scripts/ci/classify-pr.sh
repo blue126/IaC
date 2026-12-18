@@ -25,7 +25,6 @@ if ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
 fi
 
 terraform_proxmox=false
-terraform_remotecc=false
 terraform_oci=false
 terraform_netbox=false
 ansible_applicable=false
@@ -34,9 +33,6 @@ hugo_applicable=false
 shell_applicable=false
 python_applicable=false
 governance_sensitive=false
-suite_employee_workspace=false
-suite_oci_hub=false
-suite_hapi_workspace=false
 suite_gateway_backup=false
 changed_files_count=0
 changed_files_path="$(mktemp)"
@@ -57,28 +53,19 @@ while IFS= read -r -d '' changed_file; do
       ;;
     terraform/modules/*)
       terraform_proxmox=true
-      terraform_remotecc=true
       terraform_oci=true
       terraform_netbox=true
       ;;
     terraform/proxmox/*)
       terraform_proxmox=true
       ;;
-    # The Proxmox startup mock tests; every other Terraform test file here, and
-    # the OCI fixture, belongs to terraform/oci.
-    tests/oci-hub/startup.tftest.hcl)
-      terraform_remotecc=true
-      ;;
-    tests/oci-hub/*.tftest.hcl | tests/oci-hub/prepare-oci-terraform.py | tests/oci-hub/restored-hub/*)
+    # The terraform/oci mock-provider tests and their fixture builder.
+    tests/oci-ingress/*)
       terraform_oci=true
       ;;
-    # Runs the mock tests of both roots, so a change to it alone still runs them.
+    # Runs the terraform/oci mock tests, so a change to it alone still runs them.
     scripts/ci/validate-terraform.sh)
       terraform_oci=true
-      terraform_remotecc=true
-      ;;
-    terraform/remotecc/* | tests/oci-hub/*)
-      terraform_remotecc=true
       ;;
     terraform/oci/*)
       terraform_oci=true
@@ -89,7 +76,7 @@ while IFS= read -r -d '' changed_file; do
   esac
 
   case "${changed_file}" in
-    ansible/* | scripts/oci-hub/* | requirements.txt | .ansible-lint)
+    ansible/* | requirements.txt | .ansible-lint)
       ansible_applicable=true
       ;;
   esac
@@ -133,33 +120,7 @@ while IFS= read -r -d '' changed_file; do
   case "${changed_file}" in
     scripts/ci/validate-test-suites.sh | scripts/setup-dev-env.sh | requirements.txt | \
       tests/ci/fixtures/ansible.cfg)
-      suite_employee_workspace=true
-      suite_oci_hub=true
-      suite_hapi_workspace=true
       suite_gateway_backup=true
-      ;;
-  esac
-
-  case "${changed_file}" in
-    ansible/roles/employee-workspace/* | ansible/roles/kasmvnc/* | ansible/roles/oci-hub-mosh/* | \
-      ansible/playbooks/prepare-employee-desktop.yml | tests/employee-workspace/*)
-      suite_employee_workspace=true
-      ;;
-  esac
-
-  case "${changed_file}" in
-    scripts/oci-hub/* | ansible/roles/employee-workspace/* | ansible/roles/oci-hub-mosh/* | \
-      ansible/roles/oci-hub-spoke/* | ansible/roles/oci-hub/* | ansible/roles/oci-hub-pve/* | \
-      ansible/vars/oci-hub-static-config.json | tests/oci-hub/*)
-      suite_oci_hub=true
-      ;;
-  esac
-
-  case "${changed_file}" in
-    ansible/roles/hapi/* | ansible/roles/hapi-shared-hub/* | ansible/roles/employee-workspace/files/* | \
-      scripts/oci-hub/* | tests/hapi-workspace/* | tests/employee-workspace/test-login.py | \
-      tests/oci-hub/test-offline.py)
-      suite_hapi_workspace=true
       ;;
   esac
 
@@ -180,14 +141,10 @@ done <"${changed_files_path}"
 
 terraform_roots=()
 [[ "${terraform_proxmox}" == true ]] && terraform_roots+=("terraform/proxmox")
-[[ "${terraform_remotecc}" == true ]] && terraform_roots+=("terraform/remotecc")
 [[ "${terraform_oci}" == true ]] && terraform_roots+=("terraform/oci")
 [[ "${terraform_netbox}" == true ]] && terraform_roots+=("terraform/netbox-integration")
 
 test_suites=()
-[[ "${suite_employee_workspace}" == true ]] && test_suites+=("employee-workspace")
-[[ "${suite_oci_hub}" == true ]] && test_suites+=("oci-hub")
-[[ "${suite_hapi_workspace}" == true ]] && test_suites+=("hapi-workspace")
 [[ "${suite_gateway_backup}" == true ]] && test_suites+=("gateway-backup")
 
 test_suites_csv=""

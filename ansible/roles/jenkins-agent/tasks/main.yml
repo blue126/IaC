@@ -15,13 +15,13 @@
     that:
       - jenkins_agent_controller_url | length > 0
       - ci_toolchain_bom.jenkins.agent_jar.sha256 is match('^[0-9a-f]{64}$')
-      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-plan']
-      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 3
+      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
+      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 2
       - jenkins_agent_base_dir == '/var/lib/jenkins-agent'
       - jenkins_agent_config_dir == '/etc/jenkins-agent'
       - jenkins_agent_jar_path == '/opt/jenkins-agent/agent.jar'
     fail_msg: >-
-      Jenkins agent URL, pinned agent.jar checksum, and the exact plan/deploy/apps
+      Jenkins agent URL, pinned agent.jar checksum, and the exact deploy/apps
       identities are required.
 
 - name: Validate Jenkins agent connection secrets
@@ -65,108 +65,17 @@
   loop: "{{ jenkins_agent_existing_accounts.results }}"
   no_log: true
 
-- name: Inspect runner before staging to distinguish first activation
-  ansible.builtin.command:
-    argv: [systemctl, is-active, jenkins-job-runner.service]
-  register: jenkins_agent_runner_before_staging
-  changed_when: false
-  failed_when: jenkins_agent_runner_before_staging.rc not in [0, 3, 4]
+- name: Apply the complete peer runtime configuration
+  ansible.builtin.include_tasks: runtime.yml
 
-- name: Refuse staging over an active runtime without activation authorization
-  ansible.builtin.assert:
-    that:
-      - jenkins_agent_runner_before_staging.rc != 0 or jenkins_agent_activate | bool
-    fail_msg: Stop the runtime through approved maintenance before staging with activate=false.
-
-- name: Create persistent runner registry
-  ansible.builtin.file:
-    path: /var/lib/jenkins-agent-control
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-- name: Mark agent configuration as incomplete during staging
-  ansible.builtin.copy:
-    content: "staging\n"
-    dest: /var/lib/jenkins-agent-control/agent-update-incomplete
-    owner: root
-    group: root
-    mode: "0600"
-  changed_when: false
-
-- name: Stage the peer runtime with a persistent failure fence
-  block:
-    - name: Apply the complete peer runtime configuration
-      ansible.builtin.include_tasks: runtime.yml
-
-    - name: Mark the peer runtime configuration as complete
-      ansible.builtin.file:
-        path: /var/lib/jenkins-agent-control/agent-update-incomplete
-        state: absent
-      changed_when: false
-
-    - name: Enable runner before remoting
-      ansible.builtin.systemd:
-        name: jenkins-job-runner.socket
-        enabled: true
-        state: started
-        daemon_reload: true
-      when: jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc != 0
-
-    - name: Start the reconciled runner on first activation
-      ansible.builtin.systemd:
-        name: jenkins-job-runner.service
-        enabled: true
-        state: started
-      when: jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc != 0
-
-    - name: Enable and start Jenkins agent services
-      ansible.builtin.systemd:
-        name: "jenkins-agent@{{ item.name }}"
-        enabled: true
-        state: started
-        daemon_reload: true
-      loop: "{{ jenkins_agent_instances }}"
-      loop_control:
-        label: "{{ item.name }}"
-      when: jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc != 0
-      no_log: true
-
-    - name: Inspect remoting services for asynchronous reconciliation
-      ansible.builtin.command:
-        argv: [systemctl, is-active, "jenkins-agent@{{ item.name }}.service"]
-      loop: "{{ jenkins_agent_instances }}"
-      register: jenkins_agent_remoting_states
-      changed_when: false
-      failed_when: jenkins_agent_remoting_states.rc not in [0, 3, 4]
-      when: jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc == 0
-
-    - name: Queue maintenance to reconcile stopped remoting services
-      ansible.builtin.copy:
-        content: "pending\n"
-        dest: /var/lib/jenkins-agent-control/agent-update-pending
-        owner: root
-        group: root
-        mode: "0600"
-      when:
-        - jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc == 0
-        - jenkins_agent_remoting_states.results | rejectattr('rc', 'equalto', 0) | list | length > 0
-  rescue:
-    - name: Stop all remoting identities after partial configuration
-      ansible.builtin.command:
-        argv: [systemctl, stop, 'jenkins-agent@iac-plan.service', 'jenkins-agent@iac-deploy.service', 'jenkins-agent@iac-apps.service']
-      changed_when: true
-      failed_when: false
-
-    - name: Fence admissions after partial agent configuration
-      ansible.builtin.copy:
-        content: '{"reason":"agent configuration failed; rerun the approved configuration before verify-and-release"}'
-        dest: /var/lib/jenkins-agent-control/quarantine.json
-        owner: root
-        group: root
-        mode: "0600"
-
-    - name: Refuse activation of a partially configured peer
-      ansible.builtin.fail:
-        msg: Agent configuration failed and persistent quarantine remains in force.
+- name: Enable and start Jenkins agent services
+  ansible.builtin.systemd:
+    name: "jenkins-agent@{{ item.name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ jenkins_agent_instances }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: jenkins_agent_activate | bool
+  no_log: true

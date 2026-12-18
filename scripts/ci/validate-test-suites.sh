@@ -21,7 +21,7 @@ fi
 
 for suite in "$@"; do
   case "${suite}" in
-    employee-workspace | oci-hub | hapi-workspace | gateway-backup) ;;
+    gateway-backup) ;;
     *)
       echo "Unsupported test suite: ${suite}" >&2
       exit 2
@@ -101,7 +101,7 @@ run_test() {
   local command=()
   case "${path}" in
     *.py) command=("${VENV_BIN}/python3" "${path}") ;;
-    *.sh) command=(bash "${path}") ;;
+    *.sh) command=("${TEST_SUITES_BASH_BIN:-bash}" "${path}") ;;
   esac
   if [[ "${needs_root}" == true ]]; then
     if [[ "${ALLOW_ROOT}" != 1 ]]; then
@@ -138,30 +138,6 @@ run_test() {
 
 run_suite() {
   case "$1" in
-    employee-workspace)
-      # test-desktop-oci.py also loads test-desktop-lifecycle.py and test-browser-lifecycle.py.
-      run_test tests/employee-workspace/test-desktop-oci.py --needs openssl
-      run_test tests/employee-workspace/test-desktop-update.py --needs openssl
-      run_test tests/employee-workspace/test-locale.py --needs sshd --needs ssh-keygen
-      run_test tests/employee-workspace/test-login-browser-unit.py
-      run_test tests/employee-workspace/test-login.py --needs tmux
-      ;;
-    oci-hub)
-      run_test tests/oci-hub/test-offline.py
-      run_test tests/oci-hub/test-host-forward.py
-      run_test tests/oci-hub/test-static-config.py
-      run_test tests/oci-hub/test-native-mosh.py --needs sshd --needs ssh-keygen
-      # The authorization tasks set the group to the user name (Linux user-private groups).
-      run_test tests/oci-hub/test-native-authorization.py --linux --needs ssh-keygen
-      run_test tests/oci-hub/test-spoke-boot-order.py
-      run_test tests/oci-hub/test-spoke-reconcile.py --root --needs wg-quick
-      run_test tests/oci-hub/test-network.py --root --needs ip --needs nft --needs iptables
-      ;;
-    hapi-workspace)
-      run_test tests/hapi-workspace/test-login-agent.py --needs tmux
-      run_test tests/hapi-workspace/test-hub-config.py
-      run_test tests/hapi-workspace/test-hub-boundary.py
-      ;;
     gateway-backup)
       run_test tests/gateway-backup/gateway-backup-test.sh
       run_test tests/gateway-backup/gateway-backup-ctl-test.sh --linux --needs setsid --needs flock

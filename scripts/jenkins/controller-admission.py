@@ -16,7 +16,6 @@ import re
 import ssl
 import socket
 import subprocess
-import tarfile
 import tempfile
 import shutil
 import time
@@ -60,8 +59,7 @@ for (node in new FlowGraphWalker(build.execution)) {
     approvals[arguments.id] = submitted.approver
   }
 }
-def manual = build.getCause(hudson.model.Cause.UserIdCause)?.userId
-println(JsonOutput.toJson([node_online:nodeOnline,manual_user:manual,job:jobName,build:buildNumber,sha:sha,scm_entry:scmEntry,building:build.isBuilding(),approvals:approvals,script_sha256:scriptSHA,no_workspace:workspaces==0,no_shell_or_secret_binding:shellBindings==0,result:build.result?.toString()]))
+println(JsonOutput.toJson([node_online:nodeOnline,job:jobName,build:buildNumber,sha:sha,scm_entry:scmEntry,building:build.isBuilding(),approvals:approvals,script_sha256:scriptSHA,no_workspace:workspaces==0,no_shell_or_secret_binding:shellBindings==0,result:build.result?.toString()]))
 '''
 
 
@@ -80,6 +78,10 @@ def source_revision(metadata,profile):
     # repository revision to execute. The original Jenkins fetch is unknown.
     return None
 
+# Execution profiles that may run on a peer agent. The router profile is
+# evidence-only and never admitted for execution.
+EXECUTION_PROFILES={'deploy','apps-publish','apps-validation'}
+
 
 class Admission:
     def __init__(self,policy):
@@ -88,9 +90,10 @@ class Admission:
         for path in policy['keys'].values():private_file(path)
         for profile in policy['profiles'].values():
             if profile.get('enabled') and profile['name']!='router':
+                if profile['name'] not in EXECUTION_PROFILES:raise Refused('unknown execution profile')
                 timeout=profile.get('timeout',3600)
                 if type(timeout) is not int or not 1<=timeout<=3600:raise Refused('execution timeout must be between 1 and 3600 seconds')
-                if profile['user'] not in {'iac-plan','iac-deploy','iac-apps'} or profile['uid']<=0:raise Refused('invalid provisioned execution identity')
+                if profile['user'] not in {'iac-deploy','iac-apps'} or profile['uid']<=0:raise Refused('invalid provisioned execution identity')
                 self.versions(profile)
         self.base=Path(policy['registry']);self.base.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.collect_expired()
@@ -103,7 +106,6 @@ class Admission:
         request=urllib.request.Request('http://127.0.0.1:8080/scriptText',data=urllib.parse.urlencode({'script':script}).encode(),headers={'Authorization':'Basic '+auth})
         with urllib.request.urlopen(request,timeout=15) as response:metadata=json.loads(response.read(1024*1024))
         profile=self.policy['profiles'][job]
-        if profile['name']=='plan' and metadata.get('manual_user') not in self.policy['plan_operators']:raise Refused('read-only plan requires an authorized manual operator')
         if profile['name']=='apps-validation':
             if metadata['script_sha256']!=profile['inline_script_sha256']:raise Refused('validation inline script differs from reviewed bundle entry')
             metadata['sha']=profile['validation_sha']
@@ -150,9 +152,11 @@ class Admission:
                 raise Refused('prepared private repair object differs from reviewed tree')
         return repository,sha
     def admit(self,job,build):
+        if job not in self.policy['profiles']:raise Refused('job/build outside the fixed map')
+        if self.policy['profiles'][job].get('name') not in EXECUTION_PROFILES:raise Refused('unknown execution profile')
         metadata=self.metadata(job,build);profile=self.policy['profiles'][job]
         if profile.get('enabled') is not True:raise Refused('job migration is not activated')
-        if profile['name'] in {'plan','apps-validation'} and profile.get('secrets'):raise Refused('read-only/validation profiles cannot bind mutation secrets')
+        if profile['name']=='apps-validation' and profile.get('secrets'):raise Refused('validation profiles cannot bind mutation secrets')
         nonce=__import__('secrets').token_hex(24)
         archive=self.base/(nonce+'.tar')
         source_archive=self.base/(nonce+'-source.tar')
@@ -169,19 +173,7 @@ class Admission:
             subprocess.run(['git','--git-dir',str(repository),'archive','--format=tar','--output',str(source_archive),sha],check=True)
             source_archive.chmod(0o600)
             if source_archive.stat().st_size>256*1024**2:raise Refused('source bundle exceeds bounded retention size')
-            if profile['name']=='plan':
-                from importlib.machinery import SourceFileLoader
-                projector=SourceFileLoader('snapshot_admission',str(Path(__file__).with_name('plan-snapshot.py'))).load_module()
-                recovery=SourceFileLoader('archive_admission',str(Path(__file__).with_name('toolchain.py'))).load_module()
-                with self.projection_directory(nonce) as temporary:
-                    temporary=Path(temporary);source=temporary/'source';source.mkdir(mode=0o700)
-                    with tarfile.open(source_archive) as incoming:
-                        recovery.check_archive(incoming);incoming.extractall(source)
-                    policy=json.loads(private_file(self.policy['projection_policy']).read_text());policy['source_sha']=sha
-                    projector.produce(policy,source,nonce,temporary/'projection')
-                    atomic_json(self.base/(nonce+'-snapshot.json'),json.loads((temporary/'projection/manifest.json').read_text()))
-                    with tarfile.open(archive,'w') as output:output.add(temporary/'projection',arcname='.',recursive=True)
-            else:source_archive.rename(archive)
+            source_archive.rename(archive)
             source_archive.unlink(missing_ok=True)
             archive.chmod(0o600)
             if archive.stat().st_size>256*1024**2:raise Refused('execution bundle exceeds bounded retention size')
@@ -253,22 +245,10 @@ class Admission:
             raise Refused('run is not ready, terminal or expired')
         return record
 
-    @contextmanager
-    def projection_directory(self,nonce):
-        directory=self.base/(token(nonce)+'-projection')
-        directory.mkdir(mode=0o700)
-        try:yield directory
-        finally:
-            if directory.exists():shutil.rmtree(directory)
-
     def remove_run_files(self,nonce):
         nonce=token(nonce)
-        for suffix in ['.tar','-source.tar','-snapshot.json']:
+        for suffix in ['.tar','-source.tar']:
             (self.base/(nonce+suffix)).unlink(missing_ok=True)
-        directory=self.base/(nonce+'-projection')
-        if directory.exists():
-            if directory.is_symlink() or not directory.is_dir() or directory.stat().st_uid!=os.geteuid():raise Refused('unsafe run projection directory')
-            shutil.rmtree(directory)
 
     def collect_expired(self,blocking=True):
         now=int(time.time())
@@ -335,16 +315,12 @@ class Admission:
             return {'status':'completed'}
         record,original,metadata,profile=self.existing(data['nonce'])
         now=int(time.time())
-        if operation=='finalize':
-            from importlib.machinery import SourceFileLoader
-            projector=SourceFileLoader('snapshot_finalize',str(Path(__file__).with_name('plan-snapshot.py'))).load_module()
-            policy=json.loads(private_file(self.policy['projection_policy']).read_text())
-            return projector.finalize(policy,json.loads(private_file(self.base/(original['nonce']+'-snapshot.json')).read_text()))
         if operation=='lease':
             return sign({**original,'purpose':'job-lease','issued_at':now,'expires_at':now+60},self.policy['key_id'],self.policy['signing_key'])
         if operation=='approval':
             stage=data['stage'];digest=data['digest']
-            allowed={'plan':set(),'deploy':{'terraform','ansible'},'apps-publish':{'apps-publish','apps-google'},'apps-validation':set()}[profile['name']]
+            if profile['name'] not in EXECUTION_PROFILES:raise Refused('unknown execution profile')
+            allowed={'deploy':{'terraform','ansible'},'apps-publish':{'apps-publish','apps-google'},'apps-validation':set()}[profile['name']]
             if stage not in allowed or not re.fullmatch('[0-9a-f]{64}',digest):raise Refused('invalid approval request')
             prefix={'terraform':'TF-','ansible':'ANSIBLE-','apps-publish':'APPS-PUBLISH-','apps-google':'APPS-GOOGLE-'}[stage]
             approver=metadata['approvals'].get(prefix+digest)

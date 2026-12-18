@@ -67,11 +67,12 @@ flowchart LR
 - **Prevents:** 公开代码调用私有代码；配对存两份；加人时重写规则
 - **Rule:** OCI Hub 规则固定，归 OS 层；设备与工作区的配对是 nft set 的元素。所有 nft 操作都在 `firewall.py`：加载规则和 set，重载时保留元素，`pairs` 动作从 stdin 接收完整配对列表，在一个事务里替换元素。重载和 `pairs` 共用一把 OCI Hub 本机锁，读取、保留和替换都在锁内。`wireguardusrmgr.py` 是 `pairs` 的唯一调用者：用只读令牌从网站配对接口读取完整配对（AD-13），定时拉取，`register`、`retire`、`readdress` 后立即拉取，开机后第一次拉取完成填充。读取失败时不动现有元素，开机时读不到就保持空 set 并重试。set 未填入时设备和 VM 之间不通。`firewall.py` 的规则校验排除 set 元素，配对校验归 `wireguardusrmgr.py`。账本继续服务配额，不作为配对来源。Mosh 是规则里的固定范围 60000-61000，不进 set 元素，`mosh_ports` 字段废弃。逐配对的 iptables FORWARD 规则改成按接口的静态规则，由先运行的 nft 链丢弃未配对流量。`firewall.py` 不读 D1 和账本，`wireguardusrmgr.py` 不写 nft 语法，两边只共享 `pairs` 的输入，也就是配对接口的响应（AD-13）。网站配对接口的 `generation` 和配对内容必须来自同一份一致快照，影响配对的写入都要让 `generation` 前进，所以相同 generation 的配对内容必须相同。`firewall.py` 在本机锁内记录已接受的 generation 和内容摘要，拒绝更旧的响应；相同 generation 内容相同时可重放，内容不同就失败且不动现有元素。空列表合法，格式不符就失败且不动现有元素。`interfaces` 经 role 生成的 `wireguardusrmgr.json` 下发。配对在 `registered` 之后、`enabled` 之前生效，`wsctl` 不触发 OCI Hub 的 apply。上线时先发布新 `wireguardusrmgr.py`，它在 `firewall.py` 还没有 `pairs` 动作时跳过更新，再切规则。PVE 规则暂不改 set
 
-### AD-29 — PVE SDN 归 Terraform（目标）[ADOPTED]
+### AD-29 — PVE SDN 归 Terraform [ADOPTED]
 
 - **Binds:** `terraform/remotecc`、bpg/proxmox、`oci-hub-pve`、`pve-sdn.py`
 - **Prevents:** VM 和 VNet 分属两个写者；SDN 清理靠单独脚本
 - **Rule:** 目标状态下 zone、VNet、子网和 VM 由同一份 Terraform 输入创建和删除，`pve-sdn.py` 退役。实现 story 先升级 provider 并确认 plan 没有意外差异，版本钉在 1.0 以下，再导入现有对象。provider 不支持 SDN 全局锁，applier 会提交全部 pending，所以 Terraform 运行前做预检：取锁确认没有无关 pending 后释放，依靠 `wsctl` 运行锁串行，接受预检到提交之间的窗口。升级前核实共享模块 `proxmox-vm`、`terraform/proxmox` 和 API token 的 SDN 权限。完成前 `oci-hub-pve` 仍是 SDN 唯一写者。provider 升级已完成（2026-12-09，两个 root 都钉 0.118.1，部署合同已改为该版本）；部署合同里“不创建 Terraform SDN 资源”一条由导入 SDN 的 story 修订
+- **落地（2026-12-15 至 12-17，私有 remotecc 仓库 epic 10）：** story 10.6（`5a5630a`）让 `terraform/remotecc` 用 `oci_hub_workspaces` 同一份输入建删 zone `ocihub`、每个工作区的 VNet `oh<VMID>` 和 /30 子网，共享 applier 在同一次 apply 内提交；现有对象用 import 块原样导入，导入后 plan 与基线一致。`wsctl` 在开户和退役 apply 前取锁确认没有 pending 再释放。`pve-sdn.py` 退役，`oci-hub-pve` 不再写 SDN，部署合同已同步修订。2026-12-16 用测试员工 e2e-t4 实测开户和退役，VNet 随 VM 建删，其他 VNet 不变、无 pending。epic 10 复盘后的修正（每次开户和退役的 plan 都替换 applier，`6c22d4e`）已部署，2026-12-17 epic 关闭
 
 ### AD-30 — 防火墙代码只由 role 下发 [ADOPTED]
 

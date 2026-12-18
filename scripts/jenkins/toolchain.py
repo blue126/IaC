@@ -16,8 +16,12 @@ from control import Refused, atomic_json, private_file, sha_file
 PREFIX = Path('/opt/jenkins-toolchain')
 
 
-def check_archive(archive):
-    """Reject path traversal, links, devices and sockets before extraction."""
+def check_archive(archive, internal_links=False):
+    """Reject path traversal, links, devices and sockets before extraction.
+
+    With internal_links, a relative tar symlink whose target stays inside the
+    archive is accepted (Galaxy collections ship LICENSES/ and test links).
+    """
     members = archive.infolist() if isinstance(archive, zipfile.ZipFile) else archive.getmembers()
     for member in members:
         name = member.filename if isinstance(member, zipfile.ZipInfo) else member.name
@@ -27,6 +31,9 @@ def check_archive(archive):
         if isinstance(member, zipfile.ZipInfo):
             if (member.external_attr >> 16) & 0o170000 == 0o120000:
                 raise Refused('archive symlink refused')
+        elif internal_links and member.issym() and not member.linkname.startswith('/') and \
+                '..' not in Path(os.path.normpath(path.parent/member.linkname)).parts:
+            continue
         elif not (member.isfile() or member.isdir()):
             raise Refused('archive special file refused')
 
@@ -68,16 +75,13 @@ def unpack_node(source,destination,root):
 def unpack_provider(source,target,name,version):
     with zipfile.ZipFile(source) as archive:
         check_archive(archive)
-        binaries=[]
-        for member in archive.infolist():
-            if member.is_dir():continue
-            if re.fullmatch('terraform-provider-'+re.escape(name)+'_v'+re.escape(version)+r'(?:_x[0-9]+)?',member.filename):
-                binaries.append(member.filename)
-            elif member.filename!='LICENSE.txt':raise Refused('unexpected provider archive member')
+        # Release archives also carry LICENSE, README and changelogs; only the
+        # fixed provider binary is extracted.
+        binaries=[member.filename for member in archive.infolist() if not member.is_dir() and
+                  re.fullmatch('terraform-provider-'+re.escape(name)+'_v'+re.escape(version)+r'(?:_x[0-9]+)?',member.filename)]
         if len(binaries)!=1:raise Refused('provider archive must contain its fixed binary')
-        archive.extractall(target)
-        for member in archive.infolist():
-            if not member.is_dir():(target/member.filename).chmod(0o555 if member.filename in binaries else 0o444)
+        archive.extract(binaries[0],target)
+        (target/binaries[0]).chmod(0o555)
 
 
 def install(lock_path, kit, bom_path):
@@ -167,7 +171,7 @@ def install(lock_path, kit, bom_path):
     for collection in lock['collections']:
         source=kit/'collections'/(collection['name'].replace('.','-')+'-'+collection['version']+'.tar.gz')
         with tarfile.open(source) as archive:
-            check_archive(archive)
+            check_archive(archive, internal_links=True)
             metadata=json.load(archive.extractfile('MANIFEST.json'))['collection_info']
             if metadata['namespace']+'.'+metadata['name'] != collection['name'] or metadata['version'] != collection['version']:
                 raise Refused('collection identity differs from fixed manifest')

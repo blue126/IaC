@@ -37,7 +37,7 @@ pve0 已运行 26 天，本次启动晚于 `zfs.conf` 的修改日期，且 c_ma
 | 113 OpenBao control | 4 | 等于上限 | 0.52 | terraform/proxmox/openbao-testbed.tf |
 | 114 Home Assistant | 4 | 0，关闭 | 3.70 | 无 Terraform 声明 |
 | 115 FunASR | 12 | 0，关闭 | 8.88 | 无 Terraform 声明 |
-| 116 remotecc-ops | 4 | 等于上限 | 2.92 | terraform/remotecc/remotecc-ops.tf |
+| 116 remotecc-ops | 4 | 等于上限 | 2.92 | terraform/remotecc/remotecc-ops.tf（现在私有 remotecc 仓库的 `IaC/` 下） |
 | 117 PDM | 4 | 等于上限 | 1.05 | terraform/proxmox/pdm.tf |
 | 合计 | 56 | | 37.48 | 8 + 9×4 + 12 |
 

@@ -4,7 +4,7 @@ Terraform configurations for managing Proxmox VE cluster resources.
 
 ## Purpose
 
-- Provision internal homelab VMs on the Proxmox cluster (pve0, pve1); RemoteCC VMs live in `../remotecc/`
+- Provision internal homelab VMs on the Proxmox cluster (pve0, pve1); RemoteCC VMs are managed in the private remotecc repository (`IaC/terraform/remotecc`)
 - Manage storage, networking, and compute resources
 - Call reusable modules from `../modules/`
 

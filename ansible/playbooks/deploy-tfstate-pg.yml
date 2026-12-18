@@ -1,0 +1,46 @@
+---
+# Terraform state backend on the N100 gateway (architecture AD-16).
+# Every run is a gateway change: it needs the user's explicit authorization.
+- name: Deploy Terraform state backend
+  hosts: gateway
+  gather_facts: false
+  roles:
+    - tfstate-pg
+
+- name: Verify Terraform state backend
+  hosts: gateway
+  gather_facts: false
+  tags: [verify]
+  tasks:
+    - name: Read the effective listen address and TLS setting
+      ansible.builtin.raw: >-
+        docker exec tfstate-pg psql -U postgres -tAc
+        "SELECT current_setting('listen_addresses') || ' ' || current_setting('ssl')"
+      register: tfstate_pg_settings
+      changed_when: false
+
+    - name: Assert the backend listens on the LAN address with TLS on
+      ansible.builtin.assert:
+        that:
+          - tfstate_pg_settings.stdout | trim == '192.168.1.1 on'
+        fail_msg: "Unexpected backend settings: {{ tfstate_pg_settings.stdout | trim }}"
+
+    - name: Check that the port is bound to the LAN address only
+      ansible.builtin.raw: netstat -ltn | grep ':5432 '
+      register: tfstate_pg_sockets
+      changed_when: false
+
+    - name: Assert no wildcard or WAN binding exists
+      ansible.builtin.assert:
+        that:
+          - tfstate_pg_sockets.stdout_lines | length == 1
+          - "'192.168.1.1:5432' in tfstate_pg_sockets.stdout"
+
+    - name: Check that the history trigger exists in every database
+      ansible.builtin.raw: >-
+        docker exec tfstate-pg psql -U postgres -d {{ item }} -tAc
+        "SELECT count(*) FROM pg_trigger WHERE tgname = 'record_state_history'"
+      register: tfstate_pg_trigger
+      changed_when: false
+      failed_when: tfstate_pg_trigger.stdout | trim != '1'
+      loop: [tfstate_oci, tfstate_proxmox, tfstate_acceptance]
