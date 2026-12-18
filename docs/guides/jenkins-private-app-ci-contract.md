@@ -6,6 +6,8 @@
 
 > 2026-12-18 更新：首次 peer 运行（#28）证明 Jenkins 不提供加载 pipeline 时的 `GIT_COMMIT`（`skipDefaultCheckout` 下为空；git 插件 5.10.1 和 `readTrusted` 都会重新解析分支）。第 2 条改为与触发构建的 Gitea 推送 SHA 比对（n8n-rental PR #17），清理检查会等待 durable-task 的轮询进程退出。
 
+> 2026-12-18 启用：controller 上的作业已切到 peer。#30 在 CT110 上以 `iac-apps` 发布成功并证明清理，#29 审批超时 abort 后也证明了清理。`ci/agent-jobs.yml` 以点名例外把 `n8n-rental` 设为 `enabled: true`（其他 peer 作业仍须为 false）。尚欠：agent 断线重连后的清理、与 IaC 部署的锁互斥，以及 Google stage 的实际运行。
+
 | 对象 | 固定版本/摘要 |
 | --- | --- |
 | n8n-rental main（含 peer pipeline） | `91ad60233ccac385b7a3500c3ebbc616b326c144` |
@@ -15,7 +17,7 @@
 所有者的补丁只能调整 CI 身份、锁、审批和清理：
 
 1. 发布作业用 `agent { label 'iac-apps' }`（单 executor）。checkout、Python、rsync 和 SSH 都以 `iac-apps` 用户直接在 agent 上运行。关闭 lightweight checkout，并设置 `disableResume()`、`disableConcurrentBuilds()`。
-2. 作业固定从 `main` 取源码。检查实际 checkout 的 SHA 与解析出的 `main` 一致，也与触发本次构建的 Gitea 推送 SHA（webhook 的 `$.after`，作业变量 `webhook_after`）一致。pipeline 在推送之后加载，取源码时 `main` 仍指向该 SHA，说明期间没有新推送，pipeline 与源码来自同一提交。没有推送 SHA 的构建（手动构建）一律拒绝。前提是 `main` 只前进、不被强推回旧提交。源码和 pipeline 都通过匿名 HTTP 从 Gitea 只读读取（`http://192.168.1.107:3000/admin/n8n-rental.git`），不绑定 SCM 凭据。不接受任意 ref、命令或环境参数。作业默认 `enabled: false`。
+2. 作业固定从 `main` 取源码。检查实际 checkout 的 SHA 与解析出的 `main` 一致，也与触发本次构建的 Gitea 推送 SHA（webhook 的 `$.after`，作业变量 `webhook_after`）一致。pipeline 在推送之后加载，取源码时 `main` 仍指向该 SHA，说明期间没有新推送，pipeline 与源码来自同一提交。没有推送 SHA 的构建（手动构建）一律拒绝。前提是 `main` 只前进、不被强推回旧提交。源码和 pipeline 都通过匿名 HTTP 从 Gitea 只读读取（`http://192.168.1.107:3000/admin/n8n-rental.git`），不绑定 SCM 凭据。不接受任意 ref、命令或环境参数。
 3. 工具只用 agent 上预装的 `/opt/jenkins-toolchain`（锁定 Node `22.23.3`、clasp `2.4.2` 和 `ci/agent-toolchain.lock.json`），运行时不下载。Google stage 用 `python3 ci/deploy-model-maintenance.py` 直接调用 Apps Script API，不需要 clasp。
 4. 保留现有发布逻辑：
    - 本地 Python 调 n8n REST API。`https://n8n.willfan.me` 在内网解析到 `192.168.1.105:443`，`iac-apps` 的出站规则已放行这个地址。
