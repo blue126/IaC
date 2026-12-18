@@ -1,5 +1,6 @@
 ---
 # PBS Server Configuration
+pbs_smartd_enabled: true
 pbs_timezone: "Australia/Sydney"
 pbs_zfs_arc_max_gb: 8
 pbs_zfs_arc_max_bytes: "{{ (pbs_zfs_arc_max_gb * 1024 * 1024 * 1024) | int }}"

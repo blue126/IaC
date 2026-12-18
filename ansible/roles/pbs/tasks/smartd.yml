@@ -1,0 +1,34 @@
+---
+- name: Install smartmontools package
+  ansible.builtin.apt:
+    name: smartmontools
+    state: present
+
+- name: Ensure smartmontools systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/smartmontools.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Allow smartd to run inside the PBS VM
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/smartmontools.service.d/10-allow-vm.conf
+    content: |
+      # Disks are PCI/HBA passthrough into this VM; the host cannot see them.
+      [Unit]
+      ConditionVirtualization=
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd manager configuration
+
+- name: Reload systemd handlers before starting smartmontools
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure smartmontools is enabled and started
+  ansible.builtin.systemd_service:
+    name: smartmontools.service
+    enabled: true
+    state: started
