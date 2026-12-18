@@ -47,7 +47,7 @@ flowchart LR
 
 ### D1 — 验证身份放在新 LXC，拆成两个非 root 身份
 
-**决定**：新建一个专用 LXC（暂称 `jenkins-pr`，VMID 待定，建议放 pve0），运行两个 Jenkins inbound agent，各一个 executor：
+**决定**：新建一个专用 LXC（暂称 `jenkins-pr`，VMID 待定，放 pve0），运行两个 Jenkins inbound agent，各一个 executor：
 
 | 身份 | 运行 PR 代码 | 凭据 | 出站（除 DNS 192.168.1.1 外） |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ Gitea 的 status token 不发到任何 agent。Gitea 插件在 controller 上用
 
 **为什么拆成两个身份**：PR 代码和 Claude 凭据不能在同一 UID 下相遇。同 UID 下，先前步骤留下的进程可以读 `/proc/<pid>/environ`，再经公网 443 把 key 发出去。`iac-validate` 不持有任何凭据，正好是用户同意的“无凭据验证身份”；`iac-review` 持凭据，但从不执行 PR 代码。
 
-**资源**：建议 2 vCPU、2 GiB 内存、16 GB 磁盘（与 CT110 相同）。pve0 的内存预算要按 `pve0-memory-design.md` 核对，见待决问题 Q2。
+**资源（Q2 已决定）**：与 CT107、CT110 同规格，2 vCPU、2 GiB 内存、16 GB 磁盘。粗估磁盘用量约 5～6 GB（系统、Python 环境和 collections、Terraform provider、Go/Hugo、rootless 容器基础镜像），内存峰值约 1.5 GiB（两个 agent 进程，加一次验证运行和一次审查）。CT107 规格不变，Gitea 搬走后也不调整；新 Gitea LXC 的规格在搬迁设计中另定。落地前重新采一次 pve0 的可用内存，确认加上验证 LXC 和 Gitea LXC 后仍有 8 GiB 余量（`pve0-memory-design.md`）。
 
 **生命周期**：新 LXC 归 AD-1 的 `control-plane`，与 CT107、CT110 相同：从 Mac 运行，Jenkins 的 plan 一旦触及它就 fail closed。Terraform 用新文件 `terraform/proxmox/jenkins-pr-agent.tf`；Ansible 复用 `jenkins-agent` role，按主机提供身份列表和出站表（不新建 role），新 playbook `deploy-jenkins-pr-agent.yml` 进 execution map 的 `control-plane`。
 
@@ -357,7 +357,7 @@ CT110 上不增加第三个身份。
 ## 9. 待决问题
 
 - **Q1（已决定，2026-12-18）**：在验证 LXC 上用 rootless Podman/Docker 的一次性容器跑需要 root 的测试；不行再退回 (b) 本地补跑。详见 G1。
-- **Q2**：验证 LXC 放哪个节点、给多少资源？建议 pve0，2 vCPU、2 GiB、16 GB；要核对 pve0 的内存预算。
+- **Q2（已决定，2026-12-18）**：放 pve0，与 CT107 同规格（2 vCPU / 2 GiB / 16 GB）；CT107 本身不变。详见 D1 的资源一段。
 - **Q3（已决定，2026-12-18）**：claude-review 继续用 Claude Code OAuth token，不改用按量计费的 API key。落地前仍要按 Anthropic 条款核实它能否用在自托管 CI 上。
 - **Q4**：IaC 在 Gitea 上放在哪个 owner 下：沿用 `admin`（与 n8n-rental 相同），还是新建组织（如 `homelab`）？
 - **Q5**：Gitea 插件回写的 status context 名能否设成 `repo-validation`、`review-policy-gate`？不能的话，分支保护就按插件实际的名字写（P1 第 5 步核实）。
