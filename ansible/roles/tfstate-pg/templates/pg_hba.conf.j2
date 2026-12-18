@@ -1,0 +1,11 @@
+# Managed by Ansible (role tfstate-pg). AD-16: hostssl + scram-sha-256 only.
+# The superuser is reachable only through the container's local socket.
+local   all  postgres  trust
+{% for db in tfstate_pg_databases %}
+{% for host in db.writer_hosts %}
+hostssl {{ db.name }}  {{ db.writer_role }}  {{ host }}/32  scram-sha-256
+{% endfor %}
+{% for host in tfstate_pg_reader_hosts %}
+hostssl {{ db.name }}  tf_reader  {{ host }}/32  scram-sha-256
+{% endfor %}
+{% endfor %}
