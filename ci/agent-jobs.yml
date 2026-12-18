@@ -32,8 +32,8 @@ jobs:
     node: iac-apps
     unix_user: iac-apps
     repository: private-owner-managed
-    # Private repository main with Jenkinsfile-peer (n8n-rental PR #15).
-    source_baseline: 570b834cb48340c02013163538f42cd42a5cfe00
+    # Private repository main with Jenkinsfile-peer (n8n-rental PRs #15, #17).
+    source_baseline: 91ad60233ccac385b7a3500c3ebbc616b326c144
     private_pipeline: Jenkinsfile-peer
     lightweight_checkout: false
     scm: anonymous-read-only-gitea-http
