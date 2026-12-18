@@ -223,6 +223,8 @@
         - {user: iac-deploy, target: 192.168.1.107/3000, allowed: false}
         - {user: iac-apps, target: 192.168.1.107/8080, allowed: true}
         - {user: iac-apps, target: 192.168.1.107/3000, allowed: true}
+        - {user: iac-apps, target: 192.168.1.105/443, allowed: true}
+        - {user: iac-deploy, target: 192.168.1.105/443, allowed: false}
         - {user: iac-apps, target: 192.168.1.50/8006, allowed: false}
       loop_control:
         label: "{{ item.user }} -> {{ item.target }} {{ 'allowed' if item.allowed else 'refused' }}"

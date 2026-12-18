@@ -32,20 +32,18 @@ jobs:
     node: iac-apps
     unix_user: iac-apps
     repository: private-owner-managed
-    source_baseline: a1fd564534a7ec991b5b7fb0c0a13e71bad3fe8a
+    # Private repository main with Jenkinsfile-peer (n8n-rental PR #15).
+    source_baseline: 570b834cb48340c02013163538f42cd42a5cfe00
+    private_pipeline: Jenkinsfile-peer
+    lightweight_checkout: false
+    scm: anonymous-read-only-gitea-http
     scope: ['service:n8n']
     patch_contract: docs/guides/jenkins-private-app-ci-contract.md
     credentials_by_stage:
-      publish: [ct106-publish-ssh]
+      publish: [n8n-api-key, ct106-publish-ssh]
       google: [google-clasp]
     enabled: false
     evidence: null
-  n8n-rental-clasp-validation:
-    node: iac-apps
-    unix_user: iac-apps
-    source: retain-inline-repair-bundle-and-test-sha
-    scope: ['service:n8n']
-    patch_contract: docs/guides/jenkins-private-app-ci-contract.md
-    secrets: []
-    enabled: false
-    evidence: null
+# n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
+# clasp deploy path that n8n-rental main no longer uses. The Jenkins job is
+# disabled on the controller and has no peer entry.
