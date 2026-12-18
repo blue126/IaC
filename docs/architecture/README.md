@@ -13,6 +13,7 @@
 - **[ansible-vault-architecture.md](./ansible-vault-architecture.md)** — Ansible Vault 密钥管理设计。
 - **[ansible-role-architecture.md](./ansible-role-architecture.md)** — Ansible Role 架构、边界与依赖。
 - **[ci-only-execution-architecture.md](./ci-only-execution-architecture.md)** — CI-only 执行架构。
+- **[openbao-secret-service.md](./openbao-secret-service.md)** — OpenBao 本地 secret 服务设计：分层信任根、static seal + vTPM 自动解封、无 root token、规范 URL 与公网 ACME 证书、AppRole 服务身份与统一取值契约、两档 RPO 与两条恢复路径、邮件告警；尚未实施。
 - **[anki-desktop-role.md](./anki-desktop-role.md)** — Anki Desktop Role 设计。
 - **[gitea-role.md](./gitea-role.md)** — Gitea Role 设计。
 
