@@ -88,6 +88,8 @@
     update_cache: yes
 
 - name: Hold Terraform at the pinned version
+  # dpkg_selections ships with ansible-core itself (lib/ansible/modules/
+  # dpkg_selections.py), so ansible.builtin is the correct FQCN.
   ansible.builtin.dpkg_selections:
     name: terraform
     selection: hold
