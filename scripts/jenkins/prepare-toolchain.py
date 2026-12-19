@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import urllib.parse
 import urllib.request
@@ -45,6 +46,10 @@ def main():
         integrity=package['integrity'];algorithm,expected=integrity.split('-',1)
         fetch(package['resolved'],artifact,base64.b64decode(expected).hex(),algorithm)
         subprocess.run(['npm','cache','add',str(artifact),'--ignore-scripts','--cache',str(destination/'npm-cache')],check=True)
+    # npm rotates its own logs during the offline install; a manifest that lists
+    # them fails the next run. Ship only the content cache.
+    for path in (destination/'npm-cache').iterdir():
+        if path.name!='_cacache':shutil.rmtree(path) if path.is_dir() else path.unlink()
     import re
     for address,version,body in re.findall(r'provider "([^"]+)" \{\s+version\s+= "([^"]+)"(.*?)\n}',lock['provider_lock_text'],re.S):
         namespace,name=address.split('/')[1:]
