@@ -1,0 +1,36 @@
+# 2026-12-19 全量 `site.yml`：下发 Jenkins key 并收敛 common 漂移（AD-9 记录）
+
+| 项 | 内容 |
+|---|---|
+| 操作者 | 仓库所有者授权，Claude Code 在 Mac 上执行 |
+| 代码 | `origin/main` 82c636c（PR #384 把 `jenkins@homelab` 加入 `common_authorized_keys`） |
+| 工具链 | worktree 自己的 `.venv`（ansible-core 2.19），Vault 密码取自主 checkout 的 `ansible/.vault_pass` |
+| 原因 | Jenkins（controller CT107）用 `jenkins@homelab` 对受管主机运行 Ansible，此前只有 gitea（119）装了这把 key，其他主机报 Permission denied。用户决定同时收敛 `common` role 的旧漂移，所以跑全量 `site.yml`，而不是只下发 key |
+| 范围 | `site.yml` 只有 `common` role（基线包、authorized_keys、`%sudo` 免密），不含 tailscale；`hosts: all:!network_appliance:!esxi_hosts`，网关不在范围内 |
+
+## 命令与结果（UTC）
+
+| 时间 | 命令（在 `ansible/` 下） | 目标 | 结果 |
+|---|---|---|---|
+| 05:15 | `site.yml --check --diff` | 全部 | 与 12-19 早先的 dry run 一致：16 台可达主机加 key（fileserver 因缺 `python3-apt` 在 check 模式失败）；9 台补基线包；7 台 `%sudo` 改免密；没有新的变更类型 |
+| 05:20 | `site.yml --limit anki --diff` | anki | rc=0，changed=3（key、htop/net-tools/sudo/vim、`%sudo` 免密） |
+| 05:21 | `site.yml --limit 'all:!anki:!pve1:!container-lab' --diff` | 其余 18 台 | rc=2：17 台成功；jenkins（CT107）在第一步 `apt update_cache` 失败，没有改动 |
+| 05:24 | `site.yml --limit jenkins --tags ssh_keys --diff` | jenkins（CT107） | rc=0，changed=1（只加 key；dry run 里 CT107 本来只有这一项变更） |
+
+实际改动：
+
+- 加 `jenkins@homelab`：anki、caddy、fileserver、homepage、immich、jenkins、jenkins-agent、mcp-gateway、netbox、openbao-testbed-bao、openbao-testbed-control、oracle-cloud-ubuntu2404、pbs、proxmox-datacenter-manager、pve0、pve2、rustdesk。gitea、n8n 原来就有。
+- 补基线包：anki、fileserver（先自动装了 `python3-apt`）、homepage、immich、netbox、openbao-testbed-bao/control、pbs、proxmox-datacenter-manager、rustdesk。
+- `%sudo ALL=(ALL:ALL) ALL` 改为 `%sudo ALL=(ALL) NOPASSWD: ALL`：homepage、immich、netbox、openbao-testbed-bao/control、proxmox-datacenter-manager、rustdesk，以及本次才装上 sudo 的 anki、pbs、fileserver。后三台用 root 登录，sudo 组没有成员。
+
+跳过：pve1、container-lab 已关机，不可达，未运行。开机后需补跑 `site.yml --limit pve1,container-lab`。
+
+## 验收
+
+- 在 CT107 上以 `jenkins` 用户、只用 `/var/lib/jenkins/.ssh/id_ed25519`（`IdentitiesOnly=yes`、`BatchMode=yes`）SSH 到上述 19 台并执行 `python3`：全部返回 pong。
+- 05:26 全量 `site.yml --check --diff` 重跑：19 台可达主机全部 `changed=0`、`failed=0`；只有 pve1、container-lab 不可达。
+
+## 遗留
+
+- CT107 的 HashiCorp apt 源签名校验失败（`NO_PUBKEY FC9CA96ACA026560`），所以在 CT107 上真实运行 `site.yml`（不带 tag）会在 `apt update_cache` 失败；check 模式不会暴露这个问题。这个源由 `roles/jenkins/tasks/bootstrap.yml` 配置，属于 `control-plane`，需要另行处理。
+- CT110 磁盘上没有这把私钥。`Jenkinsfile-peer` 在 Ansible 阶段通过 Jenkins 凭据 `ansible-deploy-ssh` 注入私钥；这个凭据是否就是 `jenkins@homelab`，本次没有核对（属于 Jenkins 配置）。
