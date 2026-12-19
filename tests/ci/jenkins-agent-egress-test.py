@@ -105,13 +105,13 @@ def matrix_problems(text):
         (deploy, "192.168.1.52", "tcp", 8006, "accept"),
         (deploy, "192.168.1.106", "tcp", 22, "accept"),
         (apps, "192.168.1.107", "tcp", 8080, "accept"),
-        (apps, "192.168.1.107", "tcp", 3000, "accept"),
-        (apps, "192.168.1.107", "tcp", 2222, "accept"),
+        (apps, "192.168.1.119", "tcp", 3000, "accept"),
+        (apps, "192.168.1.119", "tcp", 2222, "accept"),
         (apps, "192.168.1.106", "tcp", 22, "accept"),
         (apps, "192.168.1.105", "tcp", 443, "accept"),
         # Another identity's target.
-        (deploy, "192.168.1.107", "tcp", 3000, "reject"),
-        (deploy, "192.168.1.107", "tcp", 2222, "reject"),
+        (deploy, "192.168.1.119", "tcp", 3000, "reject"),
+        (deploy, "192.168.1.119", "tcp", 2222, "reject"),
         (apps, "192.168.1.50", "tcp", 8006, "reject"),
         (apps, "192.168.1.52", "tcp", 8006, "reject"),
         (deploy, "192.168.1.105", "tcp", 443, "reject"),
@@ -202,7 +202,7 @@ class EgressRulesTests(unittest.TestCase):
 
     def test_undeclared_private_target_fails(self):
         targets = defaults()["jenkins_agent_egress_targets"]
-        targets["iac-deploy"].append({"ip": "192.168.1.107", "proto": "tcp", "port": 3000})
+        targets["iac-deploy"].append({"ip": "192.168.1.119", "proto": "tcp", "port": 3000})
         self.assertTrue(matrix_problems(render(variables={"jenkins_agent_egress_targets": targets})))
         self.assertTrue(matrix_problems(render(variables={"jenkins_agent_dns_resolvers": ["192.168.1.1", "8.8.8.8"]})))
 

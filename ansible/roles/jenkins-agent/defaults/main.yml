@@ -27,8 +27,8 @@ jenkins_agent_egress_targets:
     - {ip: 192.168.1.106, proto: tcp, port: 22}
   iac-apps:
     - {ip: 192.168.1.107, proto: tcp, port: 8080}
-    - {ip: 192.168.1.107, proto: tcp, port: 3000}
-    - {ip: 192.168.1.107, proto: tcp, port: 2222}
+    - {ip: 192.168.1.119, proto: tcp, port: 3000}
+    - {ip: 192.168.1.119, proto: tcp, port: 2222}
     - {ip: 192.168.1.106, proto: tcp, port: 22}
     # n8n.willfan.me resolves to the internal reverse proxy; n8n-rental's
     # Deploy Workflows stage calls the n8n REST API through it.
