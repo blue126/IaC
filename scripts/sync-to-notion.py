@@ -30,6 +30,10 @@ _load_dotenv()
 
 NOTION_TOKEN = os.getenv("NOTION_TOKEN")
 NOTION_DATABASE_ID = os.getenv("NOTION_DATABASE_ID")
+# From 2025-09-03 on, the API moves a database's properties and rows to data
+# sources, and notion-client 2.7 dropped databases.query. Pin the older API and
+# send those requests directly, so any client version behaves the same.
+NOTION_VERSION = "2022-06-28"
 # Project root (resolved from this script's location)
 PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), '..'))
 SECRETS_FILE = os.path.join(PROJECT_ROOT, "terraform/proxmox/secrets.auto.tfvars")
@@ -375,9 +379,10 @@ def get_existing_pages():
     start_cursor = None
     
     while has_more:
-        resp = client.databases.query(
-            database_id=NOTION_DATABASE_ID,
-            start_cursor=start_cursor
+        resp = client.request(
+            path=f"databases/{NOTION_DATABASE_ID}/query",
+            method="POST",
+            body={"start_cursor": start_cursor} if start_cursor else {},
         )
         for page in resp['results']:
             try:
@@ -408,7 +413,11 @@ def ensure_columns_exist():
         if DRY_RUN:
             print(f"  [DRY RUN] Would create columns: {list(new_props.keys())}")
         else:
-            client.databases.update(database_id=NOTION_DATABASE_ID, properties=new_props)
+            client.request(
+                path=f"databases/{NOTION_DATABASE_ID}",
+                method="PATCH",
+                body={"properties": new_props},
+            )
             print("  Columns created.")
     else:
         print("  All columns already exist.")
@@ -420,7 +429,7 @@ def sync():
     if not NOTION_TOKEN or not NOTION_DATABASE_ID:
         print("Error: NOTION_TOKEN and NOTION_DATABASE_ID environment variables must be set.")
         sys.exit(1)
-    client = Client(auth=NOTION_TOKEN)
+    client = Client(auth=NOTION_TOKEN, notion_version=NOTION_VERSION)
 
     print("Loading secrets...")
     secrets = load_secrets()
