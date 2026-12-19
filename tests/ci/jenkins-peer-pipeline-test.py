@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static contract for Jenkinsfile-peer, for lock names in every Jenkinsfile,
-and for the saved-plan guard of the controller Jenkinsfile.
+and for the change range, deployment lock and saved-plan guard of the
+controller Jenkinsfile.
 
 Reads repository files only. Groovy strings and comments are masked before
 braces are matched, so shell text inside the pipeline cannot open or close a
@@ -18,6 +19,8 @@ PEER = ROOT / "Jenkinsfile-peer"
 CONTROLLER = ROOT / "Jenkinsfile"
 jobs_contract = SourceFileLoader("peer_jobs_contract", str(ROOT / "tests/ci/jenkins-agent-jobs-test.py")).load_module()
 
+# AD-1 control-plane playbooks and the AD-16 gateway backend: operator runs from the Mac.
+CONTROL_PLANE_PLAYBOOKS = {"deploy-jenkins.yml", "deploy-jenkins-agent.yml", "deploy-cloudflared.yml", "deploy-tfstate-pg.yml"}
 LOCK_ARGUMENT = re.compile(r"\s*(?:resource\s*:\s*)?(['\"])iac-global\1\s*[,)]")
 REQUIRED_OPTIONS = [
     "skipDefaultCheckout(true)",
@@ -328,6 +331,30 @@ def controller_problems(text):
     for needle in ["sh 'rm -f terraform/proxmox/tfplan'", "env.TF_PLAN_BUILD = ''"]:
         need(early is not None and (first(check_text, needle) or early) < early, f"{needle} must precede any early return")
 
+    # Change range: every change since the last success, and git errors fail the build.
+    need("./scripts/jenkins/changed-files.sh \"$CHANGE_BASE\" \"$GIT_PREVIOUS_SUCCESSFUL_COMMIT\"'" in check_text,
+         "Check Changes must list files since the last successful build and fail on a git error")
+    need("git diff" not in check_text and "HEAD~1" not in check_text, "Check Changes must not compare with the previous commit only")
+    control_plane = re.search(r"def controlPlane = \[([^\]]*)\]", check_text)
+    removal, export = first(check_text, "playbooks.removeAll(controlPlane)"), first(check_text, "env.ANSIBLE_PLAYBOOKS =")
+    need(control_plane and set(re.findall(r"'([^']+)'", control_plane.group(1))) == CONTROL_PLANE_PLAYBOOKS,
+         "the Mac-only playbooks must be the control-plane set")
+    need(removal is not None and export is not None and removal < export, "Mac-only playbooks must be removed before the deploy list is set")
+
+    # Deployment lock: one lock around every stage from plan to deploy, and only when there is something to deploy.
+    deploy = stage_body(text, masked, "Deploy")
+    deploy_text = text[deploy[0]:deploy[1]] if deploy else ""
+    head = deploy_text.split("stages {", 1)[0]
+    need("options { lock('iac-global') }" in head and "beforeOptions true" in head, "the Deploy stage must take iac-global after its when")
+    need(len(calls(text, masked, "lock")) == 1, "iac-global must be taken exactly once")
+    for name in ["Terraform Plan", "Approval - Terraform Apply", "Terraform Apply", "Refresh Inventory",
+                 "Approval - Ansible Deploy", "Ansible Deploy"]:
+        need(inside(first(text, f"stage('{name}')") or -1, deploy), f"{name} must run inside the Deploy stage")
+    for name in ["Approval - Terraform Apply", "Approval - Ansible Deploy"]:
+        span = stage_body(text, masked, name)
+        need(span and re.search(r"timeout\(time: 30, unit: 'MINUTES'\) \{\s*input message:", text[span[0]:span[1]]),
+             f"{name} must be bounded while it holds the lock")
+
     plan = stage_body(text, masked, "Terraform Plan")
     plan_text = text[plan[0]:plan[1]] if plan else ""
     order = [first(plan_text, "sh 'rm -f tfplan'"), first(plan_text, "terraform plan -out=tfplan"),
@@ -572,16 +599,30 @@ class ControllerPipelineTests(unittest.TestCase):
         self.assertRefused("env.TF_PLAN_BUILD = currentBuild.number.toString()", "env.TF_PLAN_BUILD = env.BUILD_ID_X")
 
     def test_apply_without_guard_or_digest_check_is_refused(self):
-        guard = "                script { assertPlanFromThisBuild() }\n                dir('terraform/proxmox') {"
-        self.assertRefused(guard, "                dir('terraform/proxmox') {")
+        guard = "script { assertPlanFromThisBuild() }\n                        dir('terraform/proxmox') {"
+        self.assertRefused(guard, "dir('terraform/proxmox') {")
         self.assertRefused("sha256sum --check --strict --status", "true")
-        self.assertRefused("                script { assertPlanFromThisBuild() }\n                input message:", "                input message:")
+        self.assertRefused("script { assertPlanFromThisBuild() }\n                        timeout(", "timeout(")
 
     def test_tfplan_cleanup_is_required(self):
         self.assertRefused("            sh 'rm -f terraform/proxmox/tfplan'\n            sh 'rm -f $ANSIBLE", "            sh 'rm -f $ANSIBLE")
         self.assertRefused("                sh 'rm -f terraform/proxmox/tfplan'\n                script {\n                    env.HAS", "                script {\n                    env.HAS")
         self.assertRefused("env.TF_PLAN_SHA256 = ''", "env.X = ''")
         self.assertRefused("sh 'rm -f tfplan'", "echo 'kept'")
+
+    def test_previous_commit_only_or_swallowed_git_error_is_refused(self):
+        self.assertRefused('./scripts/jenkins/changed-files.sh "$CHANGE_BASE" "$GIT_PREVIOUS_SUCCESSFUL_COMMIT"', "git diff --name-only HEAD~1 HEAD")
+        self.assertRefused('"$GIT_PREVIOUS_SUCCESSFUL_COMMIT"\'', '"$GIT_PREVIOUS_SUCCESSFUL_COMMIT" || true\'')
+
+    def test_control_plane_playbooks_are_never_offered(self):
+        self.assertRefused("playbooks.removeAll(controlPlane)", "playbooks.size()")
+        self.assertRefused("'deploy-jenkins-agent.yml', ", "")
+
+    def test_deploy_without_the_lock_or_an_approval_limit_is_refused(self):
+        self.assertRefused("            options { lock('iac-global') }\n", "")
+        self.assertRefused("                beforeOptions true\n", "")
+        self.assertRefused("timeout(time: 30, unit: 'MINUTES') {", "script {")
+        self.assertRefused("stage('Deploy')", "stage('Other')")
 
     def test_second_apply_path_is_refused(self):
         self.assertRefused("sh 'ansible-lint --version'", "sh 'terraform apply -auto-approve'")

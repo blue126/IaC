@@ -259,6 +259,16 @@ flowchart LR
 
 #### 1. Check Changes (智能变更分析)
 
+**比较范围**：从上一次成功构建的提交到当前提交，逐个提交累计（`scripts/jenkins/changed-files.sh`），不是只看最后一个提交。因此：
+
+- 一次推送多个提交，全部会被分析。
+- 审批被拒绝、超时或部署失败的改动，会在下一次构建里重新出现，直到部署成功。已经从 Mac 部署过的，直接批准即可，重跑没有变更。
+- 某个改动确实无法从 Jenkins 部署（例如目标机器关机）而挡住后续部署时，手动触发构建并把参数 `CHANGE_BASE` 设为要跳过的最后一个提交的完整 SHA。这次构建成功后，后续构建从它算起。
+
+`deploy-jenkins.yml`、`deploy-jenkins-agent.yml`、`deploy-cloudflared.yml`、`deploy-tfstate-pg.yml` 只能从 Mac 运行，匹配到时只提示，不进入审批。
+
+从 Terraform Plan 到 Ansible Deploy 的阶段在同一把锁 `iac-global` 内执行，与 n8n-rental 等部署作业互斥（AD-4）；没有内容要部署的构建不等锁。每次审批限时 30 分钟。
+
 本阶段执行三层分析：
 
 **第一层：是否需要构建？**

@@ -40,3 +40,9 @@
 - retired: ccaf1e536bba
   reason: completed
   issue: 388
+- retired: 5b36fb4b8b03
+  reason: completed
+  issue: 398
+- retired: a45b5e31dde3
+  reason: completed
+  issue: 398
