@@ -6,7 +6,7 @@
 
 ## 背景
 
-> **2026-12-19 更新**：Gitea 从 `jenkins` 主机（CT107）搬到独立 LXC `gitea`（VMID 119，`192.168.1.119`），设计见 [`2026-12-19-gitea-off-ct107.md`](../planning/2026-12-19-gitea-off-ct107.md)。`deploy-gitea.yml` 改为 `hosts: gitea`，不再装 `tailscale`；`gitea_version` 钉在现场版本 `28.2.0`。下文“背景”保留最初的设计背景。
+> **2026-12-19 更新**：Gitea 从 `jenkins` 主机（CT107）搬到独立 LXC `gitea`（VMID 119，`192.168.1.119`），设计见 [`2026-12-19-gitea-off-ct107.md`](../planning/2026-12-19-gitea-off-ct107.md)。`deploy-gitea.yml` 改为 `hosts: gitea`，不再装 `tailscale`；`gitea_version` 钉在现场版本，搬迁时为 `28.2.0`，同日升级到 `28.5.0`。下文“背景”保留最初的设计背景。
 
 `jenkins` 主机（LXC 107, `192.168.1.107`）上计划运行 Gitea，作为内网私有 Git 服务，替代手动操作。目前存在一份手动安装步骤（Phase 1-6），涵盖：二进制下载、systemd 配置、Web 初始化向导、GitHub Push Mirror、Jenkins Webhook 集成。
 
