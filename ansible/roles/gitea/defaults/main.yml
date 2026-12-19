@@ -1,7 +1,7 @@
 ---
 # Gitea binary version. Pinned to the running version: a different value
 # re-downloads the binary, so a lower one downgrades Gitea.
-gitea_version: "28.2.0"
+gitea_version: "28.5.0"
 
 # System user/group for running Gitea
 gitea_user: git

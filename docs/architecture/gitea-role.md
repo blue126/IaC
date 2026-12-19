@@ -49,7 +49,7 @@ roles/gitea/
 ### `defaults/main.yml`
 
 ```yaml
-gitea_version: "28.2.0"   # 钉在现场版本；值不同会重新下载二进制，值更低即降级
+gitea_version: "28.5.0"   # 钉在现场版本；值不同会重新下载二进制，值更低即降级
 gitea_user: git
 gitea_group: git
 gitea_work_dir: /var/lib/gitea
