@@ -3,7 +3,7 @@
 **状态**：设计草案，待用户批准。本文只是设计，合并本文不授权任何现场改动。pve0、数据中心防火墙、Jenkins controller、Gitea 的每一步写入，都按 `AGENTS.md` 单独授权。
 **日期**：2026-12-19
 **上位文档**：[`2026-12-18-iac-gitea-primary-migration.md`](2026-12-18-iac-gitea-primary-migration.md) §7 P0 第 3 步。本文沿用其中已定的 D1、D2、D9 和 Q1、Q2、Q3、Q12，不重新讨论。
-**相关设计**：Gitea 搬出 CT107（P0-0，另一份设计）。本文中 Gitea 的地址一律是变量 `gitea_address`，搬迁前取 `192.168.1.107`。
+**相关设计**：[`2026-12-19-gitea-off-ct107.md`](2026-12-19-gitea-off-ct107.md)（P0-0，#379），Gitea 搬进 LXC 119。本文中 Gitea 的地址一律是变量 `gitea_address`，默认值 `192.168.1.119`（搬迁后的新 Gitea）；验证 LXC 若早于搬迁建成，临时覆盖为 `192.168.1.107`。
 
 ## 1. 范围和已定前提
 
@@ -27,6 +27,7 @@
 | 事实 | 来源 |
 | --- | --- |
 | pve0 上已用的 VMID：100–107、109–118、9000；空闲：108、119 及以上。`192.168.1.108`、`.119`、`.120`、`.121` ping 不通 | `pvesh get /cluster/resources --type vm`、ping |
+| 复核 VMID 121（同日，Gitea 搬迁设计占用 119 之后）：`/cluster/resources` 没有 121；PBS（`192.168.1.249` 数据存储 `backup`，全部命名空间）没有 `ct/121`、`vm/121` 组；pve0 `user.cfg` 没有 `/vms/121` 授权，PBS ACL 没有含 121 的路径；`/etc/pve/jobs.cfg` 没有 121；`192.168.1.121` ping 不通，pve0 邻居表为 `INCOMPLETE`（pve0 没装 `arping`）。PBS 上有旧组 `ct/120`。仓库里唯一提到 VM121 的是已作废的 RouterOS 网关迁移规划（N100 上的业务 VM，未执行） | `pvesh`、`pvesm list pbs`、`proxmox-backup-manager acl list`、`ip neigh`、`git grep` |
 | pve0 `MemAvailable` 约 12.0 GiB（12262 MiB），无 swap | `free -m` |
 | 数据中心防火墙关闭：`pve-firewall status` 为 `disabled/running`；没有 `cluster.fw`，pve0、pve1 都没有 `host.fw` | pve0 `/etc/pve/firewall`、`/etc/pve/nodes/*/host.fw` |
 | CT107、CT110 的 `net0` 已带 `firewall=1`（`proxmox-lxc` 模块写死 `firewall = true`），但因为数据中心防火墙关闭，实际不过滤 | `/etc/pve/lxc/{107,110}.conf`、`terraform/modules/proxmox-lxc/main.tf` |
@@ -44,16 +45,17 @@
 | 项 | 取值 | 理由 |
 | --- | --- | --- |
 | 主机名 | `jenkins-pr-agent` | 与 `jenkins-agent`（CT110）并列，名字直接说明用途 |
-| VMID / IP | **119 / `192.168.1.119/24`**，网关 `192.168.1.1`，`vmbr1` | 沿用“VMID = IP 末段”；118 已被 hindsight 占用；108 留给 Gitea 搬迁设计，避免两份设计抢同一个号（待决 O1） |
+| VMID / IP | **121 / `192.168.1.121/24`**，网关 `192.168.1.1`，`vmbr1` | 沿用“VMID = IP 末段”；118 已被 hindsight 占用；119 归 Gitea 搬迁设计（#379，G1 已定）；108、120 在 PBS 上有旧组（§2、#379 §2），避开；121 已复核空闲（§2，O1） |
 | 模板 | `debian-12-standard_12.12-1`，与 CT110 相同 | `jenkins-agent` role 只认 Debian 12；Podman 4.3.1（bookworm）够用，见 V5 |
 | 规格 | `cores = 2`、`memory = 2048`、`swap = 1024`、`rootfs_size = "16G"`、`rootfs_storage = "vmdata"` | Q2 |
 | 特性 | `unprivileged = true`、`features = ["nesting=1"]` | rootless Podman 需要 nesting；不开 `keyctl`（模块不支持，见 V5 的 `keyring = false`），不开 `fuse`（内核 7.0 支持 rootless 原生 overlay） |
 | inventory | `ansible_host "jenkins_pr_agent"`，组 `["pve_lxc", "jenkins_pr_agent"]` | 新组，不进 `jenkins_agent` 组，所以 CT110 的 group_vars 不会套到它身上 |
+| 备份 | 不加入 pve0 的备份作业（本地每日作业 `686d6cc6`、T7910 引擎触发的 PBS 作业 `69f0f583`） | 容器不保存需要保留的状态：工具链、Podman 镜像库、缓存都由 Terraform + Ansible 重建（缓存由 `ci/cache-warm` 重新预热），三个连接 secret 在 IaC Vault；丢失时按 §7 第 4、5 步重建，与 §7 回滚“容器里没有任何需要保留的数据”一致 |
 | 宿主侧防火墙 | 同一文件内的 `proxmox_virtual_environment_firewall_options`、`_firewall_ipset`、`_firewall_rules`（V3） | 与容器绑定，一起建、一起删 |
 
 数据中心防火墙的开关是集群级配置，不属于这台容器，单独放在 `terraform/proxmox/cluster-firewall.tf`（V3）。两份文件都归 `control-plane`：Jenkins 的 plan 一旦触及 `module.jenkins_pr_agent`、它的防火墙资源或集群防火墙，必须 fail closed（与 CT107、CT110 的 AD-1 规则一致）。现在这条规则只写在 AD-1 里，仓库里没有找到对应的代码检查，实现时一并补上（§6）。
 
-**`peer-preflight.py` 的对应物**：CT110 首次创建前有 `scripts/jenkins/peer-preflight.py` 检查 VMID、IP 和 NetBox 没有冲突。新容器复用它，加一个目标参数（VMID 119、`192.168.1.119/24`、`jenkins-pr-agent`），不复制一份。
+**`peer-preflight.py` 的对应物**：CT110 首次创建前有 `scripts/jenkins/peer-preflight.py` 检查 VMID、IP 和 NetBox 没有冲突。新容器复用它，加一个目标参数（VMID 121、`192.168.1.121/24`、`jenkins-pr-agent`），不复制一份。
 
 ### V2 — Ansible：复用 `jenkins-agent` role，加一个 `profile` 开关
 
@@ -101,7 +103,7 @@ profile 决定的东西：
 
 Terraform 资源：`proxmox_virtual_environment_cluster_firewall`（`cluster-firewall.tf`）。
 
-**容器级选项**（`proxmox_virtual_environment_firewall_options`，VMID 119）：
+**容器级选项**（`proxmox_virtual_environment_firewall_options`，VMID 121）：
 
 | 选项 | 值 | 理由 |
 | --- | --- | --- |
@@ -117,7 +119,7 @@ Terraform 资源：`proxmox_virtual_environment_cluster_firewall`（`cluster-fir
 | 名称 | 内容 |
 | --- | --- |
 | `private` | `10.0.0.0/8`、`100.64.0.0/10`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`fc00::/7`、`fe80::/10`（与 CT110 nftables 的 `private_v4`、`private_v6` 相同） |
-| `gitea` | `var.gitea_address`（默认 `192.168.1.107`，Gitea 搬迁后改为新地址） |
+| `gitea` | `var.gitea_address`（默认 `192.168.1.119`，即搬迁后的 Gitea；早于搬迁建成时临时覆盖为 `192.168.1.107`） |
 | `admin` | `var.pr_agent_admin_sources`：运行 Ansible 的 Mac 的地址（待决 O7） |
 
 **规则**（自上而下，首条匹配生效）：
@@ -267,9 +269,9 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 
 ### 5.1 重启后规则仍在
 
-1. `pct reboot 119`（从 Mac 经 pve0，或 `pvesh`）。
+1. `pct reboot 121`（从 Mac 经 pve0，或 `pvesh`）。
 2. 容器内：`systemctl is-enabled nftables` 为 `enabled`；`nft list table inet jenkins_agent_egress` 成功且与模板渲染结果一致。
-3. 宿主：`pve-firewall status` 为 `enabled/running`；`pvesh get /nodes/pve0/lxc/119/firewall/options` 中 `enable=1`、`ipfilter=1`；`pvesh get /nodes/pve0/lxc/119/firewall/rules` 与 Terraform 声明一致。
+3. 宿主：`pve-firewall status` 为 `enabled/running`；`pvesh get /nodes/pve0/lxc/121/firewall/options` 中 `enable=1`、`ipfilter=1`；`pvesh get /nodes/pve0/lxc/121/firewall/rules` 与 Terraform 声明一致。
 4. 重新跑 5.2、5.3 的全部探针。
 5. 再对 pve0 做一次 `pve-firewall restart`，重复第 3、4 步（证明规则在 `/etc/pve` 里，不依赖运行时状态）。
 
@@ -300,7 +302,7 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 | root `ip addr add 192.168.1.250/24 dev eth0`，以该地址为源连 `192.168.1.107:8080` | 不通（`ipfilter`） |
 | 从 LAN 上非 `admin` 的主机连容器 22 | 不通 |
 
-结束后 `pct reboot 119`，回到 5.1 的检查。
+结束后 `pct reboot 121`，回到 5.1 的检查。
 
 ### 5.4 调度隔离（agent 连上后）
 
@@ -338,9 +340,9 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 | --- | --- |
 | `terraform/proxmox/jenkins-pr-agent.tf` | 新增：模块调用、防火墙选项、ipset、规则、`ansible_host`、输出 |
 | `terraform/proxmox/cluster-firewall.tf` | 新增：数据中心防火墙开启，`policy_in`/`policy_out` 为 `ACCEPT` |
-| `terraform/proxmox/variables.tf` | `gitea_address`、`pr_agent_admin_sources` |
+| `terraform/proxmox/variables.tf` | `gitea_address`（默认 `192.168.1.119`）、`pr_agent_admin_sources` |
 | Jenkins plan 的 `control-plane` 拒绝 | 补上检查：plan 触及 CT107、CT110、`jenkins_pr_agent`、集群防火墙时 fail closed（AD-1 现在只有文字） |
-| `scripts/jenkins/peer-preflight.py` | 目标参数化，支持 VMID 119 |
+| `scripts/jenkins/peer-preflight.py` | 目标参数化，支持 VMID 121 |
 | `ansible/roles/jenkins-agent/defaults/main.yml` | 新增 `jenkins_agent_profile: peer`、`jenkins_agent_public_egress`（CT110 两身份都为 `any443`）；其余不动 |
 | `ansible/roles/jenkins-agent/tasks/main.yml`、`runtime.yml` | 按 profile 分支的字面量身份断言、组与 profile 一致的断言；marker 只在 `peer`；新增 `podman.yml`（只在 `pr`） |
 | `ansible/roles/jenkins-agent/templates/jenkins-agent-egress.nft.j2` | 按身份的公网策略；`peer` 渲染结果不变 |
@@ -373,7 +375,7 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 | `docs/architecture/ci-only-execution-architecture.md` | AD-1：`control-plane` 加 `deploy-jenkins-pr-agent`、`jenkins-pr-agent` 容器和集群防火墙；AD-5：凭据放在最小容器（Multibranch 项目、`oink/proposal/`、`oink/publisher/`）；AD-10：CT110 仍只有两个身份；新增验证容器一节（两层出站、rootless Podman、残余风险）；“不得安装 Docker”只约束 CT110 |
 | `docs/architecture/cicd-architecture.md` | PR 车道的节点、Job Restrictions |
 | `docs/architecture/ansible-role-architecture.md` | `jenkins-agent` 的 `profile` 开关 |
-| `docs/planning/2026-12-18-iac-gitea-primary-migration.md` | D1：VMID 119、链接本文；D9：作业名改为 `oink/proposal/doc-proposal`、`oink/publisher/doc-publisher`；`mirror-check` 改为 `ci/mirror-check`，新增 `ci/cache-warm`；§7 P0 第 3 步指向本文 |
+| `docs/planning/2026-12-18-iac-gitea-primary-migration.md` | D1：VMID 121、链接本文；D9：作业名改为 `oink/proposal/doc-proposal`、`oink/publisher/doc-publisher`；`mirror-check` 改为 `ci/mirror-check`，新增 `ci/cache-warm`；§7 P0 第 3 步指向本文 |
 | `docs/learningnotes/` 的 Jenkins 作业与身份清单 | 加三个新身份 |
 
 ## 7. 执行顺序、验收、回滚
@@ -385,7 +387,7 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 | 1 | 本设计合并 | — |
 | 2 | 实现 PR（GitHub，此时 GitHub 仍是权威）：§6 的代码、测试、文档；所有新作业 `enabled: false` | GitHub Actions 全绿；`peer` 渲染逐字节不变的测试通过 |
 | 3 | **开启数据中心防火墙**（单独授权）。之前：在 pve0、pve1 上各保存一份 `pve-firewall compile` 输出和 `iptables-save`/`nft list ruleset`；保持一个 pve0 控制台会话（不经网络）。开启后：再导出一次，对比差异只有防火墙网桥和放行规则；从 Mac 打开 PVE 8006、SSH pve0/pve1；抽查每台运行中的客户机的服务端口照常可达 | 所有管理入口和客户机服务不受影响 |
-| 4 | `peer-preflight` 检查 VMID 119、IP、NetBox 无冲突；Terraform 只创建 `module.jenkins_pr_agent`、它的防火墙资源和 `ansible_host`（执行位置见待决 O3），AD-9 记录 | plan 只含这些资源；`pct config 119` 与声明一致 |
+| 4 | `peer-preflight` 检查 VMID 121、IP、NetBox 无冲突；Terraform 只创建 `module.jenkins_pr_agent`、它的防火墙资源和 `ansible_host`（执行位置见待决 O3），AD-9 记录 | plan 只含这些资源；`pct config 121` 与声明一致 |
 | 5 | `deploy-jenkins-pr-agent.yml`，`jenkins_agent_install_authorized: true`、`jenkins_agent_activate: false` | §5.1–5.3 全部通过 |
 | 6 | controller 改动（AD-11 流程：quiet-down、已验证备份、修改、验证、恢复）：装 Job Restrictions；JCasC 加三个节点；**所有**节点的白名单；三个连接 secret 进 Vault 并下发 | §5.4 通过；CT110 两个节点照常接作业（跑一次 n8n-rental 的只读构建或等下一次正常触发） |
 | 7 | `jenkins_agent_activate: true`，三个 agent 连上 | §5.1–5.3 在 agent 在线时重跑通过；§5.5 完成 |
@@ -403,9 +405,9 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 
 决定后写回本节。
 
-- **O1**：VMID / IP 用 119 / `192.168.1.119`，108 留给 Gitea LXC。要与 Gitea 搬迁设计对齐。
+- **O1（已对齐 #379，2026-12-19）**：Gitea 搬迁设计（#379，用户 G1 决定）已把 119 / `192.168.1.119` 给新 Gitea LXC。本文改用 121 / `192.168.1.121`，空闲情况已复核（§2）；`gitea_address` 默认值相应改为 `192.168.1.119`。
 - **O2**：开启数据中心防火墙是集群级改动（pve0、pve1 共享 `/etc/pve`）。按 V3 的写法（`policy_in`/`policy_out` 为 `ACCEPT`，不写集群规则），对其他主机和客户机零影响。是否接受这一前提？
-- **O3**：新容器的 Terraform 在哪里执行。`AGENTS.md` 说 `terraform/proxmox` 只在 Jenkins controller 上运行（state 在 CT107），AD-1 又说触及 CT107/CT110 的改动从 Mac 运行、Jenkins 拒绝。CT110 首次创建时是在 controller 上做的范围受限的 apply（AD-7）。建议照 CT110 的先例：operator 在 controller 上做只含新资源的 apply，按 AD-9 记录。
+- **O3**：新容器的 Terraform 在哪里执行。`AGENTS.md` 说 `terraform/proxmox` 只在 Jenkins controller 上运行（state 在 CT107），AD-1 又说触及 CT107/CT110 的改动从 Mac 运行、Jenkins 拒绝。CT110 首次创建时是在 controller 上做的范围受限的 apply（AD-7）。建议照 CT110 的先例：operator 在 controller 上做只含新资源的 apply，按 AD-9 记录。与 Gitea 搬迁设计（#379）的做法不同，原因是归属不同：Gitea LXC 不在 AD-1 的 `control-plane` 里，由普通的 Jenkins controller 流水线 plan 和 apply；本容器归 `control-plane`，Jenkins 触及它的 plan 必须 fail closed，按 AD-1 由 operator 从 Mac 发起、不经流水线，所以不能照搬 #379。state 仍在 CT107、守卫拒绝别处的 plan，这一点决定了上面的建议是 operator 在 controller 上做受限 apply，而不是在 Mac 上直接跑。
 - **O4**：`iac-validate` 的 subuid 段 32768 个够不够；不够就要改 pve0 的 `/etc/subuid` 和容器的原始 `lxc.idmap`（只能 `root@pam`）。
 - **O5**：Claude Code CLI 用 OAuth token 时，除 `api.anthropic.com` 外还连不连别的主机；Anthropic 地址段以官方文档为准。§5.5 实测。
 - **O6**：为了把凭据放在最小的容器里，D9 的两个 oink 作业改名为 `oink/proposal/doc-proposal`、`oink/publisher/doc-publisher`，`mirror-check` 归到 `ci/`。是否接受这个改名？
