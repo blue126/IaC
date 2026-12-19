@@ -33,4 +33,7 @@
 ## 遗留
 
 - CT107 的 HashiCorp apt 源签名校验失败（`NO_PUBKEY FC9CA96ACA026560`），所以在 CT107 上真实运行 `site.yml`（不带 tag）会在 `apt update_cache` 失败；check 模式不会暴露这个问题。这个源由 `roles/jenkins/tasks/bootstrap.yml` 配置，属于 `control-plane`，需要另行处理。
-- CT110 磁盘上没有这把私钥。`Jenkinsfile-peer` 在 Ansible 阶段通过 Jenkins 凭据 `ansible-deploy-ssh` 注入私钥；这个凭据是否就是 `jenkins@homelab`，本次没有核对（属于 Jenkins 配置）。
+
+## 补充核对：CT110 用的凭据
+
+CT110 磁盘上没有这把私钥。`Jenkinsfile-peer` 在 Ansible 阶段通过 Jenkins 全局凭据 `ansible-deploy-ssh` 注入私钥（`sshUserPrivateKey`，只用 `keyFileVariable`）。在 CT107 上用 `master.key` 解出这个凭据，在 `/dev/shm` 临时目录里只算公钥指纹，随即删除：凭据类型为 `BasicSSHUserPrivateKey`（DirectEntry，用户名字段为 `root`，Ansible 不使用），指纹 `SHA256:pgAWCRe3BXDYIMpt+VWa+sBLVQ5BAxy5U029FU5ryt8 jenkins@homelab`，与 CT107 的 `/var/lib/jenkins/.ssh/id_ed25519` 相同。所以 CT110 的 Ansible 用的就是本次下发的那把 key。
