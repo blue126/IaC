@@ -16,6 +16,7 @@
 - **[employee-workspace-agent-onboarding.md](./employee-workspace-agent-onboarding.md)** — 员工本机 Agent 执行 bootstrap 的独立仓库设计草案。
 - **[inventory-and-document-sync-via-cicd.md](./inventory-and-document-sync-via-cicd.md)** — 变更驱动的文档自动同步提案。
 - **[2026-12-18-iac-gitea-primary-migration.md](./2026-12-18-iac-gitea-primary-migration.md)** — IaC 主仓库迁到 Gitea、GitHub 改为只读镜像、PR 验证与审查迁到 Jenkins 独立验证 LXC 的迁移设计，含 DR、切换与回滚；待批准。
+- **[2026-12-19-gitea-off-ct107.md](./2026-12-19-gitea-off-ct107.md)** — Gitea 搬出 CT107、迁入独立 LXC（VMID 119）的搬迁设计（迁移设计 P0-0），含数据迁移、地址切换、备份与 AD-11 影响；待批准。
 
 ## 待部署验收
 
