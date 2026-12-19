@@ -1,22 +1,23 @@
 ---
 - name: Deploy Gitea
-  hosts: jenkins
+  hosts: gitea
   gather_facts: true
   become: true
   roles:
     - common  # F5: consistent with all other deploy playbooks
-    - tailscale
     - gitea
 
-# F11: Role defaults are not available in a separate play.
-#      Port values are hardcoded here (matching role defaults) to avoid
-#      undefined variable errors. Update if gitea_http_port/gitea_ssh_port
-#      are overridden in inventory.
+# F11: Role defaults are not visible in a separate play, so this play
+#      loads the role defaults file to read the expected gitea_version.
+#      Play vars_files outrank inventory vars: change gitea_version in the
+#      role defaults, not in inventory. Ports stay hardcoded (3000/2222).
 - name: Verify Gitea Deployment
-  hosts: jenkins
+  hosts: gitea
   gather_facts: false
   become: true
   tags: [verify]
+  vars_files:
+    - ../roles/gitea/defaults/main.yml
   tasks:
     - name: Wait for Gitea web port
       ansible.builtin.wait_for:
@@ -27,6 +28,20 @@
       ansible.builtin.uri:
         url: "http://localhost:3000"
         status_code: [200, 301, 302]
+
+    - name: Read Gitea version from the API
+      ansible.builtin.uri:
+        url: "http://localhost:3000/api/v1/version"
+        return_content: true
+      register: gitea_api_version
+      # Read-only GET; uri does not support check mode and the assert needs the result
+      check_mode: false
+
+    - name: Assert Gitea runs the pinned version
+      ansible.builtin.assert:
+        that: gitea_api_version.json.version == gitea_version
+        success_msg: "✅ Gitea version is {{ gitea_version }}"
+        fail_msg: "❌ Gitea reports {{ gitea_api_version.json.version | default('unknown') }}, expected {{ gitea_version }}"
 
     - name: Check Gitea service status
       ansible.builtin.systemd:
@@ -45,6 +60,7 @@
           - "======================================="
           - "✅ Gitea Deployment Successful"
           - "======================================="
+          - "Version: {{ gitea_version }}"
           - "Web UI: http://{{ ansible_host }}:3000"
           - "SSH:    git@{{ ansible_host }}:2222"
           - "======================================="
