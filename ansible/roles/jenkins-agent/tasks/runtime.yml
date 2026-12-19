@@ -102,6 +102,7 @@
   no_log: true
 
 - name: Read provisioned peer Unix IDs
+  check_mode: false
   ansible.builtin.command: "id -u {{ item.name }}"
   loop: "{{ jenkins_agent_instances }}"
   register: jenkins_agent_provisioned_ids

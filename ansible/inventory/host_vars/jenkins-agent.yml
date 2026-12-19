@@ -5,4 +5,5 @@ jenkins_agent_deploy_secret: "{{ vault_jenkins_agent_deploy_secret }}"
 jenkins_agent_apps_secret: "{{ vault_jenkins_agent_apps_secret }}"
 # Explicit bootstrap authorization is required before installing the offline kit.
 jenkins_agent_install_authorized: false
-jenkins_agent_activate: false
+# CT110 is live: both agents stay connected, and Verify checks them as active.
+jenkins_agent_activate: true
