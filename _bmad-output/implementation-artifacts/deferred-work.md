@@ -37,3 +37,6 @@
 - source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
   summary: If the Jenkins controller ever gains accounts other than the owner, restrict the Replay permission to administrators, because Replay can edit the script and remove the in-script restart/replay apply guard.
   evidence: PR #385 guards against accidental restart/replay applies only from inside the pipeline script; the Jenkins controller is single-user today, so no change is needed now.
+- retired: ccaf1e536bba
+  reason: completed
+  issue: 388
