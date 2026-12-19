@@ -9,3 +9,39 @@ after = []
 hitl = false
 risk = "medium"
 refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "CT110 去掉 runner，peer 流水线改为标准 agent 流程"
+description = "去掉 CT110 上的 root runner 链，Jenkinsfile-peer 按标准 agent 流程直接在 agent 上跑（锁、标记、两次 input），job 清单去掉 HCP 凭据，拆开耦合测试。只改仓库，job 保持禁用。"
+verify = "Linux CI 上 repo-validation 和 Jenkins 契约测试全部通过；新增测试覆盖流水线结构、标记、锁名、local backend 失败关闭和 job 清单。"
+covers = ["R1", "R4"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "CT110 出站只拦内网，toolchain 按 BOM 钉版本，从 Mac 安全更新"
+description = "per-user nftables 只拦内网，标记目录权限加固，agent 更新改为从 Mac 先排空再更新，流水线插件和 CT110 工具按 BOM 钉版本。只改仓库。"
+verify = "Linux CI 上 repo-validation 通过，nft -c 和规则契约测试、标记目录、更新门禁、BOM 钉版本都有测试。"
+covers = ["R1", "R2"]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "定义 Gitea LXC 119，deploy-gitea 改为针对它"
+description = "新建 terraform/proxmox/gitea.tf（VMID 119、192.168.1.119、组 gitea）和 host_vars/gitea.yml，role 钉 gitea_version 28.2.0，deploy-gitea.yml 改 hosts: gitea、去掉 tailscale、verify 加版本检查；同一个提交。只改仓库。"
+verify = "terraform validate、deploy-gitea.yml 语法检查和 repo-validation 通过；deploy-gitea.yml 两个 play 都是 hosts: gitea，gitea_version 为 28.2.0。"
+covers = ["R11"]
+after = []
+hitl = false
+risk = "medium"
+refine = true

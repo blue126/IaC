@@ -1,5 +1,5 @@
 # Jenkins CI/CD Agent
-# Peer LXC for isolated plan and deploy executor identities
+# Peer LXC for the iac-deploy and iac-apps standard Jenkins agent identities
 
 module "jenkins_agent" {
   source = "../modules/proxmox-lxc"

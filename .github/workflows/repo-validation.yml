@@ -40,7 +40,7 @@ jobs:
         if: steps.classify.outputs.terraform_applicable == 'true'
         uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
-          terraform_version: 1.14.9
+          terraform_version: 1.16.0
           terraform_wrapper: false
 
       # Unconditional: the contract tests and the documentation checks always
@@ -94,6 +94,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends tmux openssh-server wireguard-tools nftables
+
+      # nft -c checks the rendered CT110 egress rules (tests/ci/jenkins-agent-egress-test.py).
+      - name: Install nftables for the egress rules check
+        if: steps.classify.outputs.ansible_applicable == 'true' || steps.classify.outputs.python_applicable == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nftables
 
       - name: Build pinned toolchain
         if: steps.classify.outputs.test_suites != ''

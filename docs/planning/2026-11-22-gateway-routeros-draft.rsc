@@ -1,4 +1,5 @@
 # RouterOS CHR gateway configuration - DRAFT, not applied anywhere.
+# RETIRED (2026-12): the gateway stays on OpenWrt; this draft is kept as history only.
 # Companion to docs/planning/2026-11-17-gateway-routeros-migration.md
 #
 # Status: written from the 2026-11-17/22 read-only inventory. Verify every

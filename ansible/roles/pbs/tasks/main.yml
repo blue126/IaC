@@ -27,3 +27,10 @@
   args:
     apply:
       tags: [pbs_datastore]
+
+- ansible.builtin.include_tasks: smartd.yml
+  tags: [smartd]
+  args:
+    apply:
+      tags: [smartd]
+  when: pbs_smartd_enabled | bool

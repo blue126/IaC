@@ -1,16 +1,12 @@
 ---
 - name: Install Debian runtime prerequisites after authorization
   ansible.builtin.apt:
-    name: [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv]
+    # The second line is the Debian runtime the Temurin JRE package depends on.
+    name:
+      [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv,
+       java-common, libasound2, libfontconfig1, libfreetype6, libx11-6, libxext6, libxi6, libxrender1, libxtst6]
     state: present
     update_cache: false
-
-- name: Validate all peer TLS materials before writing secrets
-  ansible.builtin.command:
-    argv: [/usr/bin/python3, '-c', "{{ lookup('file', role_path + '/../../../scripts/jenkins/validate-materials.py') | replace('from control import Refused', 'class Refused(ValueError): pass') }}"]
-    stdin: "{{ {'kind': 'agent', 'clients': jenkins_agent_client_certificates, 'roots': jenkins_agent_root_certificates} | to_json }}"
-  changed_when: false
-  no_log: true
 
 - name: Create root-owned toolchain staging directory
   ansible.builtin.file:
@@ -27,8 +23,8 @@
     owner: root
     group: root
     mode: "0555"
-  loop: [control.py, toolchain.py, job-runner.py, job-network.py, runner-client.py, transaction.py, isolation-probe.py, job-entry.py, collect-handoff-evidence.py]
-  notify: Queue Jenkins agent maintenance
+  loop: [control.py, toolchain.py]
+  notify: Restart Jenkins agents
 
 - name: Copy complete toolchain lock
   ansible.builtin.copy:
@@ -37,7 +33,7 @@
     owner: root
     group: root
     mode: "0444"
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
 - name: Copy authoritative toolchain BOM
   ansible.builtin.copy:
@@ -46,7 +42,7 @@
     owner: root
     group: root
     mode: "0444"
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
 - name: Validate and install the complete offline toolchain
   ansible.builtin.command:
@@ -63,7 +59,7 @@
   register: jenkins_agent_toolchain_install
   delegate_to: "{{ inventory_hostname }}"
   changed_when: "jenkins_agent_toolchain_install.stdout_lines | last == 'installed'"
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
 - name: Create Jenkins agent groups
   ansible.builtin.group:
@@ -83,11 +79,17 @@
     group: root
     mode: "0755"
 
+- name: Create shared Jenkins agent marker group
+  ansible.builtin.group:
+    name: "{{ jenkins_agent_marker_group }}"
+    system: true
+    state: present
+
 - name: Create Jenkins agent accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
-    groups: ""
+    groups: "{{ jenkins_agent_marker_group }}"
     append: false
     home: "{{ jenkins_agent_base_dir }}/{{ item.name }}"
     shell: /bin/bash
@@ -100,6 +102,7 @@
   no_log: true
 
 - name: Read provisioned peer Unix IDs
+  check_mode: false
   ansible.builtin.command: "id -u {{ item.name }}"
   loop: "{{ jenkins_agent_instances }}"
   register: jenkins_agent_provisioned_ids
@@ -111,6 +114,59 @@
     that:
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | min > 0
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 2
+
+- name: Read the peer DNS resolver configuration
+  ansible.builtin.slurp:
+    src: /etc/resolv.conf
+  register: jenkins_agent_resolv_conf
+
+- name: Require every configured nameserver to be a declared egress resolver
+  ansible.builtin.assert:
+    that:
+      - jenkins_agent_nameservers | length > 0
+      - jenkins_agent_nameservers | difference(jenkins_agent_dns_resolvers) | length == 0
+    fail_msg: >-
+      /etc/resolv.conf names {{ jenkins_agent_nameservers }}; only
+      {{ jenkins_agent_dns_resolvers }} are allowed through the egress rules.
+  vars:
+    jenkins_agent_nameservers: >-
+      {{ jenkins_agent_resolv_conf.content | b64decode
+         | regex_findall('^\s*nameserver\s+(\S+)', multiline=True) }}
+
+- name: Create nftables include directory
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy per-identity egress rules
+  ansible.builtin.template:
+    src: jenkins-agent-egress.nft.j2
+    dest: /etc/nftables.d/jenkins-agent-egress.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  register: jenkins_agent_egress_rules
+
+- name: Include drop-in rules from the boot-time nftables configuration
+  ansible.builtin.lineinfile:
+    path: /etc/nftables.conf
+    line: include "/etc/nftables.d/*.nft"
+    create: false
+
+- name: Enable nftables at boot
+  ansible.builtin.systemd:
+    name: nftables
+    enabled: true
+
+# A task, not a handler, and on every run: an interrupted earlier run must
+# not leave old rules live. Loading replaces only this table.
+- name: Load egress rules before any agent starts or restarts
+  ansible.builtin.command: nft -f /etc/nftables.d/jenkins-agent-egress.nft
+  changed_when: jenkins_agent_egress_rules is changed
 
 - name: Create Jenkins agent installation directory
   ansible.builtin.file:
@@ -128,7 +184,7 @@
     owner: root
     group: root
     mode: "0555"
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
 - name: Create private Jenkins agent directories
   ansible.builtin.file:
@@ -179,7 +235,7 @@
   loop_control:
     label: "{{ item.name }}"
   no_log: true
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
 - name: Deploy Jenkins agent systemd service template
   ansible.builtin.template:
@@ -188,95 +244,24 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Queue Jenkins agent maintenance
+  notify: Restart Jenkins agents
 
-- name: Deploy per-identity admission TLS material
-  ansible.builtin.copy:
-    content: "{{ item.0[item.1.field] }}"
-    dest: "{{ jenkins_agent_config_dir }}/{{ item.0.name }}/{{ item.1.filename }}"
-    owner: root
-    group: "{{ item.0.name }}"
-    mode: "0440"
-  loop: "{{ jenkins_agent_client_certificates | product(jenkins_agent_certificate_files) | list }}"
-  vars:
-    jenkins_agent_certificate_files:
-      - field: ca
-        filename: controller-ca.pem
-      - field: certificate
-        filename: admission.crt
-      - field: key
-        filename: admission.key
-  no_log: true
-  notify: Queue Jenkins agent maintenance
-
-- name: Create root admission transport identity directory
+- name: Create Jenkins agent marker directory
   ansible.builtin.file:
-    path: /etc/jenkins-agent/control
+    path: "{{ jenkins_agent_marker_dir }}"
     state: directory
     owner: root
-    group: root
-    mode: "0700"
+    group: "{{ jenkins_agent_marker_group }}"
+    mode: "0750"
 
-- name: Deploy root-only admission transport identity
-  ansible.builtin.copy:
-    content: "{{ item.value }}"
-    dest: "/etc/jenkins-agent/control/{{ item.filename }}"
-    owner: root
-    group: root
-    mode: "0600"
-  loop: "{{ jenkins_agent_root_certificates }}"
+- name: Create per-identity Jenkins agent marker directories
+  ansible.builtin.file:
+    path: "{{ jenkins_agent_marker_dir }}/{{ item.name }}"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ jenkins_agent_marker_group }}"
+    mode: "0750"
+  loop: "{{ jenkins_agent_instances }}"
+  loop_control:
+    label: "{{ item.name }}"
   no_log: true
-  notify: Queue Jenkins agent maintenance
-
-- name: Validate versioned public key identifiers
-  ansible.builtin.assert:
-    that:
-      - item.id is match('^[a-zA-Z0-9-]{1,64}$')
-  loop: "{{ jenkins_agent_public_keys }}"
-
-- name: Deploy versioned root-owned public verification keys
-  ansible.builtin.copy:
-    content: "{{ item.value }}"
-    dest: "/opt/jenkins-agent/control/{{ item.id }}.pub"
-    owner: root
-    group: root
-    mode: "0444"
-  loop: "{{ jenkins_agent_public_keys }}"
-  notify: Queue Jenkins agent maintenance
-
-- name: Deploy root-owned runner and public wrapper trust policies
-  ansible.builtin.copy:
-    content: "{{ item.value | to_nice_json }}"
-    dest: "{{ item.path }}"
-    owner: root
-    group: root
-    mode: "{{ item.mode }}"
-  loop:
-    - path: /etc/jenkins-agent/runner.json
-      value: "{{ jenkins_agent_runner_config }}"
-      mode: "0600"
-    - path: /opt/jenkins-agent/control/trust.json
-      value: "{{ jenkins_agent_wrapper_trust }}"
-      mode: "0444"
-  no_log: true
-  notify: Queue Jenkins agent maintenance
-
-- name: Require populated runtime policies before activation
-  ansible.builtin.assert:
-    that:
-      - jenkins_agent_runner_config | length > 0
-      - jenkins_agent_wrapper_trust | length > 0
-      - jenkins_agent_client_certificates | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
-      - jenkins_agent_root_certificates | length > 0
-      - jenkins_agent_public_keys | length > 0
-  when: jenkins_agent_activate | bool
-
-- name: Deploy root runner units
-  ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "/etc/systemd/system/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [jenkins-job-runner.service, jenkins-job-runner.socket, jenkins-control.slice]
-  notify: Queue Jenkins agent maintenance

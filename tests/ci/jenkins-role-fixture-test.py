@@ -21,7 +21,6 @@ from jinja2 import Environment
 ROOT=Path(__file__).resolve().parents[2]
 SCRIPTS=ROOT/'scripts/jenkins'
 sys.path.insert(0,str(SCRIPTS))
-transaction=SourceFileLoader('role_transaction_fixture',str(SCRIPTS/'transaction.py')).load_module()
 
 
 class RoleTests(unittest.TestCase):
@@ -41,36 +40,9 @@ class RoleTests(unittest.TestCase):
     def play(self,tasks,variables=None,handlers=None):
         path=self.base/'play.yml';path.write_text(yaml.safe_dump([{'name':'Synthetic role boundary fixture','hosts':'localhost','gather_facts':False,'vars':variables or {},'tasks':tasks,'handlers':handlers or []}]))
         return subprocess.run(['ansible-playbook','-i','localhost,','-c','local',str(path)],env=self.env,text=True,capture_output=True)
-    def test_transaction_preapproval_lint_resolves_roles_with_isolated_config(self):
-        job=self.base/'job';workspace=job/'workspace';root=workspace/'terraform/proxmox'
-        root.mkdir(parents=True)
-        for name in ['home','tmp','report','control','secrets']:(job/name).mkdir()
-        ansible=workspace/'ansible';(ansible/'playbooks').mkdir(parents=True)
-        (ansible/'roles/common/tasks').mkdir(parents=True)
-        (ansible/'roles/common/tasks/main.yml').write_text('---\n- name: Check synthetic fixture\n  ansible.builtin.debug:\n    msg: synthetic\n')
-        (ansible/'playbooks/deploy-fixture.yml').write_text('---\n- name: Validate synthetic fixture\n  hosts: all\n  gather_facts: false\n  roles: [common]\n')
-        (ansible/'ansible.cfg').write_text('[defaults]\nvault_password_file=/must-not-load-fixture-password\n')
-        payload={'profile':'deploy','sha':'a'*40,'build':1,'nonce':'fixture_nonce_1234567890','job':'fixture','scope':['root:proxmox'],
-                 'changes':[{'path':'ansible/roles/fixture/tasks/main.yml','deleted':False}]}
-        scope={'hosts':{},'playbooks':['deploy-fixture.yml'],'variables_source':'fixture'}
-        trust=self.base/'trust.json';trust.write_text(json.dumps({'keys':{},'ansible_scopes':{'fixture':scope}}))
-        (job/'control/lease.json').write_text('{}')
-        real_run=transaction.run;lint_calls=[]
-        class LintComplete(Exception):pass
-        def run(argv,cwd,allowed=(0,),env=None):
-            if argv[0]=='ansible-lint':
-                lint_calls.append(argv)
-                return real_run(argv,cwd,allowed=allowed,env=env)
-            if argv[0].endswith('/refresh-terraform-state.sh'):raise LintComplete()
-            value={'terraform_version':'1.14.4'} if argv[:2]==['terraform','version'] else {}
-            return types.SimpleNamespace(returncode=0,stdout=json.dumps(value))
-        with patch.object(transaction,'JOB',job),patch.object(transaction,'TRUST',trust),patch.object(transaction,'verify',return_value=payload),patch.object(transaction,'run',side_effect=run),patch.object(sys,'argv',['transaction',payload['sha'],'1',payload['nonce']]),patch.dict(os.environ):
-            with self.assertRaises(LintComplete):transaction.main()
-        self.assertEqual(len(lint_calls),1)
-
     def test_actual_verify_shell_and_boundary_script_reject_each_forbidden_group(self):
         identity=self.bin/'id';identity.write_text('#!/bin/bash\nif [[ "$1" == -u ]]; then [[ "$#" == 1 ]] && echo 0 || echo 1001; else [[ "${2:-iac-deploy}" == "$MALICIOUS_TARGET" ]] && echo "$MALICIOUS_TARGET $MALICIOUS_GROUP" || echo "${2:-iac-deploy}"; fi\n');identity.chmod(0o755)
-        for name,body in [('stat','echo 700'),('systemctl','[[ "$*" == *MemoryMax* ]] && echo 268435456 || echo yes'),('runuser','exit 1')]:
+        for name,body in [('stat','echo 700'),('systemctl','[[ "$*" == *MemoryMax* ]] && echo 1610612736 || echo yes'),('runuser','exit 1')]:
             path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
         script=(ROOT/'ansible/tests/jenkins-agent/verify-boundaries.sh').read_text()
         for user in ['iac-deploy','iac-apps']:
@@ -99,13 +71,19 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
 ''')
         users=['iac-deploy','iac-apps']
         files={path:{'exists':True,'isreg':True,'pw_name':'root','gr_name':'root','mode':mode} for path,mode in [
-            ('/etc/systemd/system/jenkins-agent@.service','0644'),('/etc/systemd/system/jenkins-job-runner.service','0644'),
-            ('/etc/systemd/system/jenkins-job-runner.socket','0644'),('/opt/jenkins-agent/agent.jar','0555')]}
-        files['/run/jenkins-agent-remoting-ready']={'exists':False}
+            ('/etc/systemd/system/jenkins-agent@.service','0644'),('/opt/jenkins-agent/agent.jar','0555')]}
+        files['/var/lib/jenkins-agent-markers']={'exists':True,'isdir':True,'pw_name':'root','gr_name':'jenkins-agent-markers','mode':'0750'}
+        for user in users:files['/var/lib/jenkins-agent-markers/'+user]={'exists':True,'isdir':True,'pw_name':user,'gr_name':'jenkins-agent-markers','mode':'0750'}
+        # nft and runuser are replaced on PATH: the table query reads the
+        # fixture, and a probe connects only to the declared targets of its
+        # identity; in the target-down case 192.168.1.119:3000 is unreachable.
+        for name,body in [('nft','[[ "$*" == "list table inet jenkins_agent_egress" ]] && [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" != *no-egress-table* ]]'),
+                          ('runuser','echo "$*" >> "$JENKINS_VERIFY_LOG"; [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *open-egress* ]] && exit 0\n'
+                           '[[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *target-down* && "$*" == */192.168.1.119/3000 ]] && exit 1\n'
+                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.119/3000|"iac-apps "*/192.168.1.105/443) exit 0;; *) exit 1;; esac')]:
+            path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
         staged={name:{'LoadState':'loaded','ActiveState':'inactive','SubState':'dead','MainPID':'0','User':user}
                 for user in users for name in ['jenkins-agent@'+user]}
-        staged.update({name:{'LoadState':'loaded','ActiveState':'inactive','SubState':'dead','MainPID':'0'}
-                       for name in ['jenkins-job-runner.service','jenkins-job-runner.socket']})
         active=copy.deepcopy(staged)
         for user in users:active['jenkins-agent@'+user].update(ActiveState='active',SubState='running',MainPID='1001')
         cases=[('staged',False,staged,files,True),('active',True,active,files,True)]
@@ -114,38 +92,61 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         cases.append(('staged-before-daemon-reload',False,unloaded,files,True))
         cases.append(('staged-running-agent',False,active,files,False))
         cases.append(('active-stopped-agent',True,staged,files,False))
-        listening=copy.deepcopy(staged);listening['jenkins-job-runner.socket'].update(ActiveState='active',SubState='listening')
-        cases.append(('staged-listening-admission',False,listening,files,False))
-        ready=copy.deepcopy(files);ready['/run/jenkins-agent-remoting-ready']={'exists':True}
-        cases.append(('staged-remoting-ready',False,staged,ready,False))
+        for user in users:
+            unmarked=copy.deepcopy(files);unmarked['/var/lib/jenkins-agent-markers/'+user]={'exists':False}
+            cases.append(('missing-marker-'+user,True,active,unmarked,False))
         missing=copy.deepcopy(files);missing['/opt/jenkins-agent/agent.jar']={'exists':False}
         cases.append(('staged-missing-runtime',False,staged,missing,False))
+        readable=copy.deepcopy(files);readable['/var/lib/jenkins-agent-markers']['mode']='0755'
+        cases.append(('world-readable-markers',True,active,readable,False))
+        shared=copy.deepcopy(files);shared['/var/lib/jenkins-agent-markers/iac-apps']['gr_name']='iac-apps'
+        cases.append(('marker-group-not-shared',True,active,shared,False))
+        cases.append(('no-egress-table',False,staged,files,False))
+        cases.append(('open-egress',True,active,files,False))
+        cases.append(('target-down',True,active,files,False))
         for name,activated,services,installation,success in cases:
-            fixture.write_text(json.dumps({'services':services,'files':installation}));log.write_text('')
+            fixture.write_text(json.dumps({'services':services,'files':installation,'case':name}));log.write_text('')
             result=self.play(tasks,{'jenkins_agent_activate':activated})
             with self.subTest(case=name):
                 self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
                 # The replacement module accepts only `name`; a state/enabled
                 # request would fail rather than starting any real service.
                 self.assertTrue(log.read_text().splitlines())
-                if activated:self.assertNotIn('jenkins-job-runner.socket',log.read_text().splitlines())
 
-    def test_role_rescue_stops_both_agents_and_persists_both_fences(self):
-        tasks=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
-        marker=copy.deepcopy(next(task for task in tasks if task['name']=='Mark agent configuration as incomplete during staging'))
-        marker['copy'].update(dest=str(self.base/'agent-update-incomplete'),owner=pwd.getpwuid(os.getuid()).pw_name,group=grp.getgrgid(os.getgid()).gr_name)
-        block=copy.deepcopy(next(task for task in tasks if task['name']=='Stage the peer runtime with a persistent failure fence'))
-        runtime=self.base/'runtime.yml';runtime.write_text('- name: Inject staging failure\n  fail:\n    msg: Synthetic staging failure\n')
-        block['block'][0]['include_tasks']=str(runtime)
-        block['block'][1]['file']['path']=str(self.base/'agent-update-incomplete')
-        log=self.base/'systemctl.log';systemctl=self.bin/'systemctl';systemctl.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> '+str(log)+'\n');systemctl.chmod(0o755)
-        block['rescue'][0]['command']['argv'][0]=str(systemctl)
-        block['rescue'][1]['copy'].update(dest=str(self.base/'quarantine.json'),owner=pwd.getpwuid(os.getuid()).pw_name,group=grp.getgrgid(os.getgid()).gr_name)
-        result=self.play([marker,block]);self.assertNotEqual(result.returncode,0,result.stdout)
-        self.assertEqual((self.base/'agent-update-incomplete').read_text(),'staging\n')
-        self.assertIn('agent configuration failed',json.loads((self.base/'quarantine.json').read_text())['reason'])
-        self.assertEqual(log.read_text().split(),['stop','jenkins-agent@iac-deploy.service','jenkins-agent@iac-apps.service'])
-    def test_actual_tls_preflight_templates_accept_valid_and_reject_bad_material(self):
+    def test_actual_update_gate_refuses_unconfirmed_or_busy_agents_and_passes_first_install(self):
+        # The deploy play's real pre_tasks, with unit, marker, account and
+        # process queries answered from a synthetic fixture.
+        tasks=self.tasks('ansible/playbooks/deploy-jenkins-agent.yml')[0]['pre_tasks']
+        library=self.base/'library';library.mkdir();self.env['ANSIBLE_LIBRARY']=str(library)
+        fixture=self.base/'gate.json';self.env['JENKINS_GATE_FIXTURE']=str(fixture)
+        shared='''import json, os
+from ansible.module_utils.basic import AnsibleModule
+with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(source)
+'''
+        (library/'systemd.py').write_text(shared+"module=AnsibleModule(argument_spec={'name':{'type':'str','required':True}})\nmodule.exit_json(changed=False,status=fixture['units'][module.params['name']])\n")
+        (library/'stat.py').write_text(shared+"module=AnsibleModule(argument_spec={'path':{'type':'str','required':True}})\nmodule.exit_json(changed=False,stat={'exists':module.params['path'] in fixture['markers']})\n")
+        (library/'getent.py').write_text(shared+"module=AnsibleModule(argument_spec={'database':{'type':'str','required':True}})\nmodule.exit_json(changed=False,ansible_facts={'getent_passwd':fixture['passwd']})\n")
+        pgrep=self.bin/'pgrep'
+        pgrep.write_text('#!/bin/bash\nprocesses="$(python3 -c \'import json,os,sys;print(" ".join(map(str,json.load(open(os.environ["JENKINS_GATE_FIXTURE"]))["processes"].get(sys.argv[1],[]))))\' "$2")"\n[[ -n "$processes" ]] || exit 1\ntr " " "\\n" <<<"$processes"\n')
+        pgrep.chmod(0o755)
+        absent={'LoadState':'not-found'}
+        def active(pid):return {'LoadState':'loaded','ActiveState':'active','MainPID':str(pid)}
+        installed={'jenkins-agent@iac-deploy':active(11),'jenkins-agent@iac-apps':active(12)}
+        accounts={'iac-deploy':['x','1001'],'iac-apps':['x','1002']}
+        idle={'1001':[11],'1002':[12]}
+        cases=[
+            ('update-without-confirmation',installed,[],accounts,idle,{},False),
+            ('confirmed-update',installed,[],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},True),
+            ('busy-agent-process',installed,[],accounts,{'1001':[11,99],'1002':[12]},{'jenkins_agent_maintenance_confirmed':True},False),
+            ('busy-agent-marker',installed,['/var/lib/jenkins-agent-markers/iac-apps/in-progress'],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},False),
+            ('first-install',{'jenkins-agent@iac-deploy':absent,'jenkins-agent@iac-apps':absent},[],{},{},{},True),
+        ]
+        for name,units,markers,passwd,processes,variables,success in cases:
+            fixture.write_text(json.dumps({'units':units,'markers':markers,'passwd':passwd,'processes':processes}))
+            result=self.play(tasks,variables)
+            with self.subTest(case=name):self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
+
+    def test_actual_tls_preflight_accepts_valid_gateway_and_rejects_bad_material(self):
         ca_key=self.base/'ca.key';ca=self.base/'ca.crt'
         subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-keyout',str(ca_key),'-out',str(ca),'-subj','/CN=SyntheticCA','-addext','basicConstraints=critical,CA:TRUE'],check=True,capture_output=True)
         def certificate(name,purpose):
@@ -154,23 +155,11 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
             subprocess.run(['openssl','req','-new','-newkey','ed25519','-nodes','-keyout',str(key),'-out',str(request),'-subj','/CN='+name],check=True,capture_output=True)
             subprocess.run(['openssl','x509','-req','-in',str(request),'-CA',str(ca),'-CAkey',str(ca_key),'-CAcreateserial','-days','1','-out',str(cert),'-extfile',str(extension)],check=True,capture_output=True)
             return {'ca':ca.read_text(),'certificate':cert.read_text(),'key':key.read_text()}
-        value=certificate('iac-peer-remoting','clientAuth');root_value=certificate('iac-peer-root','clientAuth')
+        # A client-only certificate stands in for wrong gateway material.
+        value=certificate('synthetic-client','clientAuth')
         server_value=certificate('controller','serverAuth')
-        clients=[{'name':name,**value} for name in ['iac-deploy','iac-apps']]
-        roots=[{'filename':name,'value':content} for name,content in [('controller-ca.pem',root_value['ca']),('admission.crt',root_value['certificate']),('admission.key',root_value['key'])]]
-        tasks=self.tasks('ansible/roles/jenkins-agent/tasks/runtime.yml');task=next(item for item in tasks if item['name']=='Validate all peer TLS materials before writing secrets')
-        environment=Environment();environment.globals['lookup']=lambda kind,path:Path(path).read_text()
-        script=environment.from_string(task['command']['argv'][2]).render(role_path=str(ROOT/'ansible/roles/jenkins-agent'))
-        for changed,expected in [(None,0),('empty',1),('name',1),('path',1),('wrong-key',1),('root-as-remoting',1),('extra-path',1)]:
-            data={'kind':'agent','clients':copy.deepcopy(clients),'roots':copy.deepcopy(roots)}
-            if changed=='empty':data['clients'][0]['certificate']=''
-            if changed=='name':data['clients'][0]['name']='other'
-            if changed=='path':data['roots'][0]['filename']='../escape'
-            if changed=='wrong-key':data['clients'][0]['key']=value['certificate']
-            if changed=='root-as-remoting':data['clients'][0].update(root_value)
-            if changed=='extra-path':data['roots'].append({'filename':'../escape','value':ca.read_text()})
-            result=subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True)
-            with self.subTest(changed=changed):self.assertEqual(result.returncode==0,expected==0,result.stderr)
+        # Same rendering the controller-side roles use for validate-materials.py.
+        script=(SCRIPTS/'validate-materials.py').read_text().replace('from control import Refused','class Refused(ValueError): pass')
         policies=[{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/ca.pem','ca':'/fixture/ca.pem'}]
         bindings=[{'path':path,'value':content} for path,content in [('/fixture/server.crt',server_value['certificate']),('/fixture/server.key',server_value['key']),('/fixture/ca.pem',server_value['ca'])]]
         data={'kind':'gateway','policies':policies,'bindings':bindings}
@@ -217,33 +206,23 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
 
     def test_activation_and_existing_runtime_reconciliation_use_real_role_conditions(self):
         source=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
-        inspect=copy.deepcopy(next(x for x in source if x['name']=='Inspect runner before staging to distinguish first activation'))
-        guard=copy.deepcopy(next(x for x in source if x['name']=='Refuse staging over an active runtime without activation authorization'))
-        block=copy.deepcopy(next(x['block'] for x in source if x['name']=='Stage the peer runtime with a persistent failure fence'))
+        include=copy.deepcopy(next(x for x in source if x['name']=='Apply the complete peer runtime configuration'))
+        start=copy.deepcopy(next(x for x in source if x['name']=='Enable and start Jenkins agent services'))
         handler=copy.deepcopy(self.tasks('ansible/roles/jenkins-agent/handlers/main.yml')[0])
-        pending=self.base/'agent-update-pending';incomplete=self.base/'agent-update-incomplete';log=self.base/'systemd.log';state=self.base/'states.json'
-        systemctl=self.bin/'systemctl'
-        systemctl.write_text('#!/usr/bin/env python3\nimport json,sys\ns=json.load(open('+repr(str(state))+'))\nsys.exit(s.get(sys.argv[-1],0))\n');systemctl.chmod(0o755)
-        inspect['command']['argv'][0]=str(systemctl)
-        runtime=self.base/'runtime.yml'
-        block[0]['include_tasks']=str(runtime);block[1]['file']['path']=str(incomplete)
+        log=self.base/'systemd.log';runtime=self.base/'runtime.yml'
+        include['include_tasks']=str(runtime)
         library=self.base/'library';library.mkdir();self.env['ANSIBLE_LIBRARY']=str(library)
-        (library/'systemd.py').write_text("from ansible.module_utils.basic import AnsibleModule\nm=AnsibleModule(argument_spec={'name':{'type':'str'},'state':{'type':'str'},'enabled':{'type':'bool'},'daemon_reload':{'type':'bool'}})\nwith open("+repr(str(log))+",'a') as f:f.write(m.params['name']+'\\n')\nm.exit_json(changed=True)\n")
-        user=pwd.getpwuid(os.getuid()).pw_name;group=grp.getgrgid(os.getgid()).gr_name
-        for task in [*block,handler]:
-            if 'copy' in task:task['copy'].update(dest=str(pending),owner=user,group=group)
-            if task.get('name')=='Inspect remoting services for asynchronous reconciliation':task['command']['argv'][0]=str(systemctl)
+        (library/'systemd.py').write_text("from ansible.module_utils.basic import AnsibleModule\nm=AnsibleModule(argument_spec={'name':{'type':'str'},'state':{'type':'str'},'enabled':{'type':'bool'},'daemon_reload':{'type':'bool'}})\nwith open("+repr(str(log))+",'a') as f:f.write(m.params['name']+' '+m.params['state']+'\\n')\nm.exit_json(changed=True)\n")
         names=['iac-deploy','iac-apps']
-        for activated,runner_rc,agent_rc,changed,ok,expect_pending,starts in [(False,3,3,True,True,False,0),(True,3,3,True,True,False,4),(True,0,0,True,True,True,0),(True,0,3,False,True,True,0),(False,0,0,True,False,False,0)]:
-            pending.unlink(missing_ok=True);log.write_text('');incomplete.write_text('staging')
-            state.write_text(json.dumps({'jenkins-job-runner.service':runner_rc,**{'jenkins-agent@'+name+'.service':agent_rc for name in names}}))
-            runtime.write_text(yaml.safe_dump([{'name':'Synthetic runtime change','debug':{'msg':'fixture'},'changed_when':changed,'notify':'Queue Jenkins agent maintenance'}]))
-            result=self.play([inspect,guard,{'name':'Run extracted staging path','block':block}],{'jenkins_agent_activate':activated,'jenkins_agent_instances':[{'name':name} for name in names]},[handler])
-            with self.subTest(activated=activated,runner_rc=runner_rc,changed=changed):
-                self.assertEqual(result.returncode==0,ok,result.stdout+result.stderr)
-                self.assertEqual(pending.exists(),expect_pending,result.stdout)
-                self.assertEqual(len(log.read_text().splitlines()),starts,result.stdout)
-                if not ok:self.assertTrue(incomplete.exists())
+        started=['jenkins-agent@'+name+' started' for name in names];restarted=['jenkins-agent@'+name+' restarted' for name in names]
+        for activated,changed,expected in [(False,True,[]),(False,False,[]),(True,False,started),(True,True,started+restarted)]:
+            log.write_text('')
+            runtime.write_text(yaml.safe_dump([{'name':'Synthetic runtime change','debug':{'msg':'fixture'},'changed_when':changed,'notify':'Restart Jenkins agents'}]))
+            result=self.play([include,start],{'jenkins_agent_activate':activated,'jenkins_agent_instances':[{'name':name} for name in names]},[handler])
+            with self.subTest(activated=activated,changed=changed):
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                # A staged run never starts or restarts a remoting service.
+                self.assertEqual(log.read_text().splitlines(),expected,result.stdout)
 
     def test_converged_controller_rerun_skips_consumed_gate_but_changed_bytes_refuse(self):
         # Copy the real role tasks/templates, replacing only filesystem roots,

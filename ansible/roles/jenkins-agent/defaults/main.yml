@@ -15,8 +15,23 @@ jenkins_agent_instances:
     secret: "{{ jenkins_agent_deploy_secret }}"
   - name: iac-apps
     secret: "{{ jenkins_agent_apps_secret }}"
-jenkins_agent_runner_config: {}
-jenkins_agent_wrapper_trust: {}
-jenkins_agent_client_certificates: []
-jenkins_agent_root_certificates: []
-jenkins_agent_public_keys: []
+jenkins_agent_marker_dir: /var/lib/jenkins-agent-markers
+jenkins_agent_marker_group: jenkins-agent-markers
+# Private destinations each identity may reach (AD-10). Every other private
+# range is refused; public TCP 443 and DNS to the resolvers below stay open.
+jenkins_agent_egress_targets:
+  iac-deploy:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: 192.168.1.50, proto: tcp, port: 8006}
+    - {ip: 192.168.1.52, proto: tcp, port: 8006}
+    - {ip: 192.168.1.106, proto: tcp, port: 22}
+  iac-apps:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: 192.168.1.119, proto: tcp, port: 3000}
+    - {ip: 192.168.1.119, proto: tcp, port: 2222}
+    - {ip: 192.168.1.106, proto: tcp, port: 22}
+    # n8n.willfan.me resolves to the internal reverse proxy; n8n-rental's
+    # Deploy Workflows stage calls the n8n REST API through it.
+    - {ip: 192.168.1.105, proto: tcp, port: 443}
+jenkins_agent_dns_resolvers:
+  - 192.168.1.1

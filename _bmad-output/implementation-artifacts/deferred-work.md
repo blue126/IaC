@@ -10,3 +10,33 @@
 - source_spec: `_bmad-output/initiative-ci-only-execution/plan-t7910-engine-iac.md`
   summary: Make `do_power_off()` in `homeassistant/scripts/t7910_engine.py` stop treating a socket state of `unavailable`/`unknown` as off, so a transient integration outage cannot end the cycle with the host still powered and a "socket off" status.
   evidence: PR #323 Claude review (non-blocking); the code path finishes the cycle without requesting switch_turn_off. Pre-existing engine behavior, kept verbatim by this PR.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: The git plugin on CT107 is 5.10.1 while ci/toolchain-bom.yml plugin_upgrade.lock pins 5.8.1; reconcile the controller BOM in the controller story.
+  evidence: read-only ssh to CT107 on 2026-12-16 (MANIFEST Plugin-Version of /var/lib/jenkins/plugins/git.jpi) versus ci/toolchain-bom.yml plugin_upgrade.lock entry for git.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Decide whether CT110 egress must also refuse LAN hosts reached on global IPv6 addresses or via hairpin NAT on TCP 443, which the private-range sets do not cover.
+  evidence: Review of story 3; unverified (maybe-false): depends on whether the LAN has a global IPv6 prefix or hairpin NAT. If yes, both identities can reach LAN services on 443.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Before enabling the Terraform stage on CT110, declare SSH egress for `iac-deploy` to the Proxmox node addresses the bpg provider's `ssh {}` blocks use.
+  evidence: terraform/proxmox/provider.tf has ssh blocks (username root) for every proxmox provider; the story 3 egress list only declares 8006, so disk-import style operations would be refused.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Before CT110 runs Terraform, declare egress for `iac-deploy` to the pg state backend on TCP 5432, by its stable internal DNS name and LAN-only.
+  evidence: Architecture session 2026-12-17 (AD-16 draft, not yet committed) chose the official pg backend for terraform/proxmox and terraform/oci; the story 3 egress list has no 5432 target.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
+  summary: Reconcile ci/toolchain-bom.yml plugin_upgrade.lock with the plugins upgraded on CT107 for Lockable Resources (caffeine-api, credentials, matrix-project, junit, checks-api, echarts-api, jackson3-api, prism-api; new jackson-annotations2-api, woodstox-core-api), so the guarded upgrade playbook does not downgrade them.
+  evidence: Lockable Resources 1582 install on 2026-12-17; Jenkins refused to load it until these minimum versions were present. Backups of the replaced .jpi files are in /root/plugin-backup-20261217 on CT107.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-gitea-lxc-and-deploy-retarget-plan.md`
+  summary: Decide whether the Gitea LXC (and other LAN-only LXCs such as CT107 and CT110) should stay in `pve_lxc`, which `ansible/inventory/groups.yml` nests under `tailscale`, so `install-tailscale.yml` would enrol it in the tailnet.
+  evidence: Review of story 4; `terraform/proxmox/gitea.tf` uses groups `pve_lxc`, `gitea` like `jenkins-agent.tf`. The design keeps Gitea LAN-only and unprivileged LXCs lack `/dev/net/tun`; only the `tailscale` role in `deploy-gitea.yml` was removed. Pre-existing pattern, not introduced here.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: Make the controller `Jenkinsfile` Check Changes stage diff against `GIT_PREVIOUS_SUCCESSFUL_COMMIT` (falling back to `HEAD~1` when unset) instead of `HEAD~1..HEAD`, so a push of several commits classifies every Terraform/playbook change and a failed build's playbooks are re-selected by the next build.
+  evidence: IaC-Homelab-Pipeline only classifies the last commit of a push; Replay/Restart/Rebuild all check out the latest main, so #268's `deploy-gitea.yml` (Ansible exit 4) could not be re-run from Jenkins and was run from the Mac. Keep the change small: `Jenkinsfile-peer` is planned to replace this pipeline.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: Decide whether the controller `Jenkinsfile` should hold `lock('iac-global')` like `Jenkinsfile-peer`, which is the "lock exclusion with IaC deploys" evidence `ci/agent-jobs.yml` still owes for n8n-rental.
+  evidence: The repository `Jenkinsfile` has neither `lock('iac-global')` nor `disableResume()`; only `Jenkinsfile-peer` does. Cost: an approval wait inside the lock would block n8n-rental for up to the 30-minute build timeout. `disableResume` adds little after the #385 guard.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: If the Jenkins controller ever gains accounts other than the owner, restrict the Replay permission to administrators, because Replay can edit the script and remove the in-script restart/replay apply guard.
+  evidence: PR #385 guards against accidental restart/replay applies only from inside the pipeline script; the Jenkins controller is single-user today, so no change is needed now.
+- retired: ccaf1e536bba
+  reason: completed
+  issue: 388

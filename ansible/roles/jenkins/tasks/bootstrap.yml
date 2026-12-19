@@ -71,6 +71,9 @@
     url: https://apt.releases.hashicorp.com/gpg
     dest: /usr/share/keyrings/hashicorp-archive-keyring.asc
     mode: '0644'
+    # Re-download on every run: HashiCorp rotates its signing key, and a stale
+    # keyring makes every later apt update on the controller fail.
+    force: true
 
 - name: Add HashiCorp apt repository
   ansible.builtin.apt_repository:
@@ -78,11 +81,18 @@
     state: present
     filename: hashicorp
 
-- name: Install Terraform
+- name: Install the pinned Terraform version
   ansible.builtin.apt:
-    name: terraform
+    name: "terraform={{ jenkins_terraform_package_version }}"
     state: present
     update_cache: yes
+
+- name: Hold Terraform at the pinned version
+  # dpkg_selections ships with ansible-core itself (lib/ansible/modules/
+  # dpkg_selections.py), so ansible.builtin is the correct FQCN.
+  ansible.builtin.dpkg_selections:
+    name: terraform
+    selection: hold
 
 - name: Verify Terraform installation
   check_mode: false

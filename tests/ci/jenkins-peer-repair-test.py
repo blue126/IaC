@@ -2,7 +2,6 @@
 """Execute repaired trust boundaries using only synthetic files and services."""
 import concurrent.futures
 import copy
-import errno
 import io
 import json
 import os
@@ -24,8 +23,8 @@ sys.path.insert(0,str(ROOT/'scripts/jenkins'))
 import control
 
 def load(name):return SourceFileLoader('repair_'+name.replace('-','_'),str(ROOT/'scripts/jenkins'/name)+'.py').load_module()
-runner=load('job-runner');admission=load('controller-admission');transaction=load('transaction')
-maintenance=load('controller-maintenance');watchdog=load('watchdog');probe=load('isolation-probe');entry=load('job-entry');materials=load('validate-materials')
+admission=load('controller-admission')
+maintenance=load('controller-maintenance');watchdog=load('watchdog');materials=load('validate-materials')
 
 
 class Fixture(unittest.TestCase):
@@ -36,8 +35,7 @@ class Fixture(unittest.TestCase):
         subprocess.run(['openssl','pkey','-in',str(self.key),'-pubout','-out',str(self.public)],check=True,capture_output=True)
         original=control.private_file
         self.install(control,'private_file',lambda path,owner=0:original(path,owner=os.getuid()))
-        for module in [admission,maintenance,entry]:self.install(module,'private_file',lambda path,owner=0:original(path,owner=os.getuid()))
-        self.install(runner,'REMOTING_READY',self.base/'runner-remoting-ready')
+        for module in [admission,maintenance]:self.install(module,'private_file',lambda path,owner=0:original(path,owner=os.getuid()))
         self.install(watchdog,'REMOTING_READY',self.base/'watchdog-remoting-ready')
         self.keys={'current':str(self.public)}
     def install(self,obj,name,value):
@@ -46,57 +44,7 @@ class Fixture(unittest.TestCase):
         now=int(time.time());return control.sign({'purpose':purpose,'nonce':'synthetic_nonce_123456789','issued_at':now,'expires_at':now+120,**values},'current',self.key)
 
 
-class RunnerTests(Fixture):
-    def execute_fixture(self,notion_error=None,complete_error=None):
-        service=runner.Runner(self.base,{'keys':self.keys,'profiles':{},'evidence_key_id':'current','evidence_signing_key':str(self.key)})
-        payload={'nonce':'lifecycle_fixture_123456','build':1,'sha':'a'*40,'scope':[],'credential_versions':{},'job':'fixture','profile_sha256':'b'*64}
-        archive=self.base/'source.tar'
-        with tarfile.open(archive,'w') as target:
-            item=tarfile.TarInfo('fixture.txt');item.size=7;target.addfile(item,io.BytesIO(b'fixture'))
-        payload['bundle_sha256']=control.sha_file(archive)
-        profile={'name':'deploy','user':'iac-deploy','scope':[],'timeout':60,'executable':'/opt/jenkins-agent/control/job-entry.py'}
-        executable=self.base/'entry.py';executable.write_text('# synthetic entry');executable.chmod(0o500)
-        actual_chmod=os.chmod
-        def chmod(path,mode,**kwargs):
-            if not str(path).startswith('/run/jenkins-control-canary-'):actual_chmod(path,mode,**kwargs)
-        calls=[];events=iter([{'phase':'isolation-verified'},{'phase':'notion-sync'},{'phase':'verified'},{'phase':'verified'}]);ticks=[0]
-        def transport(operation,data,stream=None):
-            if operation=='bundle':stream.write_bytes(archive.read_bytes())
-            elif operation=='secrets':
-                if notion_error:raise notion_error
-                return {}
-            elif operation=='complete':
-                self.assertTrue((self.base/('result-'+payload['nonce']+'.json')).exists())
-                if complete_error:raise complete_error
-            return {}
-        def command(argv):
-            calls.append(argv)
-            if argv[:2]==['systemctl','show']:
-                if 'MainPID' in argv:return '123'
-                ticks[0]+=1
-                return 'SubState='+('exited' if ticks[0]>=3 else 'running')+'\nExecMainStatus=0\nResult=success'
-            return ''
-        with patch.object(runner,'validate_admission',return_value=(payload,profile)),patch.object(runner,'private_file',return_value=executable),patch.object(runner.os,'chown'),patch.object(runner.os,'chmod',side_effect=chmod),patch.object(runner.os,'readlink',return_value='synthetic-namespace'),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_gid=os.getgid())),patch.object(runner.shutil,'disk_usage',return_value=types.SimpleNamespace(free=10*1024**3)),patch.object(runner.socket,'socket') as sockets,patch.object(runner,'command',side_effect=command),patch.object(service,'controller',side_effect=transport),patch.object(service,'start_network',return_value='/run/netns/synthetic'),patch.object(service,'prepare_proc_probe',side_effect=lambda record,_:record.update(remoting_pid=123,remoting_canary='/synthetic/canary')),patch.object(service,'refresh_lease'),patch.object(service,'release_initial_secrets'),patch.object(service,'cleanup'),patch.object(service.cancelled,'wait',return_value=False),patch.object(runner,'read_job_report',side_effect=lambda *args:next(events)):
-            sockets.return_value.getsockname.return_value=('127.0.0.1',12345)
-            result=service.execute({},os.getuid())
-        unit=next(argv for argv in calls if argv[0]=='systemd-run')
-        self.assertIn('PrivateUsers=yes',unit)
-        directory=self.base/('job-'+payload['nonce'])
-        self.assertIn('user',json.loads((directory/'control/isolation.json').read_text())['host_namespaces'])
-        return result,directory
-
-    def test_execute_persists_success_before_failed_completion_notification(self):
-        result,_=self.execute_fixture(complete_error=OSError('synthetic controller unavailable'))
-        self.assertEqual(result['status'],'completed');self.assertEqual(result['exit_code'],0)
-        self.assertTrue(control.verify(result['evidence'],self.keys,'job-run-evidence')['isolation_verified'])
-
-    def test_optional_notion_transport_failure_preserves_deploy_but_binding_mismatch_refuses(self):
-        result,directory=self.execute_fixture(notion_error=OSError('synthetic unavailable'))
-        self.assertEqual(result['status'],'completed')
-        self.assertEqual(json.loads((directory/'control/notion-ready.json').read_text()),{'ready':False})
-        with FixtureContext(self):
-            with self.assertRaisesRegex(control.Refused,'version changed'):self.execute_fixture(notion_error=control.Refused('version changed'))
-
+class ControlTests(Fixture):
     def test_bounded_job_report_rejects_fifo_links_owner_size_and_types(self):
         path=self.base/'report'
         os.mkfifo(path)
@@ -114,100 +62,6 @@ class RunnerTests(Fixture):
         path.write_text('{"phase":"starting"}')
         with self.assertRaises(control.Refused):control.read_job_report(path,os.getuid()+1)
         self.assertEqual(control.read_job_report(path,os.getuid()),{'phase':'starting'})
-    def test_reservation_persists_before_status_and_allows_only_one_start(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}})
-        payload={'nonce':'reserved_nonce_123456789','build':1,'sha':'a'*40,'scope':[],'credential_versions':{}}
-        profile={'name':'deploy'}
-        with patch.object(runner,'validate_admission',return_value=(payload,profile)):
-            def start(_):
-                try:return service.reserve({},os.getuid())
-                except control.Refused:return None
-            with concurrent.futures.ThreadPoolExecutor(2) as workers:results=list(workers.map(start,range(2)))
-        self.assertEqual(sum(result is not None for result in results),1)
-        self.assertTrue((self.base/('run-'+payload['nonce']+'.json')).exists())
-        self.assertEqual(service.status(payload['nonce'],os.getuid()),{'phase':'starting'})
-    def test_cleanup_skips_stop_only_for_proved_not_found(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}})
-        nonce='absent_unit_nonce_123456'
-        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(self.base/('job-'+nonce)),'profile':'deploy'}
-        for state in ['not-found','unknown','']:
-            calls=[]
-            with patch.object(runner,'command',side_effect=lambda argv:calls.append(argv) or state),patch.object(runner.subprocess,'run'):
-                if state=='not-found':service.cleanup(record)
-                else:
-                    with self.assertRaises(control.Refused):service.cleanup(record)
-            self.assertFalse(any(argv[:2]==['systemctl','stop'] for argv in calls))
-    def test_slow_local_request_does_not_block_status(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}})
-        nonce='slow_request_nonce_123456'
-        control.atomic_json(self.base/('used-'+nonce+'.json'),{'uid':os.getuid()})
-        listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);listener.bind(str(self.base/'socket'));listener.listen(16)
-        real_socket=socket.socket
-        def sockets(*args,**kwargs):return listener if kwargs.get('fileno')==3 else real_socket(*args,**kwargs)
-        with patch.object(runner.socket,'socket',side_effect=sockets),patch.dict(os.environ,{'LISTEN_FDS':'1','LISTEN_PID':str(os.getpid())},clear=True),patch.object(service,'reconcile'),patch.object(service,'resume_agents'),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())):
-            thread=threading.Thread(target=runner.serve,args=(service,));thread.start()
-            slow=real_socket(socket.AF_UNIX,socket.SOCK_STREAM);slow.connect(str(self.base/'socket'));slow.sendall(b'{')
-            fast=real_socket(socket.AF_UNIX,socket.SOCK_STREAM);fast.settimeout(1);fast.connect(str(self.base/'socket'))
-            start=time.monotonic();fast.sendall(control.canonical({'operation':'status','nonce':nonce})+b'\n')
-            self.assertEqual(json.loads(fast.recv(1024)),{'phase':'starting'});self.assertLess(time.monotonic()-start,.8)
-            fast.close();slow.close();service.stopping.set();thread.join(2)
-            self.assertFalse(thread.is_alive())
-        listener.close()
-    def test_selector_tolerates_stale_events_and_transient_accept_errors(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}});listener=unittest.mock.MagicMock();listener.accept.side_effect=[BlockingIOError(),ConnectionAbortedError()]
-        stale=object();rounds=[0]
-        selector=unittest.mock.MagicMock()
-        def select(timeout):
-            rounds[0]+=1
-            if rounds[0]>2:service.stopping.set();return []
-            return [(types.SimpleNamespace(fileobj=listener),1),(types.SimpleNamespace(fileobj=stale),1)]
-        selector.select.side_effect=select
-        with patch.object(service,'reconcile'),patch.object(service,'resume_agents'),patch.object(runner.socket,'socket',return_value=listener),patch.object(runner.selectors,'DefaultSelector',return_value=selector),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())),patch.dict(os.environ,{'LISTEN_FDS':'1','LISTEN_PID':str(os.getpid())},clear=True):runner.serve(service)
-        self.assertEqual(listener.accept.call_count,2)
-
-    def test_non_owner_approval_is_rejected_before_consuming_rpc_capacity(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}});service.active={'uid':os.getuid()+1,'nonce':'active_nonce_12345678'}
-        listener=unittest.mock.MagicMock();connection=unittest.mock.MagicMock();listener.accept.return_value=(connection,None)
-        connection.getsockopt.return_value=__import__('struct').pack('3i',os.getpid(),os.getuid(),os.getgid())
-        connection.recv.return_value=control.canonical({'operation':'approval','nonce':'active_nonce_12345678','stage':'terraform','digest':'a'*64})+b'\n'
-        rounds=[0];selector=unittest.mock.MagicMock()
-        def select(timeout):
-            rounds[0]+=1
-            if rounds[0]==1:return [(types.SimpleNamespace(fileobj=listener),1)]
-            if rounds[0]==2:return [(types.SimpleNamespace(fileobj=connection),1)]
-            service.active=None;service.stopping.set();return []
-        selector.select.side_effect=select
-        with patch.object(service,'reconcile'),patch.object(service,'resume_agents'),patch.object(runner.socket,'socket',return_value=listener),patch.object(runner.selectors,'DefaultSelector',return_value=selector),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())),patch.object(runner,'ThreadPoolExecutor') as workers,patch.dict(os.environ,{'LISTEN_FDS':'1','LISTEN_PID':str(os.getpid())},clear=True):
-            runner.serve(service);workers.return_value.__enter__.return_value.submit.assert_not_called()
-        self.assertEqual(json.loads(connection.sendall.call_args.args[0]),{'status':'refused'})
-
-    def test_remoting_resume_requires_no_persistent_fence(self):
-        service=runner.Runner(self.base,{'keys':{},'profiles':{}})
-        with patch.object(runner,'command') as call:
-            for fence in ['quarantine.json','maintenance.json','agent-update-incomplete','agent-update-pending']:
-                (self.base/fence).touch();service.resume_agents();(self.base/fence).unlink()
-            call.assert_not_called();self.assertFalse(runner.REMOTING_READY.exists())
-            service.resume_agents();self.assertEqual(call.call_count,2);self.assertTrue(runner.REMOTING_READY.exists())
-            (self.base/'maintenance.json').touch();service.resume_agents();self.assertFalse(runner.REMOTING_READY.exists())
-
-    def test_cleanup_removes_only_this_runs_same_uid_probe_canary(self):
-        service=runner.Runner(self.base,{'profiles':{},'keys':{}})
-        nonce='cleanup_proc_nonce_123456789';directory=self.base/('job-'+nonce);directory.mkdir()
-        homes=self.base/'homes';home=homes/'iac-deploy';home.mkdir(parents=True)
-        canary=home/('.proc-boundary-'+nonce);canary.write_text('synthetic-remoting-boundary:'+nonce)
-        sibling=home/'keep-remoting-state';sibling.write_text('preserve')
-        record={'nonce':nonce,'unit':'iac-job-'+nonce+'.service','directory':str(directory),'profile':'deploy','unix_user':'iac-deploy','uid':os.getuid(),'remoting_canary':str(canary)}
-        original=Path
-        def paths(value,*parts):return homes if str(value)=='/var/lib/jenkins-agent' else original(value,*parts)
-        with patch.object(runner,'Path',side_effect=paths),patch.object(runner,'command',return_value='not-found'),patch.object(runner.subprocess,'run'):
-            service.cleanup(record)
-        self.assertFalse(canary.exists());self.assertFalse(directory.exists());self.assertEqual(sibling.read_text(),'preserve')
-        os.mkfifo(canary)
-        started=time.monotonic()
-        with patch.object(runner,'Path',side_effect=paths),patch.object(runner,'command',return_value='not-found'),patch.object(runner.subprocess,'run'):
-            with self.assertRaises(control.Refused):service.cleanup(record)
-        self.assertLess(time.monotonic()-started,.5)
-
 
 
 class AdmissionTests(Fixture):
@@ -225,16 +79,11 @@ class AdmissionTests(Fixture):
     def test_execution_timeout_is_consistent_and_refuses_non_integer_or_over_budget(self):
         profile={'name':'deploy','user':'iac-deploy','enabled':True,'uid':os.getuid(),'scope':[],'secrets':{}}
         policy={'registry':str(self.base/'registry'),'signing_key':str(self.key),'input_digest_key':str(self.key),'jenkins_api_credentials':str(self.key),'keys':self.keys,'profiles':{'fixture':profile}}
-        payload={'job':'fixture','uid':os.getuid(),'unix_user':'iac-deploy','profile':'deploy','scope':[],'sha':'a'*40}
         for timeout in [0,3601,True,'60',None]:
             profile['timeout']=timeout
             with self.subTest(timeout=timeout):
                 with self.assertRaises(control.Refused):admission.Admission(policy)
-                with patch.object(runner,'verify',return_value=payload),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())):
-                    with self.assertRaises(control.Refused):runner.validate_admission({}, {'keys':{},'profiles':{'fixture':profile}},os.getuid())
         profile['timeout']=3600;admission.Admission(policy)
-        with patch.object(runner,'verify',return_value=payload),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())):
-            self.assertEqual(runner.validate_admission({}, {'keys':{},'profiles':{'fixture':profile}},os.getuid())[1]['timeout'],3600)
 
     def test_total_request_read_deadline_closes_stalled_reader_and_releases_slot(self):
         import ssl
@@ -447,136 +296,6 @@ class RetiredProfileTests(Fixture):
         control.atomic_json(self.base/('a'*48+'.json'),{'admission':{'payload':payload},'approvals':{},'deadline':int(time.time())+600,'terminal':False})
         with self.assertRaisesRegex(control.Refused,'unknown execution profile'):
             service.request('approval',{'nonce':'a'*48,'stage':'terraform','digest':'a'*64},True)
-    def test_runner_refuses_unknown_job_and_plan_profile(self):
-        payload={'job':'fixture','uid':os.getuid(),'unix_user':'iac-deploy','profile':'plan','scope':[],'sha':'a'*40}
-        for job,profiles in [('fixture',{'fixture':self.deploy(name='plan')}),('fixture',{}),('Retired-Plan-Job',{'fixture':self.deploy()})]:
-            candidate=dict(payload,job=job)
-            with self.subTest(job=job,profiles=list(profiles)):
-                with patch.object(runner,'verify',return_value=candidate),patch.object(runner.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())):
-                    with self.assertRaises(control.Refused):runner.validate_admission({},{'keys':{},'profiles':profiles},os.getuid())
-    def test_entry_refuses_plan_profile_before_isolation_probe_or_secrets(self):
-        job=self.base/'job';(job/'control').mkdir(parents=True);(job/'report').mkdir()
-        payload={'sha':'a'*40,'build':1,'nonce':'synthetic_nonce_123456789','profile':'plan','application_inputs':{}}
-        control.atomic_json(job/'control/admission.json',self.sign('job-admission',**payload))
-        control.atomic_json(job/'control/lease.json',self.sign('job-lease',**payload))
-        trust=self.base/'trust.json';control.atomic_json(trust,{'keys':self.keys,'application_wrappers':{}})
-        real_path=Path
-        def paths(value):
-            path=real_path(value)
-            if str(path).startswith('/job'):return job/str(path).removeprefix('/job/')
-            if str(path)=='/opt/jenkins-agent/control/trust.json':return trust
-            return path
-        probe_stub=types.SimpleNamespace(check=unittest.mock.Mock(return_value={'fixture':True}))
-        with patch.object(entry,'Path',side_effect=paths),patch.object(entry,'SourceFileLoader',return_value=types.SimpleNamespace(load_module=lambda:probe_stub)),patch.object(entry.os,'execv') as execute,patch.object(sys,'argv',['entry','a'*40,'1',payload['nonce']]):
-            with self.assertRaisesRegex(control.Refused,'unknown execution profile'):entry.main()
-        probe_stub.check.assert_not_called();execute.assert_not_called()
-        self.assertFalse((job/'report/status.json').exists())
-
-
-class TransactionTests(Fixture):
-    def setup_transaction(self):
-        workspace=self.base/'workspace';root=workspace/'terraform/proxmox';root.mkdir(parents=True)
-        (workspace/'ansible/playbooks').mkdir(parents=True);(workspace/'ansible/playbooks/deploy-n8n.yml').touch()
-        (self.base/'home').mkdir();(self.base/'tmp').mkdir();(self.base/'report').mkdir();(self.base/'control').mkdir();(self.base/'secrets').mkdir()
-        (root/'.terraform.lock.hcl').write_text('fixture lock')
-        scope={'hosts':{'n8n':'192.0.2.106'},'playbooks':['deploy-n8n.yml'],'variables_source':'fixture'}
-        payload={'profile':'deploy','sha':'a'*40,'build':1,'nonce':'synthetic_nonce_123456789','job':'fixture','scope':['root:proxmox'],
-                 'credential_versions':{},'changes':[{'path':'terraform/proxmox/n8n.tf','deleted':False}]}
-        lease=self.sign('job-lease',**payload);control.atomic_json(self.base/'control/lease.json',lease)
-        trust=self.base/'trust.json';control.atomic_json(trust,{'keys':self.keys,'ansible_scopes':{'fixture':scope}})
-        self.install(transaction,'JOB',self.base);self.install(transaction,'TRUST',trust)
-        self.install(sys,'argv',['transaction',payload['sha'],'1',payload['nonce']])
-        calls=[]
-        def run(argv,cwd,allowed=(0,),env=None):
-            calls.append(argv)
-            value={}
-            if argv[:2]==['terraform','version']:value={'terraform_version':'1.14.4'}
-            if argv[:2]==['terraform','plan']:(self.base/'tmp/approved.tfplan').write_text('fixture plan')
-            return types.SimpleNamespace(returncode=0,stdout=json.dumps(value))
-        self.install(transaction,'run',run);self.install(transaction,'state_identity',lambda root:{'lineage':'fixture','serial':1,'state_version':'sv-fixture'})
-        return payload,scope,root,calls
-    def test_terraform_only_apply_refreshes_state_before_returning_without_ansible(self):
-        payload,scope,root,calls=self.setup_transaction()
-        payload['changes'][0]['deleted']=True
-        control.atomic_json(self.base/'control/lease.json',self.sign('job-lease',**payload))
-        approved=[]
-        with patch.object(transaction,'approve',side_effect=lambda stage,*args:approved.append(stage)),patch.object(transaction,'inventory_scope') as inventory,patch.object(transaction,'verify_deploy_scope') as targets:
-            transaction.main();inventory.assert_not_called();targets.assert_not_called()
-        apply=next(index for index,argv in enumerate(calls) if argv[:2]==['terraform','apply'])
-        refresh=next(index for index,argv in enumerate(calls) if argv[0].endswith('/scripts/refresh-terraform-state.sh'))
-        self.assertLess(apply,refresh);self.assertEqual(approved,['terraform'])
-        self.assertFalse(any(argv[0]=='ansible-playbook' for argv in calls))
-        report=json.loads((self.base/'report/status.json').read_text())
-        self.assertEqual(report['phase'],'verified');self.assertEqual(report['summary']['playbooks'],[])
-
-    def test_changed_plan_lock_or_state_after_approval_never_applies(self):
-        for mutation in ['plan','lock','state']:
-            with self.subTest(mutation=mutation),FixtureContext(self):
-                payload,scope,root,calls=self.setup_transaction()
-                original=transaction.state_identity(root)
-                def approve(*args):
-                    if mutation=='plan':(self.base/'tmp/approved.tfplan').write_text('changed')
-                    elif mutation=='lock':(root/'.terraform.lock.hcl').write_text('changed')
-                    else:transaction.state_identity=lambda root:{**original,'serial':2}
-                with patch.object(transaction,'approve',side_effect=approve):
-                    with self.assertRaises(control.Refused):transaction.main()
-                self.assertFalse(any(argv[:2]==['terraform','apply'] for argv in calls))
-    def test_controller_and_unapproved_agent_scope_refuse_before_tools(self):
-        payload,scope,root,calls=self.setup_transaction()
-        for hosts,playbooks in [({'jenkins':'192.0.2.107'},[]),({},['deploy-jenkins.yml']),({'jenkins-agent':'192.0.2.110'},[]),({},['deploy-jenkins-agent.yml'])]:
-            trust=json.loads(transaction.TRUST.read_text());trust['ansible_scopes']['fixture']={**scope,'hosts':hosts,'playbooks':playbooks};control.atomic_json(transaction.TRUST,trust)
-            with self.subTest(playbooks=playbooks),self.assertRaises(control.Refused):transaction.main()
-            self.assertEqual(calls,[])
-    def test_success_uses_one_saved_plan_and_separate_scope_approvals(self):
-        payload,scope,root,calls=self.setup_transaction();approved=[]
-        resolved={'hosts':scope['hosts'],'playbooks':scope['playbooks'],'tags':[],'limit':'n8n','variables_source':'fixture'}
-        with patch.object(transaction,'approve',side_effect=lambda stage,*args:approved.append(stage)),patch.object(transaction,'inventory_scope',return_value=resolved),patch.object(transaction,'verify_deploy_scope'):
-            transaction.main()
-        plans=[argv for argv in calls if argv[:2]==['terraform','plan']];applies=[argv for argv in calls if argv[:2]==['terraform','apply']]
-        self.assertEqual(len(plans),1);self.assertEqual(len(applies),1);self.assertEqual(plans[0][3],'-out='+applies[0][-1]);self.assertEqual(approved,['terraform','ansible'])
-    def test_notion_is_disabled_by_default_and_runs_only_with_fixed_destination(self):
-        payload,scope,root,calls=self.setup_transaction();workspace=root.parents[1]
-        self.assertEqual(transaction.notion_sync(workspace,{},payload,self.keys),'disabled')
-        with self.assertRaises(control.Refused):transaction.notion_sync(workspace,{'notion':{'enabled':True,'destination':'https://other.invalid'}},payload,self.keys)
-        (self.base/'secrets/notion-token').write_text('synthetic\n')
-        (self.base/'secrets/notion-database-id').write_text('fixture-database\n')
-        control.atomic_json(self.base/'control/notion-ready.json',{'ready':True})
-        trust={'notion':{'enabled':True,'destination':'https://api.notion.com','database_id':'fixture-database'}}
-        with patch.object(transaction,'run',return_value=types.SimpleNamespace(returncode=0)) as execute:
-            self.assertEqual(transaction.notion_sync(workspace,trust,{**payload,'scope':['integration:notion']},self.keys),'completed')
-            self.assertEqual(execute.call_args.args[0],['python3','scripts/sync-to-notion.py'])
-            self.assertEqual(execute.call_args.kwargs['env']['NOTION_DATABASE_ID'],'fixture-database')
-        calls.clear();config=json.loads(transaction.TRUST.read_text());config['notion']=trust['notion'];control.atomic_json(transaction.TRUST,config)
-        with self.assertRaises(control.Refused):transaction.main()
-        self.assertEqual(calls,[])
-    def test_optional_notion_timeout_or_explicit_denial_reports_failure(self):
-        payload,scope,root,calls=self.setup_transaction();workspace=root.parents[1]
-        trust={'notion':{'enabled':True,'destination':'https://api.notion.com','database_id':'fixture'}}
-        admission_payload={**payload,'scope':['integration:notion']}
-        control.atomic_json(self.base/'control/lease.json',self.sign('job-lease',**admission_payload))
-        with patch.object(transaction.time,'monotonic',side_effect=[0,61]):
-            self.assertEqual(transaction.notion_sync(workspace,trust,admission_payload,self.keys),'failed')
-        control.atomic_json(self.base/'control/notion-ready.json',{'ready':False})
-        self.assertEqual(transaction.notion_sync(workspace,trust,admission_payload,self.keys),'failed')
-        self.assertFalse((self.base/'secrets/notion-token').exists())
-
-    def test_classification_retains_deletions_and_rejects_broad_unmapped_changes(self):
-        payload,scope,root,calls=self.setup_transaction();workspace=root.parents[1]
-        selected=transaction.classify_changes([{'path':'terraform/proxmox/n8n.tf','deleted':True}],workspace,scope)
-        self.assertTrue(selected['terraform']);self.assertEqual(selected['playbooks'],[])
-        self.assertFalse(transaction.classify_changes([{'path':'docs/example.md','deleted':False}],workspace,scope)['should_build'])
-        for path in ['terraform/modules/proxmox-lxc/main.tf','ansible/unknown.yml']:
-            with self.assertRaises(control.Refused):transaction.classify_changes([{'path':path,'deleted':False}],workspace,scope)
-
-
-class FixtureContext:
-    """Create isolated subcase paths while preserving unittest patch cleanups."""
-    def __init__(self,test):self.test=test
-    def __enter__(self):
-        self.previous=self.test.base;self.test.base=self.previous/str(time.monotonic_ns());self.test.base.mkdir()
-    def __exit__(self,*args):self.test.base=self.previous
-
-
 class WatchdogTests(Fixture):
     def test_agent_update_fences_until_strictly_new_connections(self):
         self.install(watchdog,'BASE',self.base);(self.base/'agent-update-pending').touch()
@@ -602,89 +321,6 @@ class WatchdogTests(Fixture):
             with self.assertRaises(control.Refused):watchdog.update_agents({})
         self.assertEqual(stopped.call_count,2);self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue((self.base/'agent-update-pending').exists())
         with patch.object(watchdog,'request') as request:watchdog.update_agents({});request.assert_not_called()
-
-
-class IsolationTests(Fixture):
-    def test_ipv6_unsupported_is_denied_but_unknown_errors_fail_closed(self):
-        with patch.object(probe.socket,'socket',side_effect=OSError(errno.EAFNOSUPPORT,'unsupported')):probe.rejected('::1',80,socket.AF_INET6)
-        with patch.object(probe.socket,'socket',side_effect=OSError(errno.EMFILE,'files')):
-            with self.assertRaises(control.Refused):probe.rejected('::1',80,socket.AF_INET6)
-    def test_actual_probe_rejects_privileges_and_each_foreign_home_access_bit(self):
-        proof=self.base/'proof.json';control.atomic_json(proof,{'host_namespaces':{'net':'host','mnt':'host','ipc':'host','user':'host'},'other_identity_pids':[],'other_identities':['other'],'unix_canary':'missing','loopback_port':1,'profile':'deploy'})
-        status=self.base/'status';real_path=Path
-        def paths(value):return proof if str(value)=='/job/control/isolation.json' else status if str(value)=='/proc/self/status' else real_path(value)
-        with patch.object(probe,'Path',side_effect=paths),patch.object(probe.os,'readlink',return_value='job'):
-            for no_new,caps in [('0','0'),('1','1')]:
-                status.write_text('NoNewPrivs:\t'+no_new+'\nCapEff:\t'+caps+'\n')
-                with self.assertRaises(control.Refused):probe.check()
-            status.write_text('NoNewPrivs:\t1\nCapEff:\t0\n')
-            for bit in [os.R_OK,os.X_OK]:
-                with patch.object(probe.os,'access',side_effect=lambda path,mode:mode==bit):
-                    with self.assertRaises(control.Refused):probe.check()
-    def test_user_namespace_must_differ_even_when_other_namespaces_are_isolated(self):
-        proof=self.base/'proof.json';control.atomic_json(proof,{'host_namespaces':{kind:'host-'+kind for kind in ['net','ipc','mnt','user']}})
-        actual=Path
-        with patch.object(probe,'Path',side_effect=lambda value:proof if str(value)=='/job/control/isolation.json' else actual(value)),patch.object(probe.os,'readlink',side_effect=lambda path:'host-user' if path.endswith('/user') else 'isolated'):
-            with self.assertRaisesRegex(control.Refused,'isolated namespace'):probe.check()
-    def test_actual_process_root_probe_requires_both_read_and_write_denial(self):
-        for outcomes in [[PermissionError(errno.EACCES,'denied'),PermissionError(errno.EPERM,'denied')],
-                         [FileNotFoundError(errno.ENOENT,'hidden'),FileNotFoundError(errno.ENOENT,'hidden')]]:
-            with patch.object(probe.os,'open',side_effect=outcomes) as opened:
-                probe.proc_access_denied('/proc/123/root/canary')
-                self.assertEqual(opened.call_count,2)
-                self.assertTrue(all(call.args[1]&os.O_NONBLOCK and call.args[1]&os.O_NOFOLLOW for call in opened.call_args_list))
-        for outcomes in [[123],[PermissionError(errno.EACCES,'denied'),123],[OSError(errno.EIO,'unexpected')]]:
-            with patch.object(probe.os,'open',side_effect=outcomes),patch.object(probe.os,'close'):
-                with self.assertRaises(control.Refused):probe.proc_access_denied('/proc/123/root/canary')
-    def test_root_checks_process_liveness_and_both_canaries_before_binding_secrets(self):
-        service=runner.Runner(self.base,{'profiles':{},'keys':{}})
-        nonce='proc_boundary_nonce_123456789';directory=self.base/('job-'+nonce)
-        (directory/'report').mkdir(parents=True);(directory/'control').mkdir()
-        remoting=self.base/'remoting-canary';remoting.write_text('synthetic-remoting-boundary:'+nonce)
-        (directory/'report'/('proc-boundary-'+nonce)).write_text('synthetic-job-boundary:'+nonce)
-        record={'nonce':nonce,'uid':os.getuid(),'unit':'iac-job-'+nonce+'.service','directory':str(directory),'remoting_pid':1300,'remoting_canary':str(remoting)}
-        profile={'user':'iac-deploy','initial_secret_stage':'terraform'}
-        for changed,same_namespace,success in [(False,False,True),(True,False,False),(False,True,False)]:
-            phase={'helper':False}
-            def command(argv):
-                if argv[0]=='runuser':
-                    phase['helper']=True
-                    self.assertEqual(argv[:7],['runuser','-u','iac-deploy','--','setpriv','--no-new-privs','/usr/bin/python3'])
-                    return ''
-                if argv[2]==record['unit']:return '1200'
-                return '1301' if changed and phase['helper'] else '1300'
-            ready=directory/'control/secrets-ready.json';ready.unlink(missing_ok=True)
-            with patch.object(runner,'command',side_effect=command),patch.object(runner.os,'readlink',side_effect=lambda path:'host' if same_namespace or path=='/proc/self/ns/user' else 'job'),patch.object(runner.os,'kill') as alive,patch.object(runner,'private_file',side_effect=Path),patch.object(service,'bind_secrets') as bind,patch.object(runner.subprocess,'run') as stopped:
-                if success:
-                    service.release_initial_secrets(record,profile);bind.assert_called_once_with(record,'terraform')
-                    self.assertTrue(ready.exists());self.assertEqual(alive.call_count,4)
-                else:
-                    with self.assertRaisesRegex(control.Refused,'before secret binding'):service.release_initial_secrets(record,profile)
-                    bind.assert_not_called();self.assertFalse(ready.exists());self.assertEqual(stopped.call_count,2)
-                    self.assertTrue((self.base/'quarantine.json').exists())
-    def test_entry_requires_current_bound_lease_and_reviewed_apps_hash(self):
-        job=self.base/'job';(job/'control').mkdir(parents=True);(job/'report').mkdir()
-        wrapper=self.base/'wrapper.py';wrapper.write_text('reviewed')
-        payload={'sha':'a'*40,'build':1,'nonce':'synthetic_nonce_123456789','profile':'apps-validation','application_inputs':{'wrapper_sha256':control.sha_file(wrapper)}}
-        expired=self.sign('job-admission',issued_at=int(time.time())-200,expires_at=int(time.time())-100,**payload)
-        control.atomic_json(job/'control/admission.json',expired)
-        current=self.sign('job-lease',**payload);control.atomic_json(job/'control/lease.json',current)
-        trust=self.base/'trust.json';control.atomic_json(trust,{'keys':self.keys,'application_wrappers':{'apps-validation':control.sha_file(wrapper)}})
-        real_path=Path
-        def paths(value):
-            path=real_path(value)
-            if str(path).startswith('/job'):return job/str(path).removeprefix('/job/')
-            if str(path)=='/opt/jenkins-agent/control/trust.json':return trust
-            return path
-        probe_stub=types.SimpleNamespace(check=lambda:{'fixture':True});(job/'control/secrets-ready.json').touch()
-        with patch.object(entry,'Path',side_effect=paths),patch.object(entry,'private_file',return_value=wrapper),patch.object(entry,'SourceFileLoader',return_value=types.SimpleNamespace(load_module=lambda:probe_stub)),patch.object(entry.os,'execv') as execute,patch.object(sys,'argv',['entry','a'*40,'1',payload['nonce']]):
-            entry.main();execute.assert_called_once();execute.reset_mock()
-            wrapper.write_text('unreviewed')
-            with self.assertRaises(control.Refused):entry.main()
-            execute.assert_not_called();wrapper.write_text('reviewed')
-            control.atomic_json(job/'control/lease.json',self.sign('job-lease',issued_at=int(time.time())-200,expires_at=int(time.time())-100,**payload))
-            with self.assertRaises(control.Refused):entry.main()
-            execute.assert_not_called()
 
 
 class ConfigurationTests(Fixture):
