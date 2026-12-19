@@ -15,7 +15,9 @@ from control import atomic_json,sha_file
 def fetch(url,destination,expected=None,algorithm='sha256'):
     if urllib.parse.urlsplit(url).scheme!='https':raise ValueError('artifact source must use HTTPS')
     digest=hashlib.new(algorithm)
-    with urllib.request.urlopen(url,timeout=60) as response,open(destination,'xb') as output:
+    # packages.adoptium.net answers 403 to urllib's default User-Agent.
+    request=urllib.request.Request(url,headers={'User-Agent':'iac-prepare-toolchain'})
+    with urllib.request.urlopen(request,timeout=60) as response,open(destination,'xb') as output:
         while block:=response.read(1024*1024):output.write(block);digest.update(block)
     if expected and digest.hexdigest()!=expected:raise ValueError('artifact checksum mismatch: '+destination.name)
 
