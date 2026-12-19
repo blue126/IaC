@@ -24,14 +24,14 @@ jenkins:
         url: https://pkg.jenkins.io/debian-stable/binary/jenkins_2.568.3_all.deb
         sha256: "05d00283415f902f85602eda67913cb874d7493119d109fe47122e287d24497c"
   java:
-    runtime_version: "25.0.4.1"
-    package_version: "25.0.4.1.0+1-0"
+    runtime_version: "25.0.5.1"
+    package_version: "25.0.5.1.0+2-0"
     upgrade:
-      runtime_version: "25.0.4.1"
+      runtime_version: "25.0.5.1"
       package_name: temurin-25-jre
-      package_version: "25.0.4.1.0+1-0"
-      package_url: https://packages.adoptium.net/artifactory/deb/pool/main/t/temurin-25/temurin-25-jre_25.0.4.1.0+1-0_amd64.deb
-      package_sha256: "3b130707c6b65c00d642b4aa2601f04207ff5d458ee75409ddea0f47cf05a7c5"
+      package_version: "25.0.5.1.0+2-0"
+      package_url: https://packages.adoptium.net/artifactory/deb/pool/main/t/temurin-25/temurin-25-jre_25.0.5.1.0+2-0_amd64.deb
+      package_sha256: "6b49259e57f124c13913db2aa0a79cdc9a2079d3fa8c9f14f4db9b5067f143fc"
       package_dependencies:
         - name: p11-kit-modules
           version: "0.24.1-2"
