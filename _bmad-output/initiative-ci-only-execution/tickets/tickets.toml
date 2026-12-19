@@ -33,3 +33,15 @@ after = [2]
 hitl = false
 risk = "high"
 refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "定义 Gitea LXC 119，deploy-gitea 改为针对它"
+description = "新建 terraform/proxmox/gitea.tf（VMID 119、192.168.1.119、组 gitea）和 host_vars/gitea.yml，role 钉 gitea_version 28.2.0，deploy-gitea.yml 改 hosts: gitea、去掉 tailscale、verify 加版本检查；同一个提交。只改仓库。"
+verify = "terraform validate、deploy-gitea.yml 语法检查和 repo-validation 通过；deploy-gitea.yml 两个 play 都是 hosts: gitea，gitea_version 为 28.2.0。"
+covers = ["R11"]
+after = []
+hitl = false
+risk = "medium"
+refine = true

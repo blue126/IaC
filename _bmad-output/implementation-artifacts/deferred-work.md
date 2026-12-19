@@ -25,3 +25,6 @@
 - source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md`
   summary: Reconcile ci/toolchain-bom.yml plugin_upgrade.lock with the plugins upgraded on CT107 for Lockable Resources (caffeine-api, credentials, matrix-project, junit, checks-api, echarts-api, jackson3-api, prism-api; new jackson-annotations2-api, woodstox-core-api), so the guarded upgrade playbook does not downgrade them.
   evidence: Lockable Resources 1582 install on 2026-12-17; Jenkins refused to load it until these minimum versions were present. Backups of the replaced .jpi files are in /root/plugin-backup-20261217 on CT107.
+- source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-gitea-lxc-and-deploy-retarget-plan.md`
+  summary: Decide whether the Gitea LXC (and other LAN-only LXCs such as CT107 and CT110) should stay in `pve_lxc`, which `ansible/inventory/groups.yml` nests under `tailscale`, so `install-tailscale.yml` would enrol it in the tailnet.
+  evidence: Review of story 4; `terraform/proxmox/gitea.tf` uses groups `pve_lxc`, `gitea` like `jenkins-agent.tf`. The design keeps Gitea LAN-only and unprivileged LXCs lack `/dev/net/tun`; only the `tailscale` role in `deploy-gitea.yml` was removed. Pre-existing pattern, not introduced here.
