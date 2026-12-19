@@ -925,8 +925,8 @@ jenkins:
       sha256: "75cc771d3473b219d8a2629c97e1ec244750f5f8133fdde7a34018115c6fd12a"
 
 terraform:
-  version: "1.14.4"
-  package_version: "1.14.4-1"
+  version: "1.16.0"
+  package_version: "1.16.0-1"
 
 ansible:
   core:

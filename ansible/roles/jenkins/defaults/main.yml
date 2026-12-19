@@ -63,8 +63,9 @@ jenkins_upgrade_expected_source_plugins:
   script-security: "1385.v7d2d9ec4d909"
   workflow-cps: "4255.vd9c37f80fd8a_"
 
-# Terraform version to install
-jenkins_terraform_version: "1.14.4"
+# Terraform package to install, pinned by the CI toolchain BOM so the
+# controller and the peer agent run the same version.
+jenkins_terraform_package_version: "{{ (lookup('ansible.builtin.file', role_path ~ '/../../../ci/toolchain-bom.yml') | from_yaml).terraform.package_version }}"
 
 # Additional packages needed for CI/CD operations
 jenkins_packages:
