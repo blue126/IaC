@@ -109,5 +109,5 @@ OINK may later render a reviewed, non-sensitive summary of scan revision, known-
 - AI can nominate and write; it cannot declare `verified`, authorize publishing or merge.
 - Known-claim regression is preserved after every accepted patch but does not replace semantic evals.
 - No evidence means no edit; `unknown` is a successful safe outcome, not a failure to bypass.
-- Notion synchronization remains outside the entire pipeline under [security-boundary.md](security-boundary.md).
+- Notion remains outside the entire pipeline under [security-boundary.md](security-boundary.md).
 - Automatic merge, deployment, infrastructure writes and production remediation are never part of doc-gardening.

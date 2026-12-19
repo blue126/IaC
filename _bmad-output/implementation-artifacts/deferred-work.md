@@ -46,3 +46,9 @@
 - retired: a45b5e31dde3
   reason: completed
   issue: 398
+- source_spec: `_bmad-output/initiative-openbao-secret-service/initiative-openbao-secret-service.md`
+  summary: Once OpenBao is in production, move the homelab passwords the owner looks up in Notion into it, use its web UI for lookup, then remove the password columns from Notion.
+  evidence: The owner uses the Notion "Device and Service" table mainly to look up passwords, stored there in plaintext under the accepted risk in docs/reference/doc-accuracy-contract/security-boundary.md. On 2026-12-20 the owner chose to keep them in Notion until OpenBao is ready, without an interim password manager, and to remove the automated sync (the table is maintained by hand). Notion keeps page history, so rotate the moved passwords after clearing the columns.
+- retired: 27b9c8614462
+  reason: not_planned
+  issue: 118

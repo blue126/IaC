@@ -54,7 +54,6 @@ Homelab IaC 文档导航中心。文档按**类型/生命周期**组织：架构
 - **[QUICK-REFERENCE.md](./guides/QUICK-REFERENCE.md)** — Terraform/Proxmox 命令速查卡。
 - **[proxmox-provider-migration-guide.md](./guides/proxmox-provider-migration-guide.md)** — telmate → bpg provider 迁移实战。
 - **[jenkins-webhook-router-setup.md](./guides/jenkins-webhook-router-setup.md)** — Jenkins Webhook-Router 配置。
-- **[notion-sync-setup.md](./guides/notion-sync-setup.md)** — Terraform state 同步到 Notion。
 - **[cn-exit-singbox-proxy.md](./guides/cn-exit-singbox-proxy.md)** — sing-box 出境代理配置。
 - **[hindsight-operations.md](./guides/hindsight-operations.md)** — pve1 LXC 118 上 Hindsight 记忆服务运维：LXC 管理、升级回滚、轮换 key、Codex 登录续期、召回性能、跨主机迁移与导出（含换嵌入模型）、网页控制台、排障、Mac 上的重排服务（eeANE）。
 

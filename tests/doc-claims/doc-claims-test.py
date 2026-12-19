@@ -330,13 +330,13 @@ fenced_sample_webui_port: 3000
         boundary = (contract_root / "security-boundary.md").read_text(encoding="utf-8")
         canonical = (contract_root / "SPEC.md").read_text(encoding="utf-8")
         self.assertIn("**Status:** Accepted risk", boundary)
-        self.assertIn("existing Jenkins post-deployment stage", boundary)
+        self.assertIn("no repository code or pipeline writes to Notion", boundary)
         self.assertIn("is **not** a prerequisite for OINK", boundary)
         self.assertIn("不授权文档 AI/CI", canonical)
 
         jenkins = (REPOSITORY_ROOT / "Jenkinsfile").read_text(encoding="utf-8")
-        self.assertIn("stage('Sync to Notion')", jenkins)
-        self.assertIn("NOTION_DRY_RUN=false python3 scripts/sync-to-notion.py", jenkins)
+        self.assertNotIn("notion", jenkins.lower())
+        self.assertFalse((REPOSITORY_ROOT / "scripts/sync-to-notion.py").exists())
 
         automation_paths = [
             REPOSITORY_ROOT / "tools/check-doc-claims.py",
