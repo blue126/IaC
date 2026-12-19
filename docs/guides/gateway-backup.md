@@ -40,7 +40,9 @@ PBS 客户端默认跳过内部挂载点，因此仅备份 `root.pxar:/` 不会�
 
 官方依据：[OpenWrt 24.10 sysupgrade 源码](https://github.com/openwrt/openwrt/blob/openwrt-24.10/package/base-files/files/sbin/sysupgrade)、[Docker 数据目录](https://docs.docker.com/engine/daemon/)、[Docker volumes](https://docs.docker.com/engine/storage/volumes/)。
 
-## USB 中转 P2V 迁移路线（待实施）
+## USB 中转 P2V 迁移路线（已作废）
+
+> **已作废（2026-12）：** 网关继续使用 N100 上的 iStoreOS，不改装 PVE、不做 P2V，也不加入集群。本节没有执行过，保留作历史记录；后续可能只做网关整盘冷备份。
 
 用户已接受午夜停服，并提出先将现有系统保存到 USB，再在原 NVMe 安装 PVE，最后导入 iStoreOS 虚拟机；新网关 PVE 加入 pve0/pve1 集群，形成三节点并移除 QDevice。按此方向规划，整盘冷备作为迁移回退副本，长期整机备份由 PVE/PBS 承担。下文 `gateway-backup.sh` 仍只实现原来的业务文件备份，`backup all` 不会创建或迁移虚拟机。
 

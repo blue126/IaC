@@ -30,7 +30,6 @@ risk: medium
 ## Boundaries
 
 - 不做：Hermes 侧的切换和 N100 上旧明文的删除（Hermes 项目执行，作为外部交接跟踪）。
-- Touch point: 网关迁移 — 切换当晚 Hermes 的源 CIDR 从 `.1` 改为 `.121`。
 - Must not change: epic-openbao-server 建立的 `iac-admin` 管理权限。
 
 ## References

@@ -153,7 +153,7 @@ flowchart TB
     - VM 自己的 `tailscale0`，打 `tag:openbao`，由 tailnet ACL 决定谁能访问 8200。
   - 不做端口转发，不接 cloudflared，不依赖网关的子网路由。
   - 服务清单里的 CIDR，一律填 **OpenBao 实际看到的源地址**：
-    - Hermes 在网关迁移前是 `192.168.1.1/32`，迁移后是 `192.168.1.121/32`，切换当晚同步修改清单；
+    - Hermes 填 `192.168.1.1/32`（经网关 Docker NAT；网关继续使用 OpenWrt，Hermes 不迁出网关）；
     - tailnet 客户端填它的 `100.x` 地址；
     - pve0 宿主填 `192.168.1.50/32`。
 
@@ -313,7 +313,7 @@ flowchart LR
     PBS[PBS VM249]
     SYNC[快照同步副本]
   end
-  LAN["LAN 客户端 / Hermes\n（.1，迁移后 .121）"] -->|HTTPS 8200| VM
+  LAN["LAN 客户端 / Hermes\n（.1）"] -->|HTTPS 8200| VM
   TS[tailnet 客户端] -->|tailscale0| VM
   HOST -->|snapshot / probe| VM
   PBS -.->|周期整机备份| VM
@@ -375,7 +375,7 @@ docs/guides/openbao-operations.md          # 轮换与吊销记录格式、路�
   - LAN 侧：现在用网关 dnsmasq，迁移后用 AdGuard 重写。
   - tailnet 侧：用 split DNS 解析到 VM 的 tailnet 地址。
   - 两边都要改网关或 tailnet 配置，需用户授权，在部署 story 里定。不变量是“所有客户端都用规范 URL”。
-- **pve0 整机故障时的告警**：等 Prometheus/Alertmanager 监控栈，或者网关迁移后 N100 能承载探测时再补。
+- **pve0 整机故障时的告警**：等 Prometheus/Alertmanager 监控栈建成时再补。
 - **多节点 HA、更短的异地 RPO**：要等有第三台常开机器再说。
 - **其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、动态 secret 引擎、OIDC、secret_id 自动轮换**：确有需要再做。
 - **跨节点恢复后 vTPM 能否解密、PVE 9 备份带 TPM 的 VM 是否稳定**：没有官方文档明说，在第一个演练 story 里实测。
