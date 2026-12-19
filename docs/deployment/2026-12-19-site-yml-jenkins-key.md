@@ -30,9 +30,12 @@
 - 在 CT107 上以 `jenkins` 用户、只用 `/var/lib/jenkins/.ssh/id_ed25519`（`IdentitiesOnly=yes`、`BatchMode=yes`）SSH 到上述 19 台并执行 `python3`：全部返回 pong。
 - 05:26 全量 `site.yml --check --diff` 重跑：19 台可达主机全部 `changed=0`、`failed=0`；只有 pve1、container-lab 不可达。
 
-## 遗留
+## 补充：CT107 的 HashiCorp apt 源（05:40 UTC）
 
-- CT107 的 HashiCorp apt 源签名校验失败（`NO_PUBKEY FC9CA96ACA026560`），所以在 CT107 上真实运行 `site.yml`（不带 tag）会在 `apt update_cache` 失败；check 模式不会暴露这个问题。这个源由 `roles/jenkins/tasks/bootstrap.yml` 配置，属于 `control-plane`，需要另行处理。
+- 原因：2026-12-06 为安全原因手动 apt upgrade 时，Terraform 从 1.14.4-1 升到 1.16.0-1（同时升了 temurin-21/25）；之后 HashiCorp 轮换了签名 key，CT107 的 keyring 仍是旧的，`apt-get update` 报 `NO_PUBKEY FC9CA96ACA026560`。
+- 命令（经 Ansible ad-hoc 在 CT107 以 root 执行）：备份 `/usr/share/keyrings/hashicorp-archive-keyring.asc` 为 `.bak-20261219`；从 `https://apt.releases.hashicorp.com/gpg` 下载新 key（指纹 `D55C0D1AC78A8D8126CB631CFC9CA96ACA026560`）替换；`apt-get update`；`apt-mark hold terraform`。
+- 结果：`apt-get update` 无 W/E；terraform 保持 1.16.0-1 并 hold；`site.yml --limit jenkins`（不带 tag）rc=0、changed=0。
+- 代码侧：Terraform 统一为 1.16.0，bootstrap 每次刷新 keyring，见 PR #391。CT110 仍是 1.14.4，下次运行 `deploy-jenkins-agent.yml`（需新离线工具包）时升级。
 
 ## 补充核对：CT110 用的凭据
 
