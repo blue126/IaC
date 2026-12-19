@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Static contract for Jenkinsfile-peer and for lock names in every Jenkinsfile.
+"""Static contract for Jenkinsfile-peer, for lock names in every Jenkinsfile,
+and for the saved-plan guard of the controller Jenkinsfile.
 
 Reads repository files only. Groovy strings and comments are masked before
 braces are matched, so shell text inside the pipeline cannot open or close a
@@ -14,6 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PEER = ROOT / "Jenkinsfile-peer"
+CONTROLLER = ROOT / "Jenkinsfile"
 jobs_contract = SourceFileLoader("peer_jobs_contract", str(ROOT / "tests/ci/jenkins-agent-jobs-test.py")).load_module()
 
 LOCK_ARGUMENT = re.compile(r"\s*(?:resource\s*:\s*)?(['\"])iac-global\1\s*[,)]")
@@ -291,6 +293,67 @@ def peer_problems(text, jobs, ansible_cfg):
     return found
 
 
+def stage_body(text, masked, name):
+    """(open, close) of the block of stage('name')."""
+    offset = first(text, f"stage('{name}')")
+    return block_after(masked, offset) if offset is not None else None
+
+
+def controller_problems(text):
+    """The controller pipeline applies only a plan its own Terraform Plan stage saved."""
+    found, masked = [], mask(text)
+
+    def need(condition, message):
+        if not condition:
+            found.append(message)
+
+    guard_def = re.search(r"^def assertPlanFromThisBuild\(\) \{", text, re.MULTILINE)
+    guard = block_after(masked, guard_def.start()) if guard_def else None
+    guard_text = text[guard[0]:guard[1]] if guard else ""
+    need(guard, "assertPlanFromThisBuild() must be defined")
+    for cause in ["org.jenkinsci.plugins.pipeline.modeldefinition.causes.RestartDeclarativePipelineCause",
+                  "org.jenkinsci.plugins.workflow.cps.replay.ReplayCause"]:
+        need(f"currentBuild.getBuildCauses('{cause}')" in guard_text, f"guard must look up {cause}")
+    need(re.search(r"if \(restarted \|\| replayed\) \{\s*error", guard_text), "restarted or replayed builds must be refused")
+    need(re.search(r"if \(env\.TF_PLAN_BUILD != currentBuild\.number\.toString\(\)\) \{\s*error", guard_text),
+         "a plan recorded by another build must be refused")
+    need(re.search(r"if \(!\(env\.TF_PLAN_SHA256 ==~ /\[0-9a-f\]\{64\}/\)\) \{\s*error", guard_text),
+         "a missing plan digest must be refused")
+
+    check = stage_body(text, masked, "Check Changes")
+    check_text = text[check[0]:check[1]] if check else ""
+    for needle in ["sh 'rm -f terraform/proxmox/tfplan'", "env.TF_PLAN_BUILD = ''", "env.TF_PLAN_SHA256 = ''"]:
+        need(needle in check_text, f"Check Changes must start with {needle}")
+    early = first(check_text, "return")
+    for needle in ["sh 'rm -f terraform/proxmox/tfplan'", "env.TF_PLAN_BUILD = ''"]:
+        need(early is not None and (first(check_text, needle) or early) < early, f"{needle} must precede any early return")
+
+    plan = stage_body(text, masked, "Terraform Plan")
+    plan_text = text[plan[0]:plan[1]] if plan else ""
+    order = [first(plan_text, "sh 'rm -f tfplan'"), first(plan_text, "terraform plan -out=tfplan"),
+             first(plan_text, "sha256sum tfplan"), first(plan_text, "env.TF_PLAN_SHA256 = digest"),
+             first(plan_text, "env.TF_PLAN_BUILD = currentBuild.number.toString()")]
+    need(None not in order and order == sorted(order), "Terraform Plan must clear, plan, then record build and digest")
+
+    approval = stage_body(text, masked, "Approval - Terraform Apply")
+    approval_text = text[approval[0]:approval[1]] if approval else ""
+    call, prompt = first(approval_text, "assertPlanFromThisBuild()"), first(approval_text, "input message:")
+    need(call is not None and prompt is not None and call < prompt, "the guard must run before the apply approval")
+
+    apply = stage_body(text, masked, "Terraform Apply")
+    apply_text = text[apply[0]:apply[1]] if apply else ""
+    call, digest, run = (first(apply_text, "assertPlanFromThisBuild()"),
+                         first(apply_text, "sha256sum --check --strict --status"),
+                         first(apply_text, "terraform apply -input=false tfplan"))
+    need(None not in (call, digest, run) and call < digest < run, "Terraform Apply must run the guard and the digest check before apply")
+    need(text.count("terraform apply") == 1, "terraform apply must appear only in Terraform Apply")
+
+    post = block_after(masked, first(masked, "post {") or len(text))
+    always = block_after(masked, first(masked, "always {", post[0]) or len(text)) if post else None
+    need(always and "sh 'rm -f terraform/proxmox/tfplan'" in text[always[0]:always[1]], "post always must remove tfplan")
+    return found
+
+
 def step_names(text):
     """Code-level calls in a pipeline: name(...), name {...}, name 'x' and name key: value."""
     masked = mask(text)
@@ -485,6 +548,43 @@ class PeerPipelineTests(unittest.TestCase):
     def test_masking_ignores_braces_in_shell_text(self):
         masked = mask("a { sh '''awk '{ x }' ''' } b")
         self.assertEqual(block_after(masked, 0), (2, 26))
+
+
+class ControllerPipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.text = CONTROLLER.read_text()
+
+    def assertRefused(self, old, new, count=1):
+        self.assertIn(old, self.text)
+        self.assertTrue(controller_problems(self.text.replace(old, new, count)), f"accepted: {old!r} -> {new!r}")
+
+    def test_repository_pipeline_passes(self):
+        self.assertEqual(controller_problems(self.text), [])
+
+    def test_restart_or_replay_check_is_required(self):
+        self.assertRefused("if (restarted || replayed) {", "if (false) {")
+        self.assertRefused("causes.RestartDeclarativePipelineCause", "causes.Other")
+        self.assertRefused("replay.ReplayCause", "replay.Other")
+
+    def test_plan_from_another_build_or_without_digest_is_refused(self):
+        self.assertRefused("if (env.TF_PLAN_BUILD != currentBuild.number.toString()) {", "if (false) {")
+        self.assertRefused("if (!(env.TF_PLAN_SHA256 ==~ /[0-9a-f]{64}/)) {", "if (false) {")
+        self.assertRefused("env.TF_PLAN_BUILD = currentBuild.number.toString()", "env.TF_PLAN_BUILD = env.BUILD_ID_X")
+
+    def test_apply_without_guard_or_digest_check_is_refused(self):
+        guard = "                script { assertPlanFromThisBuild() }\n                dir('terraform/proxmox') {"
+        self.assertRefused(guard, "                dir('terraform/proxmox') {")
+        self.assertRefused("sha256sum --check --strict --status", "true")
+        self.assertRefused("                script { assertPlanFromThisBuild() }\n                input message:", "                input message:")
+
+    def test_tfplan_cleanup_is_required(self):
+        self.assertRefused("            sh 'rm -f terraform/proxmox/tfplan'\n            sh 'rm -f $ANSIBLE", "            sh 'rm -f $ANSIBLE")
+        self.assertRefused("                sh 'rm -f terraform/proxmox/tfplan'\n                script {\n                    env.HAS", "                script {\n                    env.HAS")
+        self.assertRefused("env.TF_PLAN_SHA256 = ''", "env.X = ''")
+        self.assertRefused("sh 'rm -f tfplan'", "echo 'kept'")
+
+    def test_second_apply_path_is_refused(self):
+        self.assertRefused("sh 'ansible-lint --version'", "sh 'terraform apply -auto-approve'")
 
 
 if __name__ == "__main__":
