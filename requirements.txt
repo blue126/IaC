@@ -10,4 +10,3 @@ proxmoxer
 requests
 netaddr
 pyvmomi
-notion-client==2.2.1

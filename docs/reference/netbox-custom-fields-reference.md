@@ -160,7 +160,6 @@
 **示例**:
 - `deploy-netbox`
 - `deploy-caddy`
-- `sync-to-notion`
 
 ---
 

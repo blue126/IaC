@@ -165,7 +165,7 @@ flowchart LR
     subgraph Jenkins["Jenkins Server (192.168.1.107)"]
         direction TB
         Cloudflared["cloudflared (Daemon)"]
-        Pipeline["Pipeline:<br/>Check Changes → Setup<br/>→ Validate → Plan → Approval<br/>→ Apply → Refresh → Deploy<br/>→ Sync to Notion"]
+        Pipeline["Pipeline:<br/>Check Changes → Setup<br/>→ Validate → Plan → Approval<br/>→ Apply → Refresh → Deploy"]
         Tools["Terraform CLI + Ansible CLI"]
     end
 
@@ -201,7 +201,6 @@ flowchart LR
 - Terraform CLI
 - Ansible (via pipx)
 - Ansible Galaxy Collections
-- Python notion-client (Notion 同步脚本依赖)
 
 #### HCP Terraform Cloud
 
@@ -248,8 +247,7 @@ flowchart LR
     Approval2 -- Abort --> Abort2[Abort]
     Approval2 -- Deploy --> Deploy[Ansible Deploy]
 
-    Deploy --> NotionSync[Sync to Notion]
-    NotionSync --> Cleanup[Cleanup]
+    Deploy --> Cleanup[Cleanup]
     Cleanup --> End([End])
 ```
 
@@ -489,31 +487,7 @@ stage('Ansible Deploy') {
 - 逐个运行匹配到的 playbook
 - 无匹配 playbook 时自动跳过
 
-#### 9. Sync to Notion
-
-```groovy
-stage('Sync to Notion') {
-    steps {
-        catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
-            withCredentials([
-                string(credentialsId: 'notion-token', variable: 'NOTION_TOKEN'),
-                string(credentialsId: 'notion-database-id', variable: 'NOTION_DATABASE_ID')
-            ]) {
-                sh 'NOTION_DRY_RUN=false python3 scripts/sync-to-notion.py'
-            }
-        }
-    }
-}
-```
-
-- 从 Terraform state 读取所有 VM/LXC 资源信息
-- 从 Ansible Vault 读取凭据（用户名、密码、API Token 等）
-- 同步到 Notion 数据库，自动创建或更新资源页面
-- **仅在 Ansible Deploy 实际执行后触发**（有匹配的 playbook 才有意义同步）
-- 使用 `catchError` 包裹：**同步失败不会影响整体构建结果**（stage 标红但 build 仍为 SUCCESS）
-- `NOTION_DRY_RUN=false` 环境变量控制实际写入（默认为 dry run，安全）
-
-#### 10. Cleanup (post)
+#### 9. Cleanup (post)
 
 ```groovy
 post {
@@ -537,8 +511,6 @@ post {
 | `github-ssh-key` | SSH Private Key | GitHub Deploy Key，克隆仓库 |
 | `terraform-cloud-token` | Secret Text | HCP Terraform Cloud API Token |
 | `ansible-vault-password` | Secret Text | Ansible Vault 解密密码 |
-| `notion-token` | Secret Text | Notion Integration Token (Sync to Notion) |
-| `notion-database-id` | Secret Text | Notion 数据库 ID (Sync to Notion) |
 
 ### 凭据流转图
 
@@ -1013,8 +985,7 @@ ansible/roles/jenkins/                # Jenkins 配置 role
 ansible/playbooks/deploy-jenkins.yml  # Jenkins 部署 playbook
 scripts/get-secrets.sh                # 从 Vault 提取 secrets
 scripts/refresh-terraform-state.sh    # 刷新 Terraform state
-scripts/sync-to-notion.py            # 同步 Terraform state 到 Notion 数据库
-requirements.txt                     # Python 依赖 (含 notion-client)
+requirements.txt                     # Python 依赖
 ```
 
 ### 参考文档

@@ -25,8 +25,7 @@ scripts/
 │   ├── gateway-backup-ctl.sh         # SSH forced-command entry: start/status/cancel a detached batch
 │   └── ha-gateway-backup.sh          # Home Assistant shell_command helper; token via SSH stdin
 ├── get-secrets.sh         # Extract Ansible Vault secrets to Terraform *.auto.tfvars
-├── refresh-terraform-state.sh # Pull remote Terraform state for Ansible inventory
-└── sync-to-notion.py      # Sync documentation to Notion (optional)
+└── refresh-terraform-state.sh # Pull remote Terraform state for Ansible inventory
 ```
 
 ## Core Scripts
@@ -37,9 +36,6 @@ scripts/
 ### Terraform State
 - **`refresh-terraform-state.sh`**: Copies the local Terraform states (proxmox from Jenkins CT 107 over SSH when not on CT 107) for use in Ansible dynamic inventory.
 - **`backup-oci-state.sh`**: After an OCI apply on the Mac, keeps a per-serial copy of `terraform/oci/terraform.tfstate` locally and on CT 107.
-
-### Cross-Service Integration
-- **`sync-to-notion.py`**: Syncs Terraform state to Notion database for resource documentation. This script bridges multiple services (reads Terraform state, called by Jenkins Pipeline, writes to Notion API) and therefore lives at root level rather than in a single subdirectory.
 
 ## Subdirectories
 

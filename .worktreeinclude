@@ -16,9 +16,6 @@ ansible/collections/
 terraform/*/secrets.auto.tfvars
 terraform/esxi/terraform.tfvars
 
-# Notion credentials read by scripts/sync_to_notion.py
-.env
-
 # Deliberately not copied:
 #   terraform/*/.terraform/   provider binaries, ~66MB per environment.
 #                             Run `terraform init` in the worktree instead.

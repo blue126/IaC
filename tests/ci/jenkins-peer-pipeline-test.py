@@ -350,8 +350,6 @@ def controller_problems(text):
     for name in ["Terraform Plan", "Approval - Terraform Apply", "Terraform Apply", "Refresh Inventory",
                  "Approval - Ansible Deploy", "Ansible Deploy"]:
         need(inside(first(text, f"stage('{name}')") or -1, deploy), f"{name} must run inside the Deploy stage")
-    notion = first(text, "stage('Sync to Notion')")
-    need(notion is not None and not inside(notion, deploy), "Sync to Notion must not hold the deployment lock")
     for name in ["Approval - Terraform Apply", "Approval - Ansible Deploy"]:
         span = stage_body(text, masked, name)
         need(span and re.search(r"timeout\(time: 30, unit: 'MINUTES'\) \{\s*input message:", text[span[0]:span[1]]),
