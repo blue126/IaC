@@ -12,7 +12,7 @@
 
 | 时间 | 命令（在 `ansible/` 下） | 目标 | 结果 |
 |---|---|---|---|
-| 05:15 | `site.yml --check --diff` | 全部 | 与 12-19 早先的 dry run 一致：16 台可达主机加 key（fileserver 因缺 `python3-apt` 在 check 模式失败）；另 9 台补基线包、7 台 `%sudo` 改免密（都不含 fileserver，它在 check 模式第一步就失败了）；没有新的变更类型 |
+| 05:15 | `site.yml --check --diff` | 全部 | 与 12-19 早先的 dry run 一致：16 台主机加 key、9 台补基线包、7 台 `%sudo` 改免密（三个数都不含 fileserver：它缺 `python3-apt`，在 check 模式第一步就失败了）；没有新的变更类型 |
 | 05:20 | `site.yml --limit anki --diff` | anki | rc=0，changed=3（key、htop/net-tools/sudo/vim、`%sudo` 免密） |
 | 05:21 | `site.yml --limit 'all:!anki:!pve1:!container-lab' --diff` | 其余 18 台 | rc=2：17 台成功；jenkins（CT107）在第一步 `apt update_cache` 失败，没有改动 |
 | 05:24 | `site.yml --limit jenkins --tags ssh_keys --diff` | jenkins（CT107） | rc=0，changed=1（只加 key；dry run 里 CT107 本来只有这一项变更） |
