@@ -28,6 +28,15 @@
 - source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-gitea-lxc-and-deploy-retarget-plan.md`
   summary: Decide whether the Gitea LXC (and other LAN-only LXCs such as CT107 and CT110) should stay in `pve_lxc`, which `ansible/inventory/groups.yml` nests under `tailscale`, so `install-tailscale.yml` would enrol it in the tailnet.
   evidence: Review of story 4; `terraform/proxmox/gitea.tf` uses groups `pve_lxc`, `gitea` like `jenkins-agent.tf`. The design keeps Gitea LAN-only and unprivileged LXCs lack `/dev/net/tun`; only the `tailscale` role in `deploy-gitea.yml` was removed. Pre-existing pattern, not introduced here.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: Make the controller `Jenkinsfile` Check Changes stage diff against `GIT_PREVIOUS_SUCCESSFUL_COMMIT` (falling back to `HEAD~1` when unset) instead of `HEAD~1..HEAD`, so a push of several commits classifies every Terraform/playbook change and a failed build's playbooks are re-selected by the next build.
+  evidence: IaC-Homelab-Pipeline only classifies the last commit of a push; Replay/Restart/Rebuild all check out the latest main, so #268's `deploy-gitea.yml` (Ansible exit 4) could not be re-run from Jenkins and was run from the Mac. Keep the change small: `Jenkinsfile-peer` is planned to replace this pipeline.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: Decide whether the controller `Jenkinsfile` should hold `lock('iac-global')` like `Jenkinsfile-peer`, which is the "lock exclusion with IaC deploys" evidence `ci/agent-jobs.yml` still owes for n8n-rental.
+  evidence: The repository `Jenkinsfile` has neither `lock('iac-global')` nor `disableResume()`; only `Jenkinsfile-peer` does. Cost: an approval wait inside the lock would block n8n-rental for up to the 30-minute build timeout. `disableResume` adds little after the #385 guard.
+- source_spec: `Jenkinsfile` (PR #385 tfplan guard review)
+  summary: If the Jenkins controller ever gains accounts other than the owner, restrict the Replay permission to administrators, because Replay can edit the script and remove the in-script restart/replay apply guard.
+  evidence: PR #385 guards against accidental restart/replay applies only from inside the pipeline script; the Jenkins controller is single-user today, so no change is needed now.
 - retired: ccaf1e536bba
   reason: completed
   issue: 388
