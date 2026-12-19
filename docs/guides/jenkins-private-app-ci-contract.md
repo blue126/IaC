@@ -17,7 +17,7 @@
 所有者的补丁只能调整 CI 身份、锁、审批和清理：
 
 1. 发布作业用 `agent { label 'iac-apps' }`（单 executor）。checkout、Python、rsync 和 SSH 都以 `iac-apps` 用户直接在 agent 上运行。关闭 lightweight checkout，并设置 `disableResume()`、`disableConcurrentBuilds()`。
-2. 作业固定从 `main` 取源码。检查实际 checkout 的 SHA 与解析出的 `main` 一致，也与触发本次构建的 Gitea 推送 SHA（webhook 的 `$.after`，作业变量 `webhook_after`）一致。pipeline 在推送之后加载，取源码时 `main` 仍指向该 SHA，说明期间没有新推送，pipeline 与源码来自同一提交。没有推送 SHA 的构建（手动构建）一律拒绝。前提是 `main` 只前进、不被强推回旧提交。源码和 pipeline 都通过匿名 HTTP 从 Gitea 只读读取（`http://192.168.1.107:3000/admin/n8n-rental.git`），不绑定 SCM 凭据。不接受任意 ref、命令或环境参数。
+2. 作业固定从 `main` 取源码。检查实际 checkout 的 SHA 与解析出的 `main` 一致，也与触发本次构建的 Gitea 推送 SHA（webhook 的 `$.after`，作业变量 `webhook_after`）一致。pipeline 在推送之后加载，取源码时 `main` 仍指向该 SHA，说明期间没有新推送，pipeline 与源码来自同一提交。没有推送 SHA 的构建（手动构建）一律拒绝。前提是 `main` 只前进、不被强推回旧提交。源码和 pipeline 都通过匿名 HTTP 从 Gitea 只读读取（`http://192.168.1.119:3000/admin/n8n-rental.git`），不绑定 SCM 凭据。不接受任意 ref、命令或环境参数。
 3. 工具只用 agent 上预装的 `/opt/jenkins-toolchain`（锁定 Node `22.23.3`、clasp `2.4.2` 和 `ci/agent-toolchain.lock.json`），运行时不下载。Google stage 用 `python3 ci/deploy-model-maintenance.py` 直接调用 Apps Script API，不需要 clasp。
 4. 保留现有发布逻辑：
    - 本地 Python 调 n8n REST API。`https://n8n.willfan.me` 在内网解析到 `192.168.1.105:443`，`iac-apps` 的出站规则已放行这个地址。
