@@ -3,6 +3,8 @@ set -euo pipefail
 
 # Copy each root's Terraform state to terraform/<root>/terraform.tfstate so the
 # Ansible dynamic inventory (cloud.terraform.terraform_provider) can read it.
+# The inventory names that file explicitly (ansible/inventory/terraform.yml), so
+# off CT 107 terraform/proxmox needs only `terraform init -backend=false`.
 # HCP Terraform was suspended on 2026-12-09; states are local now:
 #   proxmox  - on the Jenkins controller (CT 107). Read directly on CT 107,
 #              otherwise copied over SSH (PROXMOX_STATE_SSH, default root@CT 107).

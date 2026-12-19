@@ -20,7 +20,15 @@ pipeline {
     stages {
         stage('Check Changes') {
             steps {
+                // A saved plan never outlives its build: drop any tfplan an
+                // earlier build left in this workspace, and clear the plan
+                // record so only this build's Terraform Plan stage can set it.
+                sh 'rm -f terraform/proxmox/tfplan'
                 script {
+                    env.HAS_TF_PLAN_CHANGES = 'false'
+                    env.TF_PLAN_BUILD = ''
+                    env.TF_PLAN_SHA256 = ''
+
                     // Get changed files since last commit
                     def changes = sh(
                         script: 'git diff --name-only HEAD~1 HEAD || echo ""',
@@ -262,6 +270,7 @@ pipeline {
             steps {
                 dir('terraform/proxmox') {
                     script {
+                        sh 'rm -f tfplan'
                         def exitCode = sh(
                             script: 'terraform plan -out=tfplan -input=false -detailed-exitcode',
                             returnStatus: true
@@ -272,6 +281,16 @@ pipeline {
                         env.HAS_TF_PLAN_CHANGES = (exitCode == 2) ? 'true' : 'false'
                         if (env.HAS_TF_PLAN_CHANGES == 'false') {
                             echo 'No infrastructure changes detected in Terraform plan.'
+                        } else {
+                            // Record which build wrote the plan and its digest;
+                            // Terraform Apply refuses any other plan file.
+                            def digest = sh(returnStdout: true, script: 'sha256sum tfplan | cut -d " " -f 1').trim()
+                            if (!(digest ==~ /[0-9a-f]{64}/)) {
+                                error 'Could not compute the sha256 of tfplan.'
+                            }
+                            env.TF_PLAN_SHA256 = digest
+                            env.TF_PLAN_BUILD = currentBuild.number.toString()
+                            echo "Saved plan for build ${env.TF_PLAN_BUILD}: sha256 ${digest}"
                         }
                     }
                 }
@@ -284,6 +303,7 @@ pipeline {
                 environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
             }
             steps {
+                script { assertPlanFromThisBuild() }
                 input message: 'Review the Terraform plan above. Proceed with apply?',
                       ok: 'Apply'
             }
@@ -295,8 +315,17 @@ pipeline {
                 environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
             }
             steps {
+                script { assertPlanFromThisBuild() }
                 dir('terraform/proxmox') {
-                    sh 'terraform apply -input=false tfplan'
+                    // Apply only the file the Plan stage of this build wrote.
+                    sh '''
+                        set -eu
+                        printf '%s  tfplan\\n' "$TF_PLAN_SHA256" | sha256sum --check --strict --status || {
+                            echo "tfplan does not match the plan this build recorded; refusing to apply." >&2
+                            exit 1
+                        }
+                        terraform apply -input=false tfplan
+                    '''
                     // Keep one copy per state serial beside the state.
                     sh '''
                         set -eu
@@ -386,7 +415,8 @@ pipeline {
 
     post {
         always {
-            // Cleanup sensitive files
+            // Cleanup sensitive files and the saved plan, whatever the result
+            sh 'rm -f terraform/proxmox/tfplan'
             sh 'rm -f $ANSIBLE_VAULT_PASSWORD_FILE'
             sh 'rm -f terraform/proxmox/secrets.auto.tfvars'
             sh 'rm -f terraform/oci/secrets.auto.tfvars'
@@ -397,5 +427,24 @@ pipeline {
         failure {
             echo 'Pipeline failed. Check the logs for details.'
         }
+    }
+}
+
+// Refuses unless this run is an ordinary build whose own Terraform Plan stage
+// saved the plan. A Restart from Stage skips Check Changes and Terraform Plan
+// and inherits the earlier build's environment (HAS_TF_PLAN_CHANGES included)
+// while the workspace holds whatever an earlier build left; a Replay runs an
+// edited script. Neither may apply: start a new build instead.
+def assertPlanFromThisBuild() {
+    def restarted = currentBuild.getBuildCauses('org.jenkinsci.plugins.pipeline.modeldefinition.causes.RestartDeclarativePipelineCause')
+    def replayed = currentBuild.getBuildCauses('org.jenkinsci.plugins.workflow.cps.replay.ReplayCause')
+    if (restarted || replayed) {
+        error 'Terraform apply is refused in a restarted or replayed build. Start a new build so Terraform Plan runs again.'
+    }
+    if (env.TF_PLAN_BUILD != currentBuild.number.toString()) {
+        error "The saved plan was not written by this build (recorded build: '${env.TF_PLAN_BUILD}', this build: ${currentBuild.number}); refusing to apply."
+    }
+    if (!(env.TF_PLAN_SHA256 ==~ /[0-9a-f]{64}/)) {
+        error 'No plan digest was recorded in this build; refusing to apply.'
     }
 }

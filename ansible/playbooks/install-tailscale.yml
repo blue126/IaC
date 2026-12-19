@@ -1,6 +1,7 @@
 ---
 - name: Install Tailscale
-  hosts: tailscale
+  # lan_only: see inventory/groups.yml.
+  hosts: tailscale:!lan_only
   become: true
   roles:
     - tailscale
