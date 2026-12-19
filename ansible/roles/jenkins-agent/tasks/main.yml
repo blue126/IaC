@@ -40,6 +40,7 @@
       - ansible_architecture == 'x86_64'
 
 - name: Read peer user namespace mapping
+  check_mode: false
   ansible.builtin.command: cat /proc/self/uid_map
   register: jenkins_agent_uid_mapping
   changed_when: false
@@ -51,6 +52,7 @@
       - jenkins_agent_uid_mapping.stdout.split()[1] | int > 0
 
 - name: Inspect existing reserved peer accounts
+  check_mode: false
   ansible.builtin.command: "getent passwd {{ item.name }}"
   loop: "{{ jenkins_agent_instances }}"
   register: jenkins_agent_existing_accounts
