@@ -23,12 +23,18 @@
 - 补基线包：anki、fileserver（先自动装了 `python3-apt`）、homepage、immich、netbox、openbao-testbed-bao/control、pbs、proxmox-datacenter-manager、rustdesk。
 - `%sudo ALL=(ALL:ALL) ALL` 改为 `%sudo ALL=(ALL) NOPASSWD: ALL`：homepage、immich、netbox、openbao-testbed-bao/control、proxmox-datacenter-manager、rustdesk，以及本次才装上 sudo 的 anki、pbs、fileserver。后三台用 root 登录，sudo 组没有成员。
 
-跳过：pve1、container-lab 已关机，不可达，未运行。开机后需补跑 `site.yml --limit pve1,container-lab`。
+跳过：pve1、container-lab 已关机，不可达，未运行。已于 07:11 UTC 补跑，见下文“补跑：pve1、container-lab”。
 
 ## 验收
 
 - 在 CT107 上以 `jenkins` 用户、只用 `/var/lib/jenkins/.ssh/id_ed25519`（`IdentitiesOnly=yes`、`BatchMode=yes`）SSH 到上述 19 台并执行 `python3`：全部返回 pong。
 - 05:26 全量 `site.yml --check --diff` 重跑：19 台可达主机全部 `changed=0`、`failed=0`；只有 pve1、container-lab 不可达。
+
+## 补跑：pve1、container-lab（07:11 UTC）
+
+- 代码：`origin/main` caea2af。pve1 已开机；container-lab（pve2 VM 234）平时保持关机，经仓库所有者同意临时拉起一次，跑完后已关机。
+- 命令：`site.yml --limit 'pve1,container-lab' --check --diff`，再去掉 `--check` 真实运行。两次都是每台 changed=1，只加 `jenkins@homelab`。
+- 验收：两台去重后的 key 集合各多 1 把、没有减少（pve1 的文件里原有大量重复行，模块写入时一并去重）；重跑 `--check --diff` 为 changed=0；在 CT107 上以 `jenkins` 用户登录两台并 `sudo -n true` 成功。
 
 ## 补充：CT107 的 HashiCorp apt 源（05:40 UTC）
 
