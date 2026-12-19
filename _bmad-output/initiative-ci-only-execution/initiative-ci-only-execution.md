@@ -27,14 +27,14 @@ risk: high
 
 - R1 (SPEC CAP-8, decisions-1106 #19–#21): CT110 peer 以 `iac-deploy`、`iac-apps` 两个隔离身份运行，Verify 通过，出站探测证明私有网段只能到声明的主机，首次 Terraform 变更只有 CT110 及其 inventory。
 - R2 (SPEC CAP-8, decisions-1106 Watchdog): 运维者可用已验证备份手动恢复 Jenkins，恢复演练在隔离副本上有实测证据；没有已验证备份时，controller 变更和归零都不进行。
-- R3 (decisions-1106 #16, #19): 运维者在批准前能看到 Proxmox 和 OCI 的真实 plan 预览；Jenkins 没有独立的只读 plan job，本地只读 plan 仍可用。
+- R3 (decisions-1106 #16, #19, architecture AD-4): 运维者在批准前能看到 Proxmox 和 OCI 的真实 plan 预览；Jenkins 没有独立的只读 plan job。上 `pg` 前，proxmox 的预览是 Jenkins 审批前的 plan（Mac 上不能 plan proxmox），oci 在其写者 Mac 上 plan；上 `pg` 后，Mac 用只读角色 `tf_reader` 对真实 state 跑 plan，以验收测试 T2 通过为前提，T2 不过则只用 Jenkins 审批前的 plan。
 - R4 (decisions 5): 全部存续 job 都在 peer 上运行并有调度和清理证据，获批后 controller executor 归零，正常 plan、deploy、agent 重连和重复运行都通过。
 - R5 (SPEC CAP-1, decisions 1): PR 只验证、不改受管环境；只有不可变 `main` SHA 在绑定计划获批后才进入变更阶段。
-- R6 (SPEC CAP-2, decisions 2): Jenkins 对 `terraform/proxmox`（`iac-proxmox-lab`）和 `terraform/oci`（`iac-oci`）完成可审计的 plan 和 apply，没有本地 state 和并发 writer。
+- R6 (SPEC CAP-2, decisions 2, architecture AD-4): Jenkins 对 `terraform/proxmox` 和 `terraform/oci` 完成可审计的 plan 和 apply；每个 root 任一时刻只有一个写者（AD-4 写者表），目标 state 在带锁、有备份的 `pg` backend 上。过渡期 proxmox 由 CT107 controller 写本地 state，oci 由 Mac 写。
 - R7 (SPEC CAP-3): 部署前独立批准刷新后的 inventory、主机、playbook、tags 和 limit，Verify 通过后流水线才算成功。
 - R8 (SPEC CAP-4): Terraform import、state、destroy 和手动 playbook 都使用类型化参数、预览、审批、锁、审计和恢复证据，不存在任意命令入口。
 - R9 (decisions 1, 取代 SPEC CAP-6): GitHub `main` 是 Jenkins 唯一的 IaC 代码来源，webhook 必须通过 GitHub 签名校验，且只能请求执行，不能选择代码或命令。
-- R10 (decisions 2–3, decisions-1106 #13, architecture AD-1, AD-9): 移交完成后，受管环境变更只由 Jenkins 执行，例外只有 AD-9 记录的 bootstrap 或灾难恢复、AD-1 的 `control-plane` 操作（从 Mac 运行并按 AD-9 格式记录），以及 RemoteCC 的 `wsctl`；本地只读 plan 仍然允许，其他本地写操作不允许。
+- R10 (decisions 2–3, decisions-1106 #13, architecture AD-1, AD-9): 移交完成后，受管环境变更只由 Jenkins 执行，例外只有 AD-9 记录的 bootstrap 或灾难恢复、AD-1 的 `control-plane` 操作（从 Mac 运行并按 AD-9 格式记录），RemoteCC 的 `wsctl`，以及 oci 交给 Jenkins 之前由 Mac 作为唯一写者（AD-4 过渡期）；本地只读 plan 按 R3 允许，其他本地写操作不允许。
 - R11 (decisions-1106 Gitea): Gitea 运行在独立 LXC 上，服务和数据迁移后验证通过，CT107 可以整 CT 恢复。
 
 ## Constraints
@@ -43,7 +43,7 @@ risk: high
 - PR 验证是质量检查，不是安全边界；改动 workflow、`scripts/ci/`、`tests/ci/` 的 PR 在合并时审查；PR 不得获得 mutation 凭据、部署 SSH 身份或 controller 文件系统（SPEC Constraints, decisions-1106 #6）。
 - deploy、apps 使用独立非 root 身份、service 和私有 workspace，没有共享可写路径（SPEC Constraints, decisions-1106 #20）。
 - Terraform 和 Ansible 分别审批，绑定不可变 SHA、plan 或 inventory 摘要、审批人和全局锁；同一运维者可以完成两次审批，但必须是两条独立记录（SPEC Constraints, decisions 4, decisions-1106 #10）。
-- 每个 Terraform root 只对应一个 HCP workspace；执行前验证 local execution mode 和 state lineage（SPEC Constraints）。
+- 每个 Terraform root 任一时刻只有一个写者；执行前核对写者、lineage 和 serial，不允许两份可写 state（architecture AD-4）。`pg` 主机在网关上，任何改动需用户明确授权（architecture AD-16）。
 - Secret、原始 plan、tfvars、Vault 密码、OCI 私钥和 state backup 不进 Git、普通日志或持久 workspace（SPEC Constraints）。
 - Controller 恢复只使用版本组合匹配、备份后没有生产写入的已验证备份；备份前先排空任务（SPEC Constraints, decisions-1106 #5, Watchdog）。
 - 部署密钥存放在 Jenkins Credentials，审批后才注入；Mailer 的 Resend key 是唯一例外（decisions-1106 #17）。
@@ -81,5 +81,6 @@ risk: high
 - Decision: 2026-11-05 移交后允许本地只读 plan，不允许写。
 - Decision: 2026-11-05 用户同意解除 Jenkins 流水线冻结；本地证据显示 `IaC-Homelab-Pipeline` 已在 2026-10-27 解冻，无需动作，线上现状待登录确认。
 - Decision: 2026-11-06 `decisions-2026-11-06.md` 优先于 SPEC 和 11-05 决策：Jenkins 改用标准 agent 流程，去掉 root runner、admission、watchdog 和只读 plan job。recovery 计划和 bootstrap 指南已删除，待按新设计重写；旧版见 Git 历史。
-- Source conflict: R6 和 Constraints 里“每个 Terraform root 只对应一个 HCP workspace”，以及架构 AD-4、AD-5 的 HCP preflight 和 HCP 令牌，与 2026-12-09 停用 HCP 后的现状（`terraform/proxmox/versions.tf`、架构 memlog 2026-12-16）不符；等 REPLAN 和架构更新处理。
+- Source conflict（已解决 2026-12-19）: R6 和 Constraints 里“每个 Terraform root 只对应一个 HCP workspace”，以及架构 AD-4、AD-5 的 HCP preflight 和 HCP 令牌，与 2026-12-09 停用 HCP 后的现状不符；架构已按 2026-12-16 决定更新（#366），R3、R6、R10 和 Constraints 随之修改。
+- Decision: 2026-12-16 HCP 停用后改为单写者模型：每个 root 一个写者，另一侧只读副本；目标 state backend 为网关上的 `pg`；proxmox 在 CT110 接手前留在 CT107，state 只迁一次（CT107 文件 → `pg`）；oci 先迁到 `pg` 仍由 Mac 写，`pg` 和 CT110 就绪后写者换成 Jenkins。两份可写 state 已否决（local state 无跨机器锁和同步）。
 - Decision: 2026-11-05 给 `/github-webhook/` 加 HMAC secret 并由 Jenkins 校验，列入第一个 epic，排在最前面，因为公网入口当前可能已经在触发流水线。
