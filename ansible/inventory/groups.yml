@@ -16,5 +16,22 @@ all:
         pve_vms:
         bare_metal:
 
+    # Hosts that stay off the tailnet even though `tailscale` above reaches
+    # them through pve_lxc. install-tailscale.yml targets `tailscale:!lan_only`
+    # and the tailscale role skips members, so deploy playbooks that list the
+    # role (deploy-jenkins.yml, deploy-cloudflared.yml) leave them alone too.
+    # Children are the per-service groups the Terraform `ansible_host`
+    # resources assign; hosts cannot be named here, because the
+    # cloud.terraform inventory plugin rejects a host another source declared
+    # first. A host whose `ansible_host` has no service group of its own
+    # (e.g. netbox, groups = ["pve_vms"]) needs one in Terraform before it can
+    # be listed. Never list a group named after a host that has no such group:
+    # the empty group would shadow the host in `hosts:` patterns.
+    lan_only:
+      children:
+        gitea:          # CT119; LAN-only per docs/planning/2026-12-19-gitea-off-ct107.md (G8)
+        jenkins:        # CT107, Jenkins controller
+        jenkins_agent:  # CT110, Jenkins agent
+
     pve_lxc:
     pve_vms:

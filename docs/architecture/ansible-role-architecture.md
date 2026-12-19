@@ -49,7 +49,7 @@ ansible/
 |------|------|--------|
 | `common` | 安装基础包、部署 SSH 公钥、配置 sudo | 所有主机（via `site.yml`） |
 | `docker` | 安装 Docker Engine + Compose 插件 | immich, netbox, rustdesk |
-| `tailscale` | 安装 Tailscale VPN，处理 LXC 特殊配置 | 所有 tailscale 组成员 |
+| `tailscale` | 安装 Tailscale VPN，处理 LXC 特殊配置 | `tailscale` 组中不属于 `lan_only` 的主机；其他主机即使 playbook 列了此 role 也整体跳过 |
 | `cloudflared` | 默认安装 cloudflared；当 `cloudflared_configure_tunnel` 为 true 时，可选地管理本机 Cloudflare Tunnel 配置、凭据和 systemd 服务 | 需要由 Cloudflare Tunnel 暴露的主机 |
 
 ### 应用服务 Role（8 个）
@@ -352,9 +352,9 @@ Role 之间不使用 `meta/main.yml` 声明依赖，而是在 playbook 的 `role
 | `deploy-caddy.yml` | caddy | caddy | 自定义二进制（含 SSH 预启动） |
 | `deploy-anki.yml` | anki | anki | pip venv |
 | `deploy-n8n.yml` | n8n | docker → n8n | Docker Compose（现有 LXC 内） |
-| `install-tailscale.yml` | tailscale | tailscale | 脚本安装 |
+| `install-tailscale.yml` | tailscale:!lan_only | tailscale | 脚本安装 |
 | `deploy-fileserver.yml` | fileserver | fileserver | 系统包（TurnKey 自带 Samba） |
-| `deploy-cloudflared.yml` | jenkins | common → tailscale → cloudflared | 系统包 + 可选本机 Tunnel 配置 |
+| `deploy-cloudflared.yml` | jenkins | common → tailscale（jenkins 属 `lan_only`，跳过）→ cloudflared | 系统包 + 可选本机 Tunnel 配置 |
 | `sync-netbox.yml` | pve_lxc:pve_vms:proxmox_cluster | netbox-sync | API 同步 |
 
 ---

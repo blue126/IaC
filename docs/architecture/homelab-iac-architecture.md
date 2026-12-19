@@ -418,9 +418,16 @@ all:
         pve_lxc:
         pve_vms:
         oci:
+    lan_only:                    # 不进 tailnet：install-tailscale.yml 用 tailscale:!lan_only，tailscale role 跳过成员
+      children:
+        gitea:                   # CT119
+        jenkins:                 # CT107
+        jenkins_agent:           # CT110
     pve_vms:
     pve_lxc:
 ```
+
+`lan_only` 只能列 Terraform `ansible_host` 给出的服务组，不能直接列主机：`cloud.terraform` inventory 插件遇到已被别的来源声明的主机会整份报错。
 
 ### Ansible Playbook 模式
 
