@@ -2,3 +2,8 @@
 - name: Update PBS initramfs
   ansible.builtin.command: update-initramfs -u
   changed_when: true
+
+- name: Reload systemd manager configuration
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  tags: [smartd]

@@ -81,4 +81,5 @@ risk: high
 - Decision: 2026-11-05 移交后允许本地只读 plan，不允许写。
 - Decision: 2026-11-05 用户同意解除 Jenkins 流水线冻结；本地证据显示 `IaC-Homelab-Pipeline` 已在 2026-10-27 解冻，无需动作，线上现状待登录确认。
 - Decision: 2026-11-06 `decisions-2026-11-06.md` 优先于 SPEC 和 11-05 决策：Jenkins 改用标准 agent 流程，去掉 root runner、admission、watchdog 和只读 plan job。recovery 计划和 bootstrap 指南已删除，待按新设计重写；旧版见 Git 历史。
+- Source conflict: R6 和 Constraints 里“每个 Terraform root 只对应一个 HCP workspace”，以及架构 AD-4、AD-5 的 HCP preflight 和 HCP 令牌，与 2026-12-09 停用 HCP 后的现状（`terraform/proxmox/versions.tf`、架构 memlog 2026-12-16）不符；等 REPLAN 和架构更新处理。
 - Decision: 2026-11-05 给 `/github-webhook/` 加 HMAC secret 并由 Jenkins 校验，列入第一个 epic，排在最前面，因为公网入口当前可能已经在触发流水线。

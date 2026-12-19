@@ -141,9 +141,9 @@ for core_phase in jenkins["core"]["upgrade_path"]:
     require(core_phase["sha256"] == expected_core_sha256[core_phase["version"]],
             f"Core checksum drifted: {core_phase['version']}")
 require(jenkins["java"]["upgrade"]["package_version"]
-        == "25.0.4.1.0+1-0", "Temurin package target drifted")
+        == "25.0.5.1.0+2-0", "Temurin package target drifted")
 require(jenkins["java"]["upgrade"]["package_sha256"]
-        == "3b130707c6b65c00d642b4aa2601f04207ff5d458ee75409ddea0f47cf05a7c5",
+        == "6b49259e57f124c13913db2aa0a79cdc9a2079d3fa8c9f14f4db9b5067f143fc",
         "Temurin package checksum drifted")
 expected_java_dependencies = {
     "p11-kit-modules": (

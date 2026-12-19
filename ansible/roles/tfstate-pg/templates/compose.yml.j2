@@ -1,0 +1,30 @@
+# Managed by Ansible (role tfstate-pg). Do not edit on the host.
+services:
+  tfstate-pg:
+    image: {{ tfstate_pg_image }}
+    container_name: tfstate-pg
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/tfstate-pg/superuser-password
+    command:
+      - postgres
+      - -c
+      - listen_addresses={{ tfstate_pg_listen_address }}
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/tfstate-pg/tls/server.crt
+      - -c
+      - ssl_key_file=/etc/tfstate-pg/tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/tfstate-pg/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - ./data:/var/lib/postgresql
+      - ./tls:/etc/tfstate-pg/tls:ro
+      - ./pg_hba.conf:/etc/tfstate-pg/pg_hba.conf:ro
+      - ./superuser-password:/run/tfstate-pg/superuser-password:ro

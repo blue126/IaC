@@ -8,13 +8,13 @@ jobs:
   IaC-Homelab-Pipeline:
     node: iac-deploy
     unix_user: iac-deploy
-    profile: deploy
     pipeline: Jenkinsfile-peer
+    lightweight_checkout: false
     branch: main
     scope: ['root:proxmox', 'service:n8n']
     credentials_by_stage:
-      terraform: [hcp-proxmox-deploy, proxmox-deploy]
-      ansible: [ansible-approved-scope]
+      terraform: [proxmox-deploy]
+      ansible: [ansible-vault-password, ansible-deploy-ssh]
     enabled: false
     evidence: null
   Webhook-Router:
@@ -31,23 +31,22 @@ jobs:
   n8n-rental:
     node: iac-apps
     unix_user: iac-apps
-    profile: apps-publish
     repository: private-owner-managed
-    source_baseline: a1fd564534a7ec991b5b7fb0c0a13e71bad3fe8a
+    # Private repository main with Jenkinsfile-peer (n8n-rental PRs #15, #17).
+    source_baseline: 91ad60233ccac385b7a3500c3ebbc616b326c144
+    private_pipeline: Jenkinsfile-peer
+    lightweight_checkout: false
+    scm: anonymous-read-only-gitea-http
     scope: ['service:n8n']
     patch_contract: docs/guides/jenkins-private-app-ci-contract.md
     credentials_by_stage:
-      publish: [ct106-publish-ssh]
+      publish: [n8n-api-key, ct106-publish-ssh]
       google: [google-clasp]
-    enabled: false
-    evidence: null
-  n8n-rental-clasp-validation:
-    node: iac-apps
-    unix_user: iac-apps
-    profile: apps-validation
-    source: retain-inline-repair-bundle-and-test-sha
-    scope: ['service:n8n']
-    patch_contract: docs/guides/jenkins-private-app-ci-contract.md
-    secrets: []
-    enabled: false
-    evidence: null
+    # Enabled as a named exception (tests/ci/jenkins-agent-jobs-test.py).
+    # Still owed: cleanup after agent reconnect, lock exclusion with IaC deploys.
+    enabled: true
+    evidence: 'Jenkins n8n-rental #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven; #29 approval timeout aborted with cleanup proven'
+
+# n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
+# clasp deploy path that n8n-rental main no longer uses. The Jenkins job is
+# disabled on the controller and has no peer entry.

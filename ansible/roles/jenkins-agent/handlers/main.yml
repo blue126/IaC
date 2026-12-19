@@ -1,10 +1,11 @@
 ---
-# Never restart the remoting service from the job that is updating it.
-- name: Queue Jenkins agent maintenance
-  ansible.builtin.copy:
-    content: "pending\n"
-    dest: /var/lib/jenkins-agent-control/agent-update-pending
-    owner: root
-    group: root
-    mode: "0600"
-  when: jenkins_agent_activate | bool and jenkins_agent_runner_before_staging.rc == 0
+- name: Restart Jenkins agents
+  ansible.builtin.systemd:
+    name: "jenkins-agent@{{ item.name }}"
+    state: restarted
+    daemon_reload: true
+  loop: "{{ jenkins_agent_instances }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: jenkins_agent_activate | bool
+  no_log: true

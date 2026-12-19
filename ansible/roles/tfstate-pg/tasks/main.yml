@@ -1,0 +1,78 @@
+---
+# The gateway has no Python interpreter: raw only (see bare_metal/hosts.yml).
+- name: Create the backend directories
+  ansible.builtin.raw: >-
+    mkdir -p {{ tfstate_pg_dir }}/data {{ tfstate_pg_dir }}/tls &&
+    chmod 0700 {{ tfstate_pg_dir }}
+  changed_when: false
+
+- name: Write the backend configuration files
+  ansible.builtin.raw: |
+    set -e
+    tmp=$(mktemp)
+    cat > "$tmp" <<'TFSTATE_PG_EOF'
+    {{ item.content }}
+    TFSTATE_PG_EOF
+    dest={{ tfstate_pg_dir }}/{{ item.path }}
+    if ! cmp -s "$tmp" "$dest"; then
+      mv "$tmp" "$dest"; echo CHANGED
+    else
+      rm -f "$tmp"
+    fi
+    chown {{ item.owner }} "$dest" && chmod {{ item.mode }} "$dest"
+  register: tfstate_pg_files
+  changed_when: "'CHANGED' in tfstate_pg_files.stdout"
+  no_log: "{{ item.secret }}"
+  loop:
+    - {path: compose.yml, content: "{{ lookup('template', 'compose.yml.j2') }}", owner: "0:0", mode: "0644", secret: false}
+    - {path: pg_hba.conf, content: "{{ lookup('template', 'pg_hba.conf.j2') }}", owner: "70:70", mode: "0640", secret: false}
+    - {path: tls/server.crt, content: "{{ lookup('file', 'server.crt') }}", owner: "70:70", mode: "0644", secret: false}
+    - {path: tls/server.key, content: "{{ tfstate_pg_tls_key }}", owner: "70:70", mode: "0600", secret: true}
+    - {path: superuser-password, content: "{{ vault_tfstate_pg_superuser_password }}", owner: "70:70", mode: "0600", secret: true}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Start the backend container
+  ansible.builtin.raw: cd {{ tfstate_pg_dir }} && docker compose up -d 2>&1
+  register: tfstate_pg_up
+  changed_when: "'Started' in tfstate_pg_up.stdout or 'Recreated' in tfstate_pg_up.stdout"
+
+- name: Wait for the backend to accept connections
+  ansible.builtin.raw: >-
+    for i in $(seq 1 30); do
+    docker exec tfstate-pg pg_isready -U postgres -h /var/run/postgresql && exit 0;
+    sleep 2; done; exit 1
+  changed_when: false
+
+- name: Reload the backend configuration
+  ansible.builtin.raw: docker exec tfstate-pg psql -U postgres -tAc 'SELECT pg_reload_conf()'
+  changed_when: false
+
+- name: Apply roles and databases
+  ansible.builtin.raw: |
+    docker exec -i tfstate-pg psql -U postgres -q <<'TFSTATE_PG_EOF'
+    {{ lookup('template', 'roles.sql.j2') }}
+    TFSTATE_PG_EOF
+  changed_when: false
+  no_log: true
+
+- name: Apply schema, history trigger and grants per database
+  ansible.builtin.raw: |
+    docker exec -i tfstate-pg psql -U postgres -q -d {{ item.name }} <<'TFSTATE_PG_EOF'
+    {{ lookup('template', 'schema.sql.j2') }}
+    TFSTATE_PG_EOF
+  changed_when: false
+  loop: "{{ tfstate_pg_databases }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Publish the internal name of the backend
+  ansible.builtin.raw: |
+    if ! uci show dhcp | grep -q "name='{{ tfstate_pg_server_name.split('.')[0] }}'"; then
+      sid=$(uci add dhcp domain)
+      uci set dhcp.$sid.name='{{ tfstate_pg_server_name.split('.')[0] }}'
+      uci set dhcp.$sid.ip='{{ tfstate_pg_listen_address }}'
+      uci commit dhcp && /etc/init.d/dnsmasq reload && echo CHANGED
+    fi
+  register: tfstate_pg_dns
+  changed_when: "'CHANGED' in tfstate_pg_dns.stdout"

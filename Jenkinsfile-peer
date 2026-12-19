@@ -1,67 +1,266 @@
-// Activate this protected-main entry only after its staged peer run is verified.
+// Standard agent flow on the iac-deploy identity. The job stays disabled in
+// ci/agent-jobs.yml. The Terraform stage refuses before init while
+// terraform/proxmox still declares the local backend on the controller (CT107).
 pipeline {
-    agent none
+    agent { label 'iac-deploy' }
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds()
+        disableResume()
+        disableRestartFromStage()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
         timestamps()
         ansiColor('xterm')
-        buildDiscarder(logRotator(numToKeepStr: '10'))
-        timeout(time: 60, unit: 'MINUTES')
     }
     stages {
         stage('IaC peer transaction') {
-            agent { label 'iac-deploy' }
             steps {
                 script {
-                    def wrapper = '/usr/bin/python3 /opt/jenkins-agent/control/runner-client.py'
-                    def parse = { text -> new groovy.json.JsonSlurperClassic().parseText(text) }
-                    def run = parse(sh(script: "${wrapper} start", returnStdout: true).trim())
-                    if (!(run.nonce instanceof String) || !(run.nonce ==~ /[A-Za-z0-9_-]{16,128}/)) { error 'Invalid peer nonce' }
-                    env.PEER_NONCE = run.nonce
-                    try {
-                        def previousPhase = null
-                        while (true) {
-                            def status = parse(sh(script: '/usr/bin/python3 /opt/jenkins-agent/control/runner-client.py status --nonce "$PEER_NONCE"', returnStdout: true).trim())
-                            if (status.phase && status.phase != previousPhase) {
-                                echo "Peer stage: ${status.phase}"
-                                if (status.summary) { echo groovy.json.JsonOutput.toJson(status.summary) }
-                                previousPhase = status.phase
-                            }
-                            if (status.status == 'failed' || status.status == 'refused') { error 'Peer transaction failed or quarantined' }
-                            if (status.status == 'completed') {
-                                if (status.exit_code != 0) { error 'Peer verification failed' }
-                                echo groovy.json.JsonOutput.toJson(status.summary)
-                                break
-                            }
-                            if (status.phase in ['terraform-approval', 'ansible-approval']) {
-                                if (!(status.manifest_digest instanceof String) || !(status.manifest_digest ==~ /[0-9a-f]{64}/)) { error 'Invalid peer manifest digest' }
-                            }
-                            if (status.phase == 'terraform-approval') {
+                    lock('iac-global') {
+                        def markerWritten = false
+                        withEnv([
+                            'PATH=/opt/jenkins-toolchain/bin:/usr/bin:/bin',
+                            'TF_CLI_CONFIG_FILE=/opt/jenkins-toolchain/terraform.rc',
+                            'TF_IN_AUTOMATION=1',
+                            'CHECKPOINT_DISABLE=1',
+                            'ANSIBLE_COLLECTIONS_PATH=/opt/jenkins-toolchain/collections',
+                            'MARKERS=/var/lib/jenkins-agent-markers',
+                        ]) {
+                            try {
+                                // 1. Refuse while either identity has a run in progress; an
+                                // unreadable marker directory counts as a run in progress.
+                                stage('Markers') {
+                                    def busy = sh(returnStatus: true, script: '''
+                                        set -eu
+                                        for identity in iac-deploy iac-apps; do
+                                            directory="$MARKERS/$identity"
+                                            if ! test -r "$directory" || ! test -x "$directory"; then
+                                                echo "Marker directory $directory is unreadable; treating it as in progress." >&2
+                                                exit 1
+                                            fi
+                                            if test -e "$directory/in-progress" || test -L "$directory/in-progress"; then
+                                                echo "Identity $identity has a run in progress." >&2
+                                                exit 1
+                                            fi
+                                        done
+                                    ''')
+                                    if (busy != 0) {
+                                        error 'Another peer run is in progress or its marker is unreadable; refusing before any credential binding.'
+                                    }
+                                    // noclobber: creation fails if another run wrote the marker meanwhile.
+                                    sh '''
+                                        set -eu
+                                        set -C
+                                        printf '%s\\n' "$BUILD_URL" > "$MARKERS/iac-deploy/in-progress"
+                                    '''
+                                    markerWritten = true
+                                }
+
+                                // 2. Resolve the head of main once and keep the immutable SHA.
+                                stage('Source') {
+                                    sh '''
+                                        set -eu
+                                        find . -mindepth 1 -delete
+                                        git init -q .
+                                        git fetch --no-tags https://github.com/blue126/IaC.git refs/heads/main
+                                    '''
+                                    def sha = sh(returnStdout: true, script: 'git rev-parse FETCH_HEAD').trim()
+                                    if (!(sha ==~ /[0-9a-f]{40}/)) {
+                                        error 'Could not resolve origin/main to a commit SHA.'
+                                    }
+                                    env.PEER_SHA = sha
+                                    sh 'git checkout -q --detach "$PEER_SHA"'
+                                    echo "Resolved origin/main to ${sha}"
+                                }
+
+                                // 3. The running pipeline must be the file at the resolved SHA.
+                                stage('Pipeline drift') {
+                                    if (!(env.GIT_COMMIT ==~ /[0-9a-f]{40}/)) {
+                                        error 'GIT_COMMIT is not set; cannot prove the running pipeline matches the resolved SHA.'
+                                    }
+                                    def drift = sh(returnStatus: true, script: '''
+                                        set -eu
+                                        git fetch --no-tags https://github.com/blue126/IaC.git "$GIT_COMMIT"
+                                        git diff --quiet "$GIT_COMMIT" "$PEER_SHA" -- Jenkinsfile-peer
+                                    ''')
+                                    if (drift != 0) {
+                                        error 'The running Jenkinsfile-peer differs from the file at the resolved origin/main SHA; stopping.'
+                                    }
+                                }
+
+                                // 4. The job list at the SHA must record lightweight checkout off.
+                                stage('Job list') {
+                                    def recorded = sh(returnStatus: true, script: '''
+                                        awk '
+                                            /^  [^ #][^:]*:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); next }
+                                            job == "IaC-Homelab-Pipeline" && /^    lightweight_checkout:[[:space:]]*false[[:space:]]*$/ { found = 1 }
+                                            END { exit found ? 0 : 1 }
+                                        ' ci/agent-jobs.yml
+                                    ''')
+                                    if (recorded != 0) {
+                                        error 'ci/agent-jobs.yml at the resolved SHA does not record lightweight_checkout: false for this job.'
+                                    }
+                                }
+
+                                // 5. Fail closed while the state still lives in a local backend.
+                                stage('Backend') {
+                                    def backendStatus = sh(returnStatus: true, script: 'grep -q \'backend "local"\' terraform/proxmox/versions.tf')
+                                    if (backendStatus != 1) {
+                                        error 'terraform/proxmox still declares backend "local" (or versions.tf is unreadable). Switch it to the shared backend before this pipeline runs Terraform.'
+                                    }
+                                }
+
+                                // 6. Plan; credentials are bound for this step only.
+                                stage('Terraform Plan') {
+                                    dir('terraform/proxmox') {
+                                        withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
+                                            sh 'terraform init -input=false -lockfile=readonly'
+                                            sh 'terraform plan -input=false -lock-timeout=5m -var-file="$TF_VARS" -out=tfplan'
+                                        }
+                                    }
+                                }
+
+                                // 7. Approval, bounded inside the lock.
                                 stage('Approval - Terraform Apply') {
-                                    echo groovy.json.JsonOutput.toJson(status.summary)
-                                    input message: "Review the Terraform plan above. Proceed with apply? Manifest: ${status.manifest_digest}",
-                                          id: "TF-${status.manifest_digest}", submitter: 'iac-approvers', ok: 'Apply'
-                                    withEnv(["PEER_MANIFEST_DIGEST=${status.manifest_digest}"]) {
-                                        sh '/usr/bin/python3 /opt/jenkins-agent/control/runner-client.py approval --nonce "$PEER_NONCE" --stage terraform --digest "$PEER_MANIFEST_DIGEST"'
+                                    timeout(time: 60, unit: 'MINUTES') {
+                                        input message: "Review the Terraform plan above for ${env.PEER_SHA}. Apply this saved plan?",
+                                              ok: 'Apply', submitter: 'iac-approvers'
                                     }
                                 }
-                            }
-                            if (status.phase == 'ansible-approval') {
+
+                                // 8. Apply exactly the saved plan.
+                                stage('Terraform Apply') {
+                                    dir('terraform/proxmox') {
+                                        withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
+                                            sh 'terraform apply -input=false -lock-timeout=5m tfplan'
+                                        }
+                                    }
+                                }
+
+                                // 9. Refresh the inventory state copy.
+                                stage('Refresh Inventory') {
+                                    sh './scripts/refresh-terraform-state.sh proxmox'
+                                }
+
+                                // 10. Second approval, bounded inside the lock.
                                 stage('Approval - Ansible Deploy') {
-                                    echo groovy.json.JsonOutput.toJson(status.summary)
-                                    input message: "Proceed with Ansible deployment? Exact refreshed scope: ${status.manifest_digest}",
-                                          id: "ANSIBLE-${status.manifest_digest}", submitter: 'iac-approvers', ok: 'Deploy'
-                                    withEnv(["PEER_MANIFEST_DIGEST=${status.manifest_digest}"]) {
-                                        sh '/usr/bin/python3 /opt/jenkins-agent/control/runner-client.py approval --nonce "$PEER_NONCE" --stage ansible --digest "$PEER_MANIFEST_DIGEST"'
+                                    timeout(time: 60, unit: 'MINUTES') {
+                                        input message: "Proceed with the Ansible deployment for ${env.PEER_SHA}?",
+                                              ok: 'Deploy', submitter: 'iac-approvers'
                                     }
                                 }
+
+                                // 11. Deploy and verify. ANSIBLE_SSH_ARGS drops ControlMaster and
+                                // ControlPersist from ansible.cfg so no SSH master outlives the step.
+                                stage('Ansible Deploy') {
+                                    dir('ansible') {
+                                        withCredentials([
+                                            string(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASS'),
+                                            sshUserPrivateKey(credentialsId: 'ansible-deploy-ssh', keyFileVariable: 'ANSIBLE_PRIVATE_KEY_FILE'),
+                                        ]) {
+                                            withEnv(['ANSIBLE_SSH_ARGS=-o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null']) {
+                                                sh '''
+                                                    set -eu
+                                                    vault_file="$(mktemp "$TMPDIR/vault-pass.XXXXXX")"
+                                                    trap 'rm -f "$vault_file"' EXIT
+                                                    chmod 0600 "$vault_file"
+                                                    printf '%s\\n' "$VAULT_PASS" > "$vault_file"
+                                                    export ANSIBLE_VAULT_PASSWORD_FILE="$vault_file"
+                                                    ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml
+                                                    ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml --tags verify
+                                                '''
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                // Cleanup proof. The marker is removed only when every check
+                                // passes; otherwise it stays and the build fails.
+                                def cleaned = sh(returnStatus: true, script: '''
+                                    set -u
+                                    failed=0
+                                    if [ "$TMPDIR" != "/var/lib/jenkins-agent/iac-deploy/tmp" ]; then
+                                        echo "Unexpected TMPDIR; refusing to clean it." >&2
+                                        exit 1
+                                    fi
+                                    rm -f terraform/proxmox/tfplan terraform/proxmox/terraform.tfstate ansible/.vault_pass || failed=1
+                                    find . -name '*.auto.tfvars' -delete || failed=1
+                                    if [ -n "$(find . \\( -name tfplan -o -name '*.auto.tfvars' -o -name .vault_pass -o -path ./terraform/proxmox/terraform.tfstate \\) -print)" ]; then
+                                        echo "Plan, state, tfvars or vault files remain in the workspace." >&2
+                                        failed=1
+                                    fi
+                                    find "$TMPDIR" -mindepth 1 -delete || failed=1
+                                    if [ -n "$(find "$TMPDIR" -mindepth 1 -print)" ]; then
+                                        echo "TMPDIR is not empty." >&2
+                                        failed=1
+                                    fi
+                                    # withCredentials inside dir(...) writes to <dir>@tmp/secretFiles,
+                                    # so check every such directory in and beside the workspace.
+                                    set -- "$WORKSPACE"
+                                    if [ -e "${WORKSPACE}@tmp" ]; then
+                                        set -- "$@" "${WORKSPACE}@tmp"
+                                    fi
+                                    secret_left="$(find "$@" -path '*@tmp/secretFiles/*' -print)" || failed=1
+                                    if [ -n "$secret_left" ]; then
+                                        echo "Bound credential files remain." >&2
+                                        failed=1
+                                    fi
+                                    # Every process of this UID must be the agent JVM or lie in this
+                                    # cleanup step's subtree: the last ancestor of $$ below the JVM
+                                    # and all its descendants. Anything else is a leftover.
+                                    ppid_of() {
+                                        line="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+                                        rest="${line##*) }"
+                                        set -- $rest
+                                        echo "$2"
+                                    }
+                                    uid="$(id -u)"
+                                    jvm=""
+                                    for proc in /proc/[0-9]*; do
+                                        [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+                                        # cmdline is NUL-separated, so match the jar path alone.
+                                        if grep -qaF -- '/opt/jenkins-agent/agent.jar' "$proc/cmdline" 2>/dev/null; then
+                                            jvm="${proc#/proc/}"
+                                        fi
+                                    done
+                                    if [ -z "$jvm" ]; then
+                                        echo "Agent JVM not found; cannot prove process cleanup." >&2
+                                        exit 1
+                                    fi
+                                    top=$$
+                                    while parent="$(ppid_of "$top")" && [ "$parent" != "$jvm" ] && [ "$parent" -gt 1 ] &&
+                                        [ "$(stat -c %u "/proc/$parent" 2>/dev/null)" = "$uid" ]; do
+                                        top="$parent"
+                                    done
+                                    for proc in /proc/[0-9]*; do
+                                        pid="${proc#/proc/}"
+                                        [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+                                        [ "$pid" = "$jvm" ] && continue
+                                        ancestor="$pid"
+                                        while [ "$ancestor" != "$top" ] && [ "$ancestor" -gt 1 ] && ancestor="$(ppid_of "$ancestor")"; do
+                                            :
+                                        done
+                                        [ "$ancestor" = "$top" ] && continue
+                                        if [ -e "$proc" ]; then
+                                            echo "Process $pid of this identity remains: $(tr '\\000' ' ' < "$proc/cmdline" 2>/dev/null)" >&2
+                                            failed=1
+                                        fi
+                                    done
+                                    exit "$failed"
+                                ''')
+                                if (cleaned == 0 && markerWritten) {
+                                    sh '''
+                                        set -eu
+                                        marker="$MARKERS/iac-deploy/in-progress"
+                                        [ "$(cat "$marker")" = "$BUILD_URL" ]
+                                        rm -f "$marker"
+                                    '''
+                                }
+                                if (cleaned != 0) {
+                                    error 'Cleanup could not be proven; the in-progress marker stays and needs manual review.'
+                                }
                             }
-                            sleep time: 3, unit: 'SECONDS'
                         }
-                    } catch (failure) {
-                        sh(script: '/usr/bin/python3 /opt/jenkins-agent/control/runner-client.py abort --nonce "$PEER_NONCE"', returnStatus: true)
-                        throw failure
                     }
                 }
             }

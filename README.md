@@ -134,7 +134,7 @@ source .venv/bin/activate
 
 脚本按 `requirements.txt` 创建 `.venv`，并把固定版本的 collections 装入 `ansible/collections`。宿主 `~/.local/bin/ansible` 属于其他项目（ansible-core 2.21，超出本仓库 `<2.21` 约束），不得用于本仓库。
 
-每个任务使用独立 worktree 和唯一分支；main checkout 只做协调。Git 忽略的状态不在 worktree 间共享：新 worktree 需在所用 Terraform 根目录重新 `terraform init`，`ansible/.vault_pass` 来自 main checkout（用 `--vault-password-file` 指向该路径，不要复制）。开始任何 Ansible SSH 操作前，先运行 `ssh-add -L`，确认已加载用于 Ansible 认证的 SSH 公钥身份；仓库工作区中严禁存放 `.ssh` 私钥。
+每个任务使用独立 worktree 和唯一分支；main checkout 只做协调。Git 忽略的状态不在 worktree 间共享：新 worktree 需在所用 Terraform 根目录重新 `terraform init`（Mac 上为 Ansible inventory 准备 `terraform/proxmox` 时用 `terraform init -backend=false`），`ansible/.vault_pass` 来自 main checkout（用 `--vault-password-file` 指向该路径，不要复制）。开始任何 Ansible SSH 操作前，先运行 `ssh-add -L`，确认已加载用于 Ansible 认证的 SSH 公钥身份；仓库工作区中严禁存放 `.ssh` 私钥。
 
 ### Project-Specific Credential Handling
 

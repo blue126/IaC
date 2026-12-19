@@ -1,10 +1,12 @@
 # Gitea Role 设计文档
 
-**Last Updated**: 2026-03-02
+**Last Updated**: 2026-12-19
 **Status**: ✅ Implemented & Reviewed
 **Owner**: Homelab IaC Project
 
 ## 背景
+
+> **2026-12-19 更新**：Gitea 从 `jenkins` 主机（CT107）搬到独立 LXC `gitea`（VMID 119，`192.168.1.119`），设计见 [`2026-12-19-gitea-off-ct107.md`](../planning/2026-12-19-gitea-off-ct107.md)。`deploy-gitea.yml` 改为 `hosts: gitea`，不再装 `tailscale`；`gitea_version` 钉在现场版本 `28.2.0`。下文“背景”保留最初的设计背景。
 
 `jenkins` 主机（LXC 107, `192.168.1.107`）上计划运行 Gitea，作为内网私有 Git 服务，替代手动操作。目前存在一份手动安装步骤（Phase 1-6），涵盖：二进制下载、systemd 配置、Web 初始化向导、GitHub Push Mirror、Jenkins Webhook 集成。
 
@@ -15,13 +17,13 @@
 1. **无人值守安装** — 通过预置 `app.ini`（`INSTALL_LOCK = true`）跳过 Web 向导，管理员账号由 CLI 创建
 2. **幂等性** — 重复执行 playbook 不应重建用户或重置配置，SECRET_KEY 在再次运行时保留
 3. **配置即代码** — `app.ini` 以 Jinja2 模板管理，版本号和路径可覆盖
-4. **与 jenkins role 共存** — 部署到同一主机，互不干扰
+4. **独立主机** — 部署到自己的 LXC `gitea`，不与 Jenkins 共用主机
 
 ## 服务信息
 
 | 属性 | 值 |
 |------|----|
-| **主机** | `jenkins` (LXC 107, `192.168.1.107`) |
+| **主机** | `gitea`（LXC 119，`192.168.1.119`，pve0；Terraform `terraform/proxmox/gitea.tf`） |
 | **运行用户** | `git`（系统用户，shell = `/usr/sbin/nologin`） |
 | **Web 端口** | `3000` |
 | **SSH 端口** | `2222`（避免与主机 SSH 端口 22 冲突） |
@@ -47,7 +49,7 @@ roles/gitea/
 ### `defaults/main.yml`
 
 ```yaml
-gitea_version: "1.23.7"
+gitea_version: "28.2.0"   # 钉在现场版本；值不同会重新下载二进制，值更低即降级
 gitea_user: git
 gitea_group: git
 gitea_work_dir: /var/lib/gitea
@@ -170,33 +172,43 @@ WantedBy=multi-user.target
 
 ```yaml
 - name: Deploy Gitea
-  hosts: jenkins
+  hosts: gitea
   gather_facts: true
   become: true
   roles:
     - common    # 与其他 deploy playbook 保持一致
     - gitea
 
-# 注：verify play 的端口值硬编码（3000/2222），
-# 因为 role defaults 不跨 play 传递。若覆盖端口需同步修改此处。
+# 注：role defaults 不跨 play 传递，verify play 用 vars_files 载入 defaults 文件
+# 取期望的 gitea_version（vars_files 优先于 inventory，版本只在 defaults 里改）。
+# 端口仍硬编码（3000/2222）。
 - name: Verify Gitea Deployment
-  hosts: jenkins
+  hosts: gitea
   gather_facts: false
   become: true
   tags: [verify]
+  vars_files:
+    - ../roles/gitea/defaults/main.yml
   tasks:
     - name: Wait for Gitea web port
       wait_for: { port: 3000, timeout: 30 }
     - name: Check Gitea HTTP endpoint
       uri: { url: "http://localhost:3000", status_code: [200, 301, 302] }
+    - name: Read Gitea version from the API
+      uri: { url: "http://localhost:3000/api/v1/version", return_content: true }
+      register: gitea_api_version
+      check_mode: false   # uri 不支持 check mode；只读 GET
+    - name: Assert Gitea runs the pinned version
+      assert:
+        that: gitea_api_version.json.version == gitea_version
     - name: Assert Gitea is running
       assert:
         that: gitea_svc.status.ActiveState == "active"
 ```
 
-### `playbooks/deploy-jenkins.yml` 无需改动
+### 主机组 `gitea`
 
-Gitea 使用独立 playbook，两个 role 分别部署到同一 `jenkins` 主机，互不依赖。
+主机组 `gitea` 由 `terraform/proxmox/gitea.tf` 的 `ansible_host` 资源产生（`groups = ["pve_lxc", "gitea"]`），`host_vars/gitea.yml` 记录 `proxmox_node`、`proxmox_vmid`。`deploy-jenkins.yml` 与本 role 无关。
 
 ## Vault 密钥
 
@@ -235,7 +247,7 @@ vault_gitea_admin_password: "<strong-password>"
 |------|--------|
 | 单一职责 | ✅ gitea role 只管 Gitea 安装与配置 |
 | 可覆盖的默认值 | ✅ 所有变量在 `defaults/main.yml` 定义 |
-| 透明的依赖关系 | ✅ 无隐式依赖，与 jenkins role 并列使用 |
+| 透明的依赖关系 | ✅ 无隐式依赖，独立主机 |
 | 安全的密钥管理 | ✅ 管理员密码通过 vault 间接引用，secrets 全程 no_log |
 
 ## 验证命令
@@ -248,6 +260,7 @@ ansible-playbook playbooks/deploy-gitea.yml --tags verify
 预期结果：
 - `gitea` 服务状态为 `active`
 - 端口 3000 HTTP 可达（状态码 200）
+- `/api/v1/version` 返回的版本等于 `gitea_version`
 - 管理员账号可登录
 
 ## 与原手动方案的对应关系
