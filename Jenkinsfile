@@ -420,21 +420,22 @@ pipeline {
                         }
                     }
                 }
+            }
+        }
 
-                stage('Sync to Notion') {
-                    when {
-                        environment name: 'SHOULD_BUILD', value: 'true'
-                        expression { env.ANSIBLE_PLAYBOOKS?.trim() }
-                    }
-                    steps {
-                        catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
-                            withCredentials([
-                                string(credentialsId: 'notion-token', variable: 'NOTION_TOKEN'),
-                                string(credentialsId: 'notion-database-id', variable: 'NOTION_DATABASE_ID')
-                            ]) {
-                                sh 'NOTION_DRY_RUN=false python3 scripts/sync-to-notion.py'
-                            }
-                        }
+        // Outside the lock: a slow Notion API must not hold up other deployments.
+        stage('Sync to Notion') {
+            when {
+                environment name: 'SHOULD_BUILD', value: 'true'
+                expression { env.ANSIBLE_PLAYBOOKS?.trim() }
+            }
+            steps {
+                catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                    withCredentials([
+                        string(credentialsId: 'notion-token', variable: 'NOTION_TOKEN'),
+                        string(credentialsId: 'notion-database-id', variable: 'NOTION_DATABASE_ID')
+                    ]) {
+                        sh 'NOTION_DRY_RUN=false python3 scripts/sync-to-notion.py'
                     }
                 }
             }
