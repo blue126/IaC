@@ -85,14 +85,14 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 **两个入口（AD-7）：**
 
 - LAN：nftables 只对 `192.168.1.0/24` 放行 8200 端口。
-- tailnet：VM 自己装 tailscale，打 `tag:openbao`，由 ACL 决定谁能访问。网关迁移规划已经定了要退役 tailscale 子网路由，所以不依赖网关。
+- tailnet：VM 自己装 tailscale，打 `tag:openbao`，由 ACL 决定谁能访问。这样不依赖网关的 tailscale 子网路由。
 
 **AppRole 的 CIDR 绑定，必须填 OpenBao 实际看到的源地址。**
 
-- Hermes 目前经 Docker NAT 出来，源地址显示为 `192.168.1.1`；网关迁移后它在 VM121 上，源地址是 `192.168.1.121`。切换当晚要同步修改服务清单。
+- Hermes 目前经 Docker NAT 出来，源地址显示为 `192.168.1.1`。网关继续使用 OpenWrt，Hermes 不迁出网关，源地址保持 `.1`。
 - 现在网关的子网路由会把 tailnet 客户端也 SNAT 成 `.1`。tailscale 装到 VM 上之后，tailnet 客户端以自己的 `100.x` 地址出现，就能和 Hermes 区分开了。
 
-**名称解析**：LAN 侧现在用网关 dnsmasq，迁移后用 AdGuard 重写；tailnet 侧用 split DNS。两边都要改网关或 tailnet 配置，需要你授权，留到部署 story 再定。
+**名称解析**：LAN 侧用网关 dnsmasq；tailnet 侧用 split DNS。两边都要改网关或 tailnet 配置，需要你授权，留到部署 story 再定。
 
 ## 6. secret 布局与服务身份
 
@@ -164,7 +164,7 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 
 ## 9. 已知缺口与后续
 
-- **pve0 整机故障时没有告警。** 探测程序在 pve0 宿主上，会跟 pve0 一起宕掉。等监控栈建成，或网关迁移后能在 N100 上跑探测，再补上。
+- **pve0 整机故障时没有告警。** 探测程序在 pve0 宿主上，会跟 pve0 一起宕掉。等监控栈建成再补上。
 - **pve0 整机损失时，最多丢约 4 天的数据。** 这是不让 pve2 常开的代价。
 - **生产 VM 的 VMID 和 IP、是否复用测试床**：等 WILL-29 结果。
 - **还要在演练里实测的两件事：** 恢复到另一节点后 vTPM 能否正常解密；PVE 9 备份带 TPM 的 VM 是否稳定。
@@ -176,4 +176,4 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 - 现状核查与决策：[decisions-2026-12-18.md](../../_bmad-output/initiative-openbao-secret-service/decisions-2026-12-18.md)
 - 评审记录：[reviews/](../../_bmad-output/initiative-openbao-secret-service/architecture-openbao-secret-service/reviews/)
 - OpenBao 文档：[static seal](https://openbao.org/docs/configuration/seal/static/)、[self-init](https://openbao.org/docs/configuration/self-init/)、[审计配置](https://openbao.org/docs/configuration/audit/)、[AppRole API](https://openbao.org/docs/api/auth/approle/)、[TCP listener](https://openbao.org/docs/configuration/listener/tcp/)、[releases](https://github.com/openbao/openbao/releases)
-- 相关规划：[网关迁移](../planning/2026-11-17-gateway-routeros-migration.md)、[CI-only 执行架构](./ci-only-execution-architecture.md)、[Ansible Vault 架构](./ansible-vault-architecture.md)
+- 相关规划：[CI-only 执行架构](./ci-only-execution-architecture.md)、[Ansible Vault 架构](./ansible-vault-architecture.md)

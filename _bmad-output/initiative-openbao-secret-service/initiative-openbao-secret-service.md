@@ -66,7 +66,6 @@ risk: high
 - Touch point: tailnet ACL（`tag:openbao`）与 split DNS — tailnet 侧访问和解析；改动需用户授权；owner: epic-openbao-server。
 - Touch point: `terraform/modules/proxmox-vm` — 加可选 `tpm_state`；RemoteCC 按 SHA 钉用，不改写历史；owner: epic-openbao-server。
 - Touch point: T7910 周期（HA 调度器、vzdump 作业、pve2 同步）— 加入生产 VM 和快照目录；owner: epic-openbao-backup-alerting。
-- Touch point: 网关迁移 — 切换当晚 Hermes 源 CIDR 从 `.1` 改为 `.121`；owner: epic-openbao-service-access。
 - Tracer path: 运维者写入 secret → OpenBao 存储并记审计 → Hermes 用自己的凭据经 curl 取到 `API_SERVER_KEY` → 备份落到另一台物理机 → 从零恢复演练。
 
 ## References
