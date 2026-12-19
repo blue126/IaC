@@ -187,6 +187,9 @@ echo "jenkins_agent_jobs_contract_status=passed"
 # Always run: Jenkinsfile-peer flow contract and lock names in every Jenkinsfile.
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-peer-pipeline-test.py"
 echo "jenkins_peer_pipeline_contract_status=passed"
+# Always run: how the controller Jenkinsfile lists undeployed changes.
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-changed-files-test.py"
+echo "jenkins_changed_files_status=passed"
 # Always run: CT110 egress rules, agent unit and update gate (AD-10). When
 # Ansible or Python checks apply, its prerequisites (jinja2, PyYAML and, on
 # Linux, nft) are required; the workflow installs nftables for those runs.

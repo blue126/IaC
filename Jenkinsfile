@@ -9,12 +9,18 @@ pipeline {
     options {
         // Keep last 10 builds
         buildDiscarder(logRotator(numToKeepStr: '10'))
-        // Timeout after 30 minutes
-        timeout(time: 30, unit: 'MINUTES')
+        // Backstop only: each approval has its own 30-minute limit, and waiting
+        // for the deployment lock must not use that time up.
+        timeout(time: 180, unit: 'MINUTES')
         // Don't run concurrent builds
         disableConcurrentBuilds()
         // Enable ANSI color output
         ansiColor('xterm')
+    }
+
+    parameters {
+        string(name: 'CHANGE_BASE', defaultValue: '', trim: true,
+               description: 'Leave empty. To skip changes that cannot be deployed from here, start a build with the full SHA of the last commit to skip.')
     }
 
     stages {
@@ -29,9 +35,11 @@ pipeline {
                     env.TF_PLAN_BUILD = ''
                     env.TF_PLAN_SHA256 = ''
 
-                    // Get changed files since last commit
+                    // Everything since the last successful build, so a push of
+                    // several commits and an earlier declined, timed-out or
+                    // failed build are all covered. A git error fails the build.
                     def changes = sh(
-                        script: 'git diff --name-only HEAD~1 HEAD || echo ""',
+                        script: './scripts/jenkins/changed-files.sh "$CHANGE_BASE" "$GIT_PREVIOUS_SUCCESSFUL_COMMIT"',
                         returnStdout: true
                     ).trim()
 
@@ -42,20 +50,10 @@ pipeline {
                         it.trim() && !it.startsWith('terraform/esxi/') && !it.startsWith('terraform/modules/esxi-vm/')
                     }
 
-                    // Deletions must stay in changedFiles: a commit that only
-                    // removes terraform/<env>/<service>.tf is exactly the commit
-                    // that has to reach terraform plan/apply, and filtering it out
-                    // here would leave the destroyed-in-code resource running.
-                    // They are excluded in one place only -- the deploy-*.yml
-                    // matcher below -- because a renamed playbook yields both its
-                    // old and new path, and the deploy stage would otherwise run
-                    // `ansible-playbook` against a file that no longer exists,
-                    // failing the stage before the replacement ever runs.
-                    def deletions = sh(
-                        script: 'git diff --name-only --diff-filter=D HEAD~1 HEAD || echo ""',
-                        returnStdout: true
-                    ).trim()
-                    def deletedFiles = deletions.split('\n').findAll { it.trim() }
+                    // Deletions stay in changedFiles: a commit that only removes
+                    // terraform/<env>/<service>.tf is exactly the commit that has
+                    // to reach terraform plan/apply. Every playbook match below
+                    // checks that the playbook still exists.
 
                     // --- Determine if build is needed at all ---
                     def buildPaths = ['terraform/', 'ansible/', 'scripts/', 'Jenkinsfile']
@@ -140,7 +138,7 @@ pipeline {
                             def pbMatcher = (file =~ /^ansible\/playbooks\/(deploy-[^\/]+\.yml)$/)
                             def pbName = pbMatcher ? pbMatcher[0][1] : null
                             pbMatcher = null  // Discard Matcher before CPS checkpoint
-                            if (pbName && !deletedFiles.contains(file)) {
+                            if (pbName && fileExists("ansible/playbooks/${pbName}")) {
                                 playbooks.add(pbName)
                                 matched = true
                             }
@@ -165,6 +163,13 @@ pipeline {
                         }
                     }
 
+                    // These run only from the Mac (AD-1 control-plane, AD-16), so
+                    // never offer them for approval here: an approval nobody may
+                    // give would come back in every later build.
+                    def controlPlane = ['deploy-jenkins.yml', 'deploy-jenkins-agent.yml', 'deploy-cloudflared.yml', 'deploy-tfstate-pg.yml']
+                    def manualPlaybooks = playbooks.findAll { controlPlane.contains(it) }.toList()
+                    playbooks.removeAll(controlPlane)
+
                     // Set environment variables for downstream stages
                     // Note: Force unique() because CPS serialization may break Set behavior
                     env.ANSIBLE_PLAYBOOKS = playbooks.toList().unique().join(',')
@@ -179,6 +184,9 @@ pipeline {
                     } else {
                         echo "No specific playbooks to deploy."
                     }
+                    if (manualPlaybooks) {
+                        echo "WARNING: Run from the Mac, not from Jenkins: ${manualPlaybooks.join(', ')}"
+                    }
                     if (unmatchedFiles) {
                         echo "WARNING: The following changed files could not be matched to a playbook:"
                         unmatchedFiles.each { echo "  - ${it}" }
@@ -189,6 +197,7 @@ pipeline {
                     def desc = []
                     if (env.NEEDS_TF == 'true') desc.add('TF')
                     if (playbooks) desc.add(playbooks.join(', '))
+                    if (manualPlaybooks) desc.add("⚠ from Mac: ${manualPlaybooks.join(', ')}")
                     if (unmatchedFiles) desc.add("⚠ ${unmatchedFiles.size()} unmatched")
                     if (!desc) desc.add('validate only')
                     currentBuild.description = desc.join(' | ')
@@ -262,139 +271,159 @@ pipeline {
             }
         }
 
-        stage('Terraform Plan') {
+        // Plan to deploy is one transaction under the lock every deploying job
+        // shares (AD-4). Builds with nothing to deploy never wait for it.
+        stage('Deploy') {
             when {
-                environment name: 'SHOULD_BUILD', value: 'true'
-                environment name: 'NEEDS_TF_PROXMOX', value: 'true'
-            }
-            steps {
-                dir('terraform/proxmox') {
-                    script {
-                        sh 'rm -f tfplan'
-                        def exitCode = sh(
-                            script: 'terraform plan -out=tfplan -input=false -detailed-exitcode',
-                            returnStatus: true
-                        )
-                        if (exitCode == 1) {
-                            error 'Terraform plan failed'
-                        }
-                        env.HAS_TF_PLAN_CHANGES = (exitCode == 2) ? 'true' : 'false'
-                        if (env.HAS_TF_PLAN_CHANGES == 'false') {
-                            echo 'No infrastructure changes detected in Terraform plan.'
-                        } else {
-                            // Record which build wrote the plan and its digest;
-                            // Terraform Apply refuses any other plan file.
-                            def digest = sh(returnStdout: true, script: 'sha256sum tfplan | cut -d " " -f 1').trim()
-                            if (!(digest ==~ /[0-9a-f]{64}/)) {
-                                error 'Could not compute the sha256 of tfplan.'
-                            }
-                            env.TF_PLAN_SHA256 = digest
-                            env.TF_PLAN_BUILD = currentBuild.number.toString()
-                            echo "Saved plan for build ${env.TF_PLAN_BUILD}: sha256 ${digest}"
-                        }
-                    }
-                }
-            }
-        }
-
-        stage('Approval - Terraform Apply') {
-            when {
-                environment name: 'SHOULD_BUILD', value: 'true'
-                environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
-            }
-            steps {
-                script { assertPlanFromThisBuild() }
-                input message: 'Review the Terraform plan above. Proceed with apply?',
-                      ok: 'Apply'
-            }
-        }
-
-        stage('Terraform Apply') {
-            when {
-                environment name: 'SHOULD_BUILD', value: 'true'
-                environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
-            }
-            steps {
-                script { assertPlanFromThisBuild() }
-                dir('terraform/proxmox') {
-                    // Apply only the file the Plan stage of this build wrote.
-                    sh '''
-                        set -eu
-                        printf '%s  tfplan\\n' "$TF_PLAN_SHA256" | sha256sum --check --strict --status || {
-                            echo "tfplan does not match the plan this build recorded; refusing to apply." >&2
-                            exit 1
-                        }
-                        terraform apply -input=false tfplan
-                    '''
-                    // Keep one copy per state serial beside the state.
-                    sh '''
-                        set -eu
-                        state=/var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
-                        serial=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$state")
-                        case "$serial" in ''|*[!0-9]*) echo "Cannot read the state serial" >&2; exit 1 ;; esac
-                        install -d -m 0700 "$(dirname "$state")/backups"
-                        install -m 0600 "$state" "$(dirname "$state")/backups/terraform.tfstate.serial-$serial"
-                    '''
-                }
-            }
-        }
-
-        stage('Refresh Inventory') {
-            when {
+                beforeOptions true
                 environment name: 'SHOULD_BUILD', value: 'true'
                 anyOf {
-                    environment name: 'NEEDS_TF', value: 'true'
+                    environment name: 'NEEDS_TF_PROXMOX', value: 'true'
                     expression { env.ANSIBLE_PLAYBOOKS?.trim() }
                 }
             }
-            steps {
-                script {
-                    // Only refresh workspaces that were initialized
-                    def workspaces = []
-                    if (env.NEEDS_TF_PROXMOX == 'true' || env.ANSIBLE_PLAYBOOKS?.trim()) {
-                        workspaces.add('proxmox')
+            options { lock('iac-global') }
+            stages {
+                stage('Terraform Plan') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        environment name: 'NEEDS_TF_PROXMOX', value: 'true'
                     }
-                    if (workspaces) {
-                        sh "./scripts/refresh-terraform-state.sh ${workspaces.join(' ')}"
-                    } else {
-                        echo 'No workspaces to refresh.'
+                    steps {
+                        dir('terraform/proxmox') {
+                            script {
+                                sh 'rm -f tfplan'
+                                def exitCode = sh(
+                                    script: 'terraform plan -out=tfplan -input=false -detailed-exitcode',
+                                    returnStatus: true
+                                )
+                                if (exitCode == 1) {
+                                    error 'Terraform plan failed'
+                                }
+                                env.HAS_TF_PLAN_CHANGES = (exitCode == 2) ? 'true' : 'false'
+                                if (env.HAS_TF_PLAN_CHANGES == 'false') {
+                                    echo 'No infrastructure changes detected in Terraform plan.'
+                                } else {
+                                    // Record which build wrote the plan and its digest;
+                                    // Terraform Apply refuses any other plan file.
+                                    def digest = sh(returnStdout: true, script: 'sha256sum tfplan | cut -d " " -f 1').trim()
+                                    if (!(digest ==~ /[0-9a-f]{64}/)) {
+                                        error 'Could not compute the sha256 of tfplan.'
+                                    }
+                                    env.TF_PLAN_SHA256 = digest
+                                    env.TF_PLAN_BUILD = currentBuild.number.toString()
+                                    echo "Saved plan for build ${env.TF_PLAN_BUILD}: sha256 ${digest}"
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        stage('Approval - Ansible Deploy') {
-            when {
-                environment name: 'SHOULD_BUILD', value: 'true'
-                expression { env.ANSIBLE_PLAYBOOKS?.trim() }
-            }
-            steps {
-                script {
-                    def playbookList = env.ANSIBLE_PLAYBOOKS.split(',').collect { "  - ${it}" }.join('\n')
-                    input message: "The following playbooks will be executed:\n${playbookList}\n\nProceed with Ansible deployment?",
-                          ok: 'Deploy'
+                stage('Approval - Terraform Apply') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
+                    }
+                    steps {
+                        script { assertPlanFromThisBuild() }
+                        timeout(time: 30, unit: 'MINUTES') {
+                            input message: 'Review the Terraform plan above. Proceed with apply?',
+                                  ok: 'Apply'
+                        }
+                    }
                 }
-            }
-        }
 
-        stage('Ansible Deploy') {
-            when {
-                environment name: 'SHOULD_BUILD', value: 'true'
-                expression { env.ANSIBLE_PLAYBOOKS?.trim() }
-            }
-            steps {
-                dir('ansible') {
-                    script {
-                        def playbooks = env.ANSIBLE_PLAYBOOKS.split(',')
-                        for (pb in playbooks) {
-                            echo "Deploying: ${pb}"
-                            sh "ansible-playbook playbooks/${pb}"
+                stage('Terraform Apply') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        environment name: 'HAS_TF_PLAN_CHANGES', value: 'true'
+                    }
+                    steps {
+                        script { assertPlanFromThisBuild() }
+                        dir('terraform/proxmox') {
+                            // Apply only the file the Plan stage of this build wrote.
+                            sh '''
+                                set -eu
+                                printf '%s  tfplan\\n' "$TF_PLAN_SHA256" | sha256sum --check --strict --status || {
+                                    echo "tfplan does not match the plan this build recorded; refusing to apply." >&2
+                                    exit 1
+                                }
+                                terraform apply -input=false tfplan
+                            '''
+                            // Keep one copy per state serial beside the state.
+                            sh '''
+                                set -eu
+                                state=/var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
+                                serial=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$state")
+                                case "$serial" in ''|*[!0-9]*) echo "Cannot read the state serial" >&2; exit 1 ;; esac
+                                install -d -m 0700 "$(dirname "$state")/backups"
+                                install -m 0600 "$state" "$(dirname "$state")/backups/terraform.tfstate.serial-$serial"
+                            '''
+                        }
+                    }
+                }
+
+                stage('Refresh Inventory') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        anyOf {
+                            environment name: 'NEEDS_TF', value: 'true'
+                            expression { env.ANSIBLE_PLAYBOOKS?.trim() }
+                        }
+                    }
+                    steps {
+                        script {
+                            // Only refresh workspaces that were initialized
+                            def workspaces = []
+                            if (env.NEEDS_TF_PROXMOX == 'true' || env.ANSIBLE_PLAYBOOKS?.trim()) {
+                                workspaces.add('proxmox')
+                            }
+                            if (workspaces) {
+                                sh "./scripts/refresh-terraform-state.sh ${workspaces.join(' ')}"
+                            } else {
+                                echo 'No workspaces to refresh.'
+                            }
+                        }
+                    }
+                }
+
+                stage('Approval - Ansible Deploy') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        expression { env.ANSIBLE_PLAYBOOKS?.trim() }
+                    }
+                    steps {
+                        script {
+                            def playbookList = env.ANSIBLE_PLAYBOOKS.split(',').collect { "  - ${it}" }.join('\n')
+                            timeout(time: 30, unit: 'MINUTES') {
+                                input message: "The following playbooks will be executed:\n${playbookList}\n\nProceed with Ansible deployment?",
+                                      ok: 'Deploy'
+                            }
+                        }
+                    }
+                }
+
+                stage('Ansible Deploy') {
+                    when {
+                        environment name: 'SHOULD_BUILD', value: 'true'
+                        expression { env.ANSIBLE_PLAYBOOKS?.trim() }
+                    }
+                    steps {
+                        dir('ansible') {
+                            script {
+                                def playbooks = env.ANSIBLE_PLAYBOOKS.split(',')
+                                for (pb in playbooks) {
+                                    echo "Deploying: ${pb}"
+                                    sh "ansible-playbook playbooks/${pb}"
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
+        // Outside the lock: a slow Notion API must not hold up other deployments.
         stage('Sync to Notion') {
             when {
                 environment name: 'SHOULD_BUILD', value: 'true'
