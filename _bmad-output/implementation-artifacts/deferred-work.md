@@ -28,3 +28,6 @@
 - source_plan: `_bmad-output/initiative-ci-only-execution/tickets/story-gitea-lxc-and-deploy-retarget-plan.md`
   summary: Decide whether the Gitea LXC (and other LAN-only LXCs such as CT107 and CT110) should stay in `pve_lxc`, which `ansible/inventory/groups.yml` nests under `tailscale`, so `install-tailscale.yml` would enrol it in the tailnet.
   evidence: Review of story 4; `terraform/proxmox/gitea.tf` uses groups `pve_lxc`, `gitea` like `jenkins-agent.tf`. The design keeps Gitea LAN-only and unprivileged LXCs lack `/dev/net/tun`; only the `tailscale` role in `deploy-gitea.yml` was removed. Pre-existing pattern, not introduced here.
+- retired: ccaf1e536bba
+  reason: completed
+  issue: 388
