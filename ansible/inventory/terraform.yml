@@ -1,2 +1,6 @@
 plugin: cloud.terraform.terraform_provider
 project_path: ../terraform/proxmox
+# Read the copy written by scripts/refresh-terraform-state.sh. Without an
+# explicit file, `terraform show` reads the local backend path, which exists
+# only on the Jenkins controller.
+state_file: terraform.tfstate
