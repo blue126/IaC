@@ -207,10 +207,11 @@ def peer_problems(text, jobs, ansible_cfg):
         ("marker check", first(text, 'test -r "$directory"')),
         ("busy refusal", first(text, "refusing before any credential binding")),
         ("marker write", first(text, '> "$MARKERS/iac-deploy/in-progress"')),
-        ("source fetch", first(text, "git fetch --no-tags https://github.com/blue126/IaC.git refs/heads/main")),
+        ("source fetch", first(text, 'git -c credential.helper= fetch --no-tags "$SOURCE_URL" refs/heads/main')),
         ("SHA checkout", first(text, 'git checkout -q --detach "$PEER_SHA"')),
-        ("GIT_COMMIT check", first(text, "env.GIT_COMMIT ==~ /[0-9a-f]{40}/")),
-        ("drift check", first(text, 'git diff --quiet "$GIT_COMMIT" "$PEER_SHA" -- Jenkinsfile-peer')),
+        ("HEAD check", first(text, 'test "$(git rev-parse HEAD)" = "$PEER_SHA"')),
+        ("push SHA format", first(text, "if (!(pushed ==~ /[0-9a-f]{40}/)) {")),
+        ("push SHA match", first(text, "if (pushed != env.PEER_SHA) {")),
         ("job list check", first(text, "lightweight_checkout:[[:space:]]*false")),
         ("backend refusal", first(text, "grep -q \\'backend \"local\"\\' terraform/proxmox/versions.tf")),
     ]
@@ -222,7 +223,14 @@ def peer_problems(text, jobs, ansible_cfg):
     need("test -x \"$directory\"" in text and "for identity in iac-deploy iac-apps" in text, "marker check must cover both identities")
     need("set -C" in text and "$BUILD_URL" in text, "own marker must be written exclusively with the build URL")
     need(re.search(r"if \(backendStatus != 1\) \{\s*error '[^']*shared backend", text), "local backend must stop with a shared-backend message")
-    need(re.search(r"if \(drift != 0\) \{\s*error", text), "pipeline drift must stop the build")
+    # Pipeline drift (D4): Jenkins gives no load-time GIT_COMMIT under skipDefaultCheckout, so
+    # the Gitea push SHA (webhook_after) must equal the SHA fetched from Gitea, anonymously.
+    need("'SOURCE_URL=http://192.168.1.119:3000/homelab/IaC.git'" in text, "source must be the anonymous Gitea URL")
+    need("github.com" not in text, "no GitHub fetch: Gitea is the source")
+    need("GIT_COMMIT" not in masked, "the pipeline must not depend on GIT_COMMIT")
+    need("def pushed = env.webhook_after ?: ''" in text, "push SHA must come from webhook_after")
+    need(re.search(r"if \(!\(pushed ==~ /\[0-9a-f\]\{40\}/\)\) \{\s*error", text), "a build without a push SHA must stop")
+    need(re.search(r"if \(pushed != env\.PEER_SHA\) \{\s*error", text), "pipeline drift must stop the build")
 
     # Ordered transaction steps.
     flow = [
@@ -284,8 +292,11 @@ def peer_problems(text, jobs, ansible_cfg):
                    'set -- "$WORKSPACE"', 'set -- "$@" "${WORKSPACE}@tmp"', "find \"$@\" -path '*@tmp/secretFiles/*' -print",
                    # Process proof: only the JVM and the subtree of the cleanup step's top ancestor are exempt.
                    "/proc/[0-9]*", 'cat "/proc/$1/stat"', "top=$$", 'while parent="$(ppid_of "$top")" && [ "$parent" != "$jvm" ]',
-                   '[ "$pid" = "$jvm" ] && continue', '[ "$ancestor" = "$top" ] && continue']:
+                   '[ "$pid" = "$jvm" ] && continue', '[ "$ancestor" = "$top" ] && continue',
+                   # The durable-task watcher of the previous sh step exits within 3 s: re-check for 15 s.
+                   "until leftovers no; do", 'if [ "$attempt" -ge 8 ]; then', "leftovers yes || failed=1", "sleep 2"]:
         need(needle in cleanup_text, f"cleanup lacks {needle}")
+    need(re.search(r"def cleaned = !markerWritten \? 0 : sh\(", cleanup_text), "a run without its own marker must not clean up")
     need("JENKINS_SERVER_COOKIE" not in text, "process proof must not exempt by JENKINS_SERVER_COOKIE")
     removal = first(text, 'rm -f "$marker"')
     need(text.count('rm -f "$marker"') == 1 and inside(removal or -1, cleanup), "the marker is removed only in finally")
@@ -505,8 +516,21 @@ class PeerPipelineTests(unittest.TestCase):
         self.assertRefused("Switch it to the shared backend", "Switch it")
 
     def test_pipeline_drift_check_is_required(self):
-        self.assertRefused('git diff --quiet "$GIT_COMMIT" "$PEER_SHA" -- Jenkinsfile-peer', "true")
-        self.assertRefused("env.GIT_COMMIT ==~ /[0-9a-f]{40}/", "true")
+        self.assertRefused("if (!(pushed ==~ /[0-9a-f]{40}/)) {", "if (false) {")
+        self.assertRefused("if (pushed != env.PEER_SHA) {", "if (false) {")
+        self.assertRefused("def pushed = env.webhook_after ?: ''", "def pushed = env.PEER_SHA")
+        self.assertRefused('test "$(git rev-parse HEAD)" = "$PEER_SHA"', "true")
+        self.assertRefused("git -c credential.helper= fetch", "git fetch")
+        self.assertRefused("http://192.168.1.119:3000/homelab/IaC.git", "https://github.com/blue126/IaC.git")
+
+    def test_git_commit_dependency_is_refused(self):
+        self.assertRefused("def pushed = env.webhook_after ?: ''",
+                           "if (!(env.GIT_COMMIT ==~ /[0-9a-f]{40}/)) { error 'no GIT_COMMIT' }\n                                        def pushed = env.webhook_after ?: ''")
+
+    def test_cleanup_without_watcher_retry_fails(self):
+        self.assertRefused("until leftovers no; do", "until true; do")
+        self.assertRefused('if [ "$attempt" -ge 8 ]; then', 'if true; then')
+        self.assertRefused("def cleaned = !markerWritten ? 0 : sh(", "def cleaned = sh(")
 
     def test_input_outside_timeout_or_by_anyone_fails(self):
         self.assertRefused("submitter: 'iac-approvers'", "submitter: 'authenticated'")
