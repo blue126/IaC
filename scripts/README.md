@@ -35,7 +35,8 @@ scripts/
 
 ### Terraform State
 - **`refresh-terraform-state.sh`**: Copies the local Terraform states (proxmox from Jenkins CT 107 over SSH when not on CT 107) for use in Ansible dynamic inventory.
-- **`backup-oci-state.sh`**: After an OCI apply on the Mac, keeps a per-serial copy of `terraform/oci/terraform.tfstate` locally and on CT 107.
+- **`tf-oci.sh`**: Runs Terraform for `terraform/oci` against its `pg` backend on the Mac, after checking `ci/tfstate-writers.yml`, lineage and serial.
+- **`backup-oci-state.sh`**: After an OCI apply on the Mac, pulls the state from `pg` and keeps a per-serial copy locally and on CT 107.
 
 ## Subdirectories
 
