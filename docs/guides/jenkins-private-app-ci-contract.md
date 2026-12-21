@@ -10,6 +10,10 @@
 
 > 2026-12-21 更新：Gitea 搬到 LXC 119 后，`SOURCE_URL` 改为 `http://192.168.1.119:3000/admin/n8n-rental.git`（n8n-rental PR #18），基线随之更新为 `cf45efc`，与 `ci/agent-jobs.yml` 的 `source_baseline` 一致。验收构建 #31、#32 见 `ci/agent-jobs.yml` 的 `evidence`。
 
+> 2026-12-21 断线重连证据：#34 停在发布审批时，在 CT110 上停止 `jenkins-agent@iac-apps` 约 2 分钟。离线期间构建未结束，`iac-global` 仍由 #34 持有，marker 保留。agent 重连（新 JVM）后中止审批，`finally` 在新 JVM 上一次通过清理检查，marker 由流程删除，锁释放；CT110 只剩 agent JVM，workspace、TMPDIR 和 `@tmp/secretFiles` 为空，CT106 容器未重启（未发布）。下一次构建 #35 正常走到审批，中止后同样清理通过。未覆盖 sh 步骤执行中断线（审批前的 sh 只有数秒，发布阶段会触及生产）。
+
+> 2026-12-21 锁互斥证据（同一时段的真实构建日志）：IaC-Homelab-Pipeline #297 进入 Deploy 的 `lock('iac-global')` 时记录 "locked by build n8n-rental #34"，等 #34 于 11:37:25 释放后才取得锁并开始 Terraform Plan；n8n-rental #35 于 11:51:44 记录 "locked by build IaC-Homelab-Pipeline #297"，#297 中止后于 11:53:03 取得锁，之后才写 marker、绑定凭据。两边都没有发布。IaC 主 pipeline 在 controller 上运行、不写 `iac-deploy` marker，所以这证明的是 `iac-global` 的双向互斥；双 marker 互斥要等 IaC 的 peer 作业启用后再证明。尚欠：Google stage 的实际运行。
+
 | 对象 | 固定版本/摘要 |
 | --- | --- |
 | n8n-rental main（含 peer pipeline） | `cf45efcadfce93009f4f9c3b25b9a38ac79085fc` |

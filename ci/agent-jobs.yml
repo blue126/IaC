@@ -52,9 +52,10 @@ jobs:
       publish: [n8n-api-key, ct106-publish-ssh]
       google: [google-clasp]
     # Enabled as a named exception (tests/ci/jenkins-agent-jobs-test.py).
-    # Still owed: cleanup after agent reconnect, lock exclusion with IaC deploys.
+    # Still owed: a real Google stage run; dual-marker exclusion once the
+    # iac-deploy peer job is enabled.
     enabled: true
-    evidence: 'Gitea 119 cutover (2026-12-19): Jenkins n8n-rental #31 (477c2c3f0c779e307838896629db19852f1710fd) and #32 (cf45efcadfce93009f4f9c3b25b9a38ac79085fc), each triggered by a push to Gitea 119, fetched Source from http://192.168.1.119:3000 with webhook_after == PEER_SHA, then aborted at publish approval (G3); earlier #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven'
+    evidence: 'Gitea 119 cutover (2026-12-19): Jenkins n8n-rental #31 (477c2c3f0c779e307838896629db19852f1710fd) and #32 (cf45efcadfce93009f4f9c3b25b9a38ac79085fc), each triggered by a push to Gitea 119, fetched Source from http://192.168.1.119:3000 with webhook_after == PEER_SHA, then aborted at publish approval (G3); earlier #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven; reconnect (2026-12-21): #34 kept iac-global and its marker while the iac-apps agent was stopped about 2 min, then after reconnect and abort proved cleanup on the new JVM, and #35 ran normally to approval; lock exclusion (2026-12-21): IaC-Homelab-Pipeline #297 waited on iac-global held by n8n-rental #34, and n8n-rental #35 waited on it held by #297'
 
   # PR, oink and ci lanes on the PR validation LXC. Pipelines arrive with
   # PR-A and are read from main (D2); nodes and Job Restrictions arrive with
