@@ -3,8 +3,10 @@
 # Current controller runtime; legacy upgrade source is guarded separately.
 jenkins:
   core:
-    version: "2.568.3"
-    package_version: "2.568.3"
+    # LTS 2.580.3 leaves the 2026-10-28 core advisory (fixed from 2.580.2);
+    # reached from 2.568.3 through security_upgrade below.
+    version: "2.580.3"
+    package_version: "2.580.3"
     upgrade_source:
       version: "2.541.1"
       package_version: "2.541.1"
@@ -865,10 +867,15 @@ jenkins:
       version: "2.5-149.v72471e9c6371"
       required_core: "2.479.3"
       sha256: "80edbeec15b9afbca18d000cf367d9e26456aa83100dcdd09ee0ed6a4b98a9c2"
+    # 2117 is affected by SECURITY-4429 (2026-11-25, fixed after 2147). 2158 is
+    # the newest release whose dependencies the pins above still satisfy;
+    # 2159 and later need core 2.580.1 and newer versions of all of them.
+    # Not installed on CT107: nothing applies managed_plugins until the
+    # jenkins_manage_casc gate is opened.
     - id: configuration-as-code
-      version: "2117.vc05a_0b_e6b_f4e"
+      version: "2158.v19094c26f825"
       required_core: "2.541.1"
-      sha256: "4acc06b40ab85db772b004860c4d729ea0bd132ac5b9bf883e254e426fb2b34f"
+      sha256: "216be19a6f9705131adcf06c5b748915c4025ccf6d130ae28bbbf3a0bcb0d038"
   # Record-only pins for the plugins Jenkinsfile-peer uses that plugin_upgrade.lock
   # does not already pin; nothing deploys this section. Versions are what CT107
   # runs (read on 2026-12-16); lockable-resources was installed on 2026-12-17
@@ -899,9 +906,9 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
       sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
     - id: git
-      version: "5.10.1"
-      url: https://updates.jenkins.io/download/plugins/git/5.10.1/git.hpi
-      sha256: "eb562836855eb8e4155a03154002467051d287ab068b2853cfc1c3b86b669a69"
+      version: "5.11.1"
+      url: https://updates.jenkins.io/download/plugins/git/5.11.1/git.hpi
+      sha256: "b9d7d72d967bbf35d6d5122de71bb6c030c01560cd3d72d0bff310ad1c6df40d"
     - id: gitea
       version: "273.vb_78d13f6d9a_d"
       url: https://updates.jenkins.io/download/plugins/gitea/273.vb_78d13f6d9a_d/gitea.hpi
@@ -911,9 +918,9 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/lockable-resources/1582.v54e3b_a_8eda_3a_/lockable-resources.hpi
       sha256: "125f3ca7d126c7b3fa20a465b9ed00b942d7e4a836130bb540f24c44e405018a"
     - id: pipeline-input-step
-      version: "540.v14b_100d754dd"
-      url: https://updates.jenkins.io/download/plugins/pipeline-input-step/540.v14b_100d754dd/pipeline-input-step.hpi
-      sha256: "3476f0cfc8219f6c76aa291be233a3468503024ffedd770091fcc1101dd1f357"
+      version: "569.v0f8e151653c2"
+      url: https://updates.jenkins.io/download/plugins/pipeline-input-step/569.v0f8e151653c2/pipeline-input-step.hpi
+      sha256: "3626221b9772e10aa243bce7274b28b95669d3fb519d5dfdd1657f9243e3ce0e"
     - id: pipeline-model-definition
       version: "2.2277.v00573e73ddf1"
       url: https://updates.jenkins.io/download/plugins/pipeline-model-definition/2.2277.v00573e73ddf1/pipeline-model-definition.hpi
@@ -960,6 +967,125 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/workflow-multibranch/842.v3a_b_59b_57b_e6e/workflow-multibranch.hpi
       sha256: "af26afd93b5d730d203d8f58d1e104712ad1a7ddcf6837886d3272b1c0057e46"
       required_core: "2.555.3"
+
+  # One-time controller security upgrade, run by
+  # ansible/playbooks/upgrade-jenkins-security.yml (AD-11 operator change).
+  # Source: what CT107 ran on 2026-12-22 (dpkg-query, plugin MANIFEST.MF).
+  # Target: core LTS 2.580.3 and, for every installed plugin with a published
+  # advisory, the latest release in the 2.580.3 update center (2026-12-21),
+  # outside every advisory range. workflow-scm-step has no advisory: it is
+  # the only dependency workflow-cps 4408 raises above what CT107 runs. Every
+  # other installed plugin keeps its version; all 108 resolve their
+  # dependencies on 2.580.3. Each sha256 was measured on a fresh download and
+  # matches the update center (plugins) or the signed apt Packages index
+  # (core). See docs/planning/2026-12-22-jenkins-controller-security-upgrade.md.
+  security_upgrade:
+    source_core:
+      version: "2.568.3"
+      package_version: "2.568.3"
+      url: https://pkg.jenkins.io/debian-stable/binary/jenkins_2.568.3_all.deb
+      sha256: "05d00283415f902f85602eda67913cb874d7493119d109fe47122e287d24497c"
+    target_core:
+      version: "2.580.3"
+      package_version: "2.580.3"
+      url: https://pkg.jenkins.io/debian-stable/binary/jenkins_2.580.3_all.deb
+      sha256: "069e18c613e39d24a3292cf5888faf9df78d2fa9a4db5fa8d820b7cf2ead578a"
+      advisories:
+        - https://www.jenkins.io/security/advisory/2026-10-28/
+    plugins:
+      - id: email-ext
+        source_version: "2038.v7b_8817a_499d9"
+        version: "2096.vb_ed60b_4f19a_5"
+        url: https://updates.jenkins.io/download/plugins/email-ext/2096.vb_ed60b_4f19a_5/email-ext.hpi
+        sha256: "d8d8e640f94e9e878673878734bef25328a8ea175d67c366352ea00a3fa80285"
+        required_core: "2.516.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3817
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3818
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3819
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-4142
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-4149
+      - id: generic-webhook-trigger
+        source_version: "2.4.1"
+        version: "2.5.2"
+        url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
+        sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
+        required_core: "2.479.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-4067
+      - id: git
+        source_version: "5.10.1"
+        version: "5.11.1"
+        url: https://updates.jenkins.io/download/plugins/git/5.11.1/git.hpi
+        sha256: "b9d7d72d967bbf35d6d5122de71bb6c030c01560cd3d72d0bff310ad1c6df40d"
+        required_core: "2.504.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3675
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3680
+      - id: git-client
+        source_version: "6.6.1"
+        version: "6.7.3"
+        url: https://updates.jenkins.io/download/plugins/git-client/6.7.3/git-client.hpi
+        sha256: "156585bb9d5a663c3588fb6d074e9e26b85d993ded6794b16d03e510e821c622"
+        required_core: "2.516.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3807
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-4266
+      - id: github-branch-source
+        source_version: "1983.vfa_27ed961853"
+        version: "1989.v8b_98b_d4859b_7"
+        url: https://updates.jenkins.io/download/plugins/github-branch-source/1989.v8b_98b_d4859b_7/github-branch-source.hpi
+        sha256: "9723dacd9f80b7802019e9c3dbb9619131716fdc97ca3ac628af8d57b9e45fb1"
+        required_core: "2.541.1"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3876
+      - id: gradle
+        source_version: "2.20.1253.vc116f0763a_eb_"
+        version: "2.22.1283.v53b_41fe4cb_d9"
+        url: https://updates.jenkins.io/download/plugins/gradle/2.22.1283.v53b_41fe4cb_d9/gradle.hpi
+        sha256: "679cd21375e911063d9bb93e66c925bb27115ce67638d2ec78adae20c0e6c967"
+        required_core: "2.528.1"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-11-25/#SECURITY-4075
+      - id: mcp-server
+        source_version: "0.188.v42d9a_0194886"
+        version: "0.245.v64e23a_245de3"
+        url: https://updates.jenkins.io/download/plugins/mcp-server/0.245.v64e23a_245de3/mcp-server.hpi
+        sha256: "fbdc5de94277b242189a28d69680e86b1f4be5ec5ae301cfdfd51a2581e6215d"
+        required_core: "2.541.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3906
+      - id: pipeline-input-step
+        source_version: "540.v14b_100d754dd"
+        version: "569.v0f8e151653c2"
+        url: https://updates.jenkins.io/download/plugins/pipeline-input-step/569.v0f8e151653c2/pipeline-input-step.hpi
+        sha256: "3626221b9772e10aa243bce7274b28b95669d3fb519d5dfdd1657f9243e3ce0e"
+        required_core: "2.479.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-12-09/#SECURITY-3715
+      - id: script-security
+        source_version: "1429.v0810f1b_530f5"
+        version: "1436.1438.v3dc5ef7d16f2"
+        url: https://updates.jenkins.io/download/plugins/script-security/1436.1438.v3dc5ef7d16f2/script-security.hpi
+        sha256: "16f837642f2b07f4d96c5d008d3c7bb4141bbc7a9b942e306f14dcca2eea1233"
+        required_core: "2.479.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-11-25/#SECURITY-4278
+      - id: workflow-cps
+        source_version: "4370.v49a_6937566b_6"
+        version: "4408.vea_33348fc2a_f"
+        url: https://updates.jenkins.io/download/plugins/workflow-cps/4408.vea_33348fc2a_f/workflow-cps.hpi
+        sha256: "7ceb0d4d124ba94951936c11110580895542c1478ce8e134a0709f4a511c18a3"
+        required_core: "2.568.3"
+        advisories:
+          - https://www.jenkins.io/security/advisory/2026-11-25/#SECURITY-4152
+      - id: workflow-scm-step
+        source_version: "466.va_d69e602552b_"
+        version: "487.v41313a_96b_65d"
+        url: https://updates.jenkins.io/download/plugins/workflow-scm-step/487.v41313a_96b_65d/workflow-scm-step.hpi
+        sha256: "532fc247cba83845df3c7fccaabfc3cb1f637729b145211728bcb974a3a67552"
+        required_core: "2.504.3"
+        advisories: []
 
 terraform:
   version: "1.16.0"
