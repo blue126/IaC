@@ -8,7 +8,8 @@ set -euo pipefail
 # HCP Terraform was suspended on 2026-12-09; states are local now:
 #   proxmox  - on the Jenkins controller (CT 107). Read directly on CT 107,
 #              otherwise copied over SSH (PROXMOX_STATE_SSH, default root@CT 107).
-#   oci      - already terraform/oci/terraform.tfstate on the Mac; nothing to do.
+#   oci      - in the pg backend on the gateway; the OCI inventory is static,
+#              so nothing to do.
 # Never `terraform state pull > terraform.tfstate` in a root whose backend uses
 # that same file: the shell truncates it before Terraform reads it.
 # terraform/remotecc is managed in the private remotecc repository (IaC/).
@@ -53,7 +54,7 @@ for ws in "${WORKSPACES[@]}"; do
                 copy_to "$dir" ssh -o BatchMode=yes "$PROXMOX_STATE_SSH" cat "$PROXMOX_STATE"
             fi ;;
         oci)
-            echo "→ oci: state is already ${dir}/terraform.tfstate" ;;
+            echo "→ oci: state is in the pg backend; the OCI inventory is static" ;;
         *)
             echo "⚠ Skipping ${ws}: unknown root" ;;
     esac

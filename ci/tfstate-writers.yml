@@ -1,0 +1,15 @@
+# Terraform state writer table (architecture AD-4). One writer per root at a
+# time. Every run that can write a root checks this table first; changing a
+# writer or phase is a control-plane event recorded in AD-9 format.
+schema: 1
+roots:
+  terraform/oci:
+    phase: pg
+    database: tfstate_oci
+    writer: mac
+    writer_role: tf_oci_writer
+    lineage: ecdeabb4-246b-dc33-c9e7-d1624e482afa
+  terraform/proxmox:
+    phase: local
+    state_path: /var/lib/jenkins/terraform-state/iac-proxmox-lab/terraform.tfstate
+    writer: jenkins-controller
