@@ -52,7 +52,7 @@ class StateTests(unittest.TestCase):
             return ''
         install(maintenance,'command',fake_command);install(watchdog,'command',lambda argv:'')
         self.controller=maintenance.Controller(self.policy)
-        install(self.controller,'status',lambda:{**self.state,'tuple':self.current_tuple(),'gitea':{'MainPID':'42'}})
+        install(self.controller,'status',lambda:{**self.state,'tuple':self.current_tuple()})
         def api(path,post=False,data=None):
             if path=='quietDown':self.state['quieting_down']=True
             if path=='cancelQuietDown':self.state['quieting_down']=False

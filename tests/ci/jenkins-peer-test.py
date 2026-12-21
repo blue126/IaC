@@ -62,7 +62,7 @@ class SignatureTests(unittest.TestCase):
     def valid_recovery(self):
         backup=self.directory/'backup.tar';backup.write_bytes(b'synthetic backup')
         records=self.directory/'records.json';records.write_text('{"actual_fixture":true}')
-        required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health','gitea_unchanged'}
+        required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health'}
         payload=dict(self.payload,purpose='controller-recovery-evidence',target='CT107/jenkins',drill_target='CT110',
                      tuple={'core':'2.568.3'},authorization_id='authorized',backup_sha256=control.sha_file(backup),
                      evidence_files={'records.json':control.sha_file(records)},commands=[{'name':name,'exit_code':0} for name in required])

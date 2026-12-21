@@ -32,8 +32,9 @@ jobs:
     node: iac-apps
     unix_user: iac-apps
     repository: private-owner-managed
-    # Private repository main with Jenkinsfile-peer (n8n-rental PRs #15, #17).
-    source_baseline: 91ad60233ccac385b7a3500c3ebbc616b326c144
+    # Private repository main with Jenkinsfile-peer (n8n-rental PRs #15, #17),
+    # SOURCE_URL on Gitea LXC 119 (PR #18) and the second acceptance push (PR #19).
+    source_baseline: cf45efcadfce93009f4f9c3b25b9a38ac79085fc
     private_pipeline: Jenkinsfile-peer
     lightweight_checkout: false
     scm: anonymous-read-only-gitea-http
@@ -45,7 +46,7 @@ jobs:
     # Enabled as a named exception (tests/ci/jenkins-agent-jobs-test.py).
     # Still owed: cleanup after agent reconnect, lock exclusion with IaC deploys.
     enabled: true
-    evidence: 'Jenkins n8n-rental #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven; #29 approval timeout aborted with cleanup proven'
+    evidence: 'Gitea 119 cutover (2026-12-19): Jenkins n8n-rental #31 (477c2c3f0c779e307838896629db19852f1710fd) and #32 (cf45efcadfce93009f4f9c3b25b9a38ac79085fc), each triggered by a push to Gitea 119, fetched Source from http://192.168.1.119:3000 with webhook_after == PEER_SHA, then aborted at publish approval (G3); earlier #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven'
 
 # n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
 # clasp deploy path that n8n-rental main no longer uses. The Jenkins job is

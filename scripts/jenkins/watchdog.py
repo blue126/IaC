@@ -227,7 +227,6 @@ def capture_and_drill(policy,envelope):
         atomic_json(BASE/'maintenance.json',{'phase':'baseline','nonce':nonce,'expires_at':int(time.time())+600})
         REMOTING_READY.unlink(missing_ok=True)
         for identity in ['iac-deploy','iac-apps']:command(['systemctl','stop','jenkins-agent@'+identity+'.service'])
-        before=request(policy,{'mode':'status','nonce':nonce+'_before'})
         stopped=False
         armed=False
         recovery_pending=False
@@ -242,17 +241,16 @@ def capture_and_drill(policy,envelope):
             records,overlay=drill(policy,backup,manifest,nonce)
             after=request(policy,{'mode':'status','nonce':nonce+'_after'})
             if after['ActiveState']!='inactive' or after['tuple']!=manifest['tuple']:raise Refused('production wrote after backup or baseline timeout restarted it')
-            if after['gitea']!=before['gitea']:raise Refused('Gitea service identity changed during Jenkins drill')
             evidence_dir=BASE/('evidence-'+nonce);evidence_dir.mkdir(mode=0o700)
             atomic_json(evidence_dir/'overlay.json',overlay)
             atomic_json(evidence_dir/'commands.json',records)
-            records += [{'name':'stop','exit_code':0},{'name':'gitea_unchanged','exit_code':0}]
+            records += [{'name':'stop','exit_code':0}]
             now=int(time.time())
             evidence={'purpose':'controller-recovery-evidence','target':'CT107/jenkins','drill_target':'CT110',
                       'authorization_id':policy['authorization_id'],'nonce':nonce,'issued_at':now,'expires_at':now+1800,
                       'backup_sha256':manifest['backup_sha256'],'backup_id':nonce,'tuple':manifest['tuple'],
                       'commands':records,'evidence_files':{name:sha_file(evidence_dir/name) for name in ['overlay.json','commands.json']},
-                      'gitea':after['gitea'],'ad9':authorization.get('ad9')}
+                      'ad9':authorization.get('ad9')}
             signed=sign(evidence,policy['key_id'],policy['signing_key'])
             atomic_json(evidence_dir/'evidence.json',signed)
             request(policy,{'mode':'promote','nonce':nonce+'_promote','backup_id':nonce,'evidence':signed})

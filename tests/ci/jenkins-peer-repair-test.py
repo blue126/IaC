@@ -364,7 +364,7 @@ class EvidenceTests(Fixture):
                 inputs[job]={'build':1,'source_sha':'a'*40,'uid':1001,'scope':['root:fixture'],'credential_versions':{},'profile_sha256':'d'*64}
             control.atomic_json(self.base/name,receipt);files[name]=control.sha_file(self.base/name);self.receipts[job]=(name,receipt)
             jobs[job]={field:name for field in ['scheduling_evidence','cleanup_evidence','credential_scope_evidence']}
-        required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health','gitea_unchanged','agent_reconnect','second_ansible_run','normal_plan','normal_deploy','oom_budget','failed_maintenance_restore'}
+        required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health','agent_reconnect','second_ansible_run','normal_plan','normal_deploy','oom_budget','failed_maintenance_restore'}
         evidence=self.sign('controller-recovery-evidence',target='CT107/jenkins',drill_target='CT110',tuple={'core':'fixture'},authorization_id='fixture',backup_sha256=control.sha_file(backup),evidence_files=files,commands=[{'name':name,'exit_code':0} for name in required],jobs=jobs)
         armed=self.sign('controller-watchdog-armed',backup_sha256=control.sha_file(backup),old_tuple={'core':'fixture'})
         control.atomic_json(self.base/'armed.json',armed)
