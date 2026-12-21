@@ -122,3 +122,40 @@ variable "netbox_provisioned_vms" {
   }))
   default = []
 }
+
+# PR validation LXC (docs/planning/2026-12-19-jenkins-pr-validation-lxc.md).
+# Both switches stay false on main until the operator's scoped apply (AD-1
+# control-plane); a Jenkins plan of main therefore never creates or changes them.
+variable "jenkins_pr_agent_enabled" {
+  description = "Create the PR validation LXC 121 and its guest firewall"
+  type        = bool
+  default     = false
+}
+
+variable "cluster_firewall_enabled" {
+  description = "Manage the datacenter firewall switch (accept-all policies; needed for guest firewalls)"
+  type        = bool
+  default     = false
+}
+
+variable "gitea_address" {
+  description = "Gitea HTTP address the PR validation LXC may reach on TCP 3000"
+  type        = string
+  default     = "192.168.1.119"
+}
+
+variable "pr_agent_admin_sources" {
+  description = "Sources allowed to SSH into the PR validation LXC (Ansible from the Mac)"
+  type        = list(string)
+  # Open question O7: narrow to the Mac's reserved address once it has one.
+  default = ["192.168.1.0/24"]
+}
+
+variable "jenkins_pr_agent_private_networks" {
+  description = "Private ranges the PR validation LXC may not reach beyond its allow rules"
+  type        = list(string)
+  default = [
+    "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    "fc00::/7", "fe80::/10",
+  ]
+}

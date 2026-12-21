@@ -1,0 +1,13 @@
+# Managed by Ansible (jenkins-agent role, pr profile); loaded through
+# CONTAINERS_STORAGE_CONF.
+[storage]
+driver = "overlay"
+graphroot = "{{ jenkins_agent_base_dir }}/iac-validate/containers/storage"
+runroot = "/run/user/{{ jenkins_agent_podman_uid }}/containers"
+
+[storage.options]
+# Root-owned, read-only to iac-validate: the image built at deploy time.
+additionalimagestores = ["{{ jenkins_agent_pr_image_store }}"]
+
+[storage.options.overlay]
+ignore_chown_errors = "true"
