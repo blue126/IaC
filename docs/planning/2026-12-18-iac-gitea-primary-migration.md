@@ -114,7 +114,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D5 — 镜像方向和完整性
 
-- **唯一方向**：Gitea → GitHub。用 Gitea 的 push mirror，在提交时同步，另加定时同步。首选 SSH：Gitea 生成密钥对，GitHub 那边加成带写权限的部署密钥。现网 Gitea 28.2.0 的 push mirror API 只有地址、用户名/密码、同步间隔和提交时同步这几个参数，没有 SSH 选项，所以要在 P1 演练时到网页上核实能否用 SSH（Q7）。不能用 SSH 时，改用只对 `blue126/IaC` 有 contents 写权限的 fine-grained PAT。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
+- **唯一方向**：Gitea → GitHub。用 Gitea 的 push mirror，在提交时同步，另加定时同步。首选 SSH：Gitea 生成密钥对，GitHub 那边加成带写权限的部署密钥。2026-12-18 核查时 Gitea 28.2.0 的 push mirror API（现网已升级到 28.5.0，P1 演练时按现网版本再核） 只有地址、用户名/密码、同步间隔和提交时同步这几个参数，没有 SSH 选项，所以要在 P1 演练时到网页上核实能否用 SSH（Q7）。不能用 SSH 时，改用只对 `blue126/IaC` 有 contents 写权限的 fine-grained PAT。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
 - **GitHub 端只收镜像写入**：规则集改为对所有分支和标签限制创建、更新、删除，bypass 只给 Deploy keys。仓库管理员不在 bypass 里，所以连本人手动推送也会被拒。保留现有 `main` 的禁止非快进，bypass 只放行部署密钥。关闭 Issues、Wiki、Projects；Pull requests 设为 Collaborators only（GitHub 2026-02 新增的设置）：历史 PR 仍可查看，只有有写权限的人能开新 PR，而协作者只有本人，规则集又拒绝本人推送。README 顶部注明“只读镜像，PR 请到内网 Gitea”。
 - **退路（push mirror 不能用 SSH 时）**：PAT 推送和本人推送在 GitHub 上分不清，规则集无法只放行镜像。此时 GitHub 规则集只保留 `main` 禁止强推和删除，不设 bypass：镜像对 `main` 只会快进，强推删除的只是其他分支，不受这条规则影响；万一 Gitea 的 `main` 被强推，镜像推送会失败，由 `mirror-check` 报警。镜像以外的写入靠约定，`mirror-check` 发现分叉。
 - **Gitea 端 `main` 保护**：禁止强推和删除；必需检查 `repo-validation`、`review-policy-gate`；PR 过期时阻止合并（对应 GitHub 的 strict）；推送白名单为空，只能经 PR 合并。
