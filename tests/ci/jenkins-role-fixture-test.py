@@ -110,9 +110,13 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         cases.append(('target-down',True,active,files,False))
         cases.append(('validate-agent-running',True,validate_running,files,False))
         cases.append(('validate-in-marker-group',True,active,files,False))
-        for name,activated,services,installation,success in cases:
+        cases=[case+(False,) for case in cases]
+        # Connected (CT110 host_vars): the iac-validate agent must be running.
+        cases.append(('validate-connected-running',True,validate_running,files,True,True))
+        cases.append(('validate-connected-stopped',True,active,files,False,True))
+        for name,activated,services,installation,success,connect in cases:
             fixture.write_text(json.dumps({'services':services,'files':installation,'case':name}));log.write_text('')
-            result=self.play(tasks,{'jenkins_agent_activate':activated})
+            result=self.play(tasks,{'jenkins_agent_activate':activated,'jenkins_agent_validate_connect':connect})
             with self.subTest(case=name):
                 self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
                 # The replacement module accepts only `name`; a state/enabled

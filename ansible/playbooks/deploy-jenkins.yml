@@ -81,6 +81,7 @@
       loop:
         - iac-deploy
         - iac-apps
+        - iac-validate
       register: jenkins_casc_node_files
       when: jenkins_manage_casc | bool
 
@@ -109,6 +110,9 @@
         - name: iac-apps
           config: /var/lib/jenkins/nodes/iac-apps/config.xml
           remote_fs: /var/lib/jenkins-agent/iac-apps
+        - name: iac-validate
+          config: /var/lib/jenkins/nodes/iac-validate/config.xml
+          remote_fs: /var/lib/jenkins-agent/iac-validate
       loop_control:
         label: "{{ item.name }}"
       changed_when: false

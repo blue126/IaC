@@ -3,7 +3,10 @@ proxmox_node: pve0
 proxmox_vmid: 110
 jenkins_agent_deploy_secret: "{{ vault_jenkins_agent_deploy_secret }}"
 jenkins_agent_apps_secret: "{{ vault_jenkins_agent_apps_secret }}"
+jenkins_agent_validate_secret: "{{ vault_jenkins_agent_validate_secret }}"
 # Explicit bootstrap authorization is required before installing the offline kit.
 jenkins_agent_install_authorized: false
-# CT110 is live: both agents stay connected, and Verify checks them as active.
+# CT110 is live: its agents stay connected, and Verify checks them as active.
 jenkins_agent_activate: true
+# The controller defines the iac-validate node (migration design D1, step 2).
+jenkins_agent_validate_connect: true

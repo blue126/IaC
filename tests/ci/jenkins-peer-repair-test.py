@@ -299,7 +299,7 @@ class RetiredProfileTests(Fixture):
 class WatchdogTests(Fixture):
     def test_agent_update_fences_until_strictly_new_connections(self):
         self.install(watchdog,'BASE',self.base);(self.base/'agent-update-pending').touch()
-        names=['iac-deploy','iac-apps'];calls=[];connections=[1,1,2]
+        names=watchdog.AGENT_IDENTITIES;calls=[];connections=[1,1,2]
         def request(policy,payload,stream=None):
             value=connections.pop(0);return {name:{'offline':False,'connect_time':value} for name in names}
         def command(argv):
@@ -309,17 +309,17 @@ class WatchdogTests(Fixture):
         with patch.object(watchdog,'request',side_effect=request),patch.object(watchdog,'command',side_effect=command),patch.object(watchdog.time,'sleep'):
             watchdog.update_agents({})
         self.assertFalse((self.base/'agent-update-pending').exists());self.assertFalse((self.base/'maintenance.json').exists());self.assertEqual(connections,[])
-        self.assertEqual(sum(argv[:2]==['systemctl','stop'] for argv in calls),2)
+        self.assertEqual(sum(argv[:2]==['systemctl','stop'] for argv in calls),3)
         self.assertLess(calls.index(['systemctl','daemon-reload']),calls.index(['systemctl','restart','jenkins-job-runner.service']))
     def test_agent_update_failure_stops_all_and_keeps_pending_quarantine(self):
         self.install(watchdog,'BASE',self.base);(self.base/'agent-update-pending').touch()
-        names=['iac-deploy','iac-apps']
+        names=watchdog.AGENT_IDENTITIES
         def command(argv):
             if argv[:2]==['systemctl','restart']:raise control.Refused('synthetic restart failure')
             return ''
         with patch.object(watchdog,'request',return_value={name:{'offline':False,'connect_time':1} for name in names}),patch.object(watchdog,'command',side_effect=command),patch.object(watchdog.subprocess,'run') as stopped:
             with self.assertRaises(control.Refused):watchdog.update_agents({})
-        self.assertEqual(stopped.call_count,2);self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue((self.base/'agent-update-pending').exists())
+        self.assertEqual(stopped.call_count,3);self.assertTrue((self.base/'quarantine.json').exists());self.assertTrue((self.base/'agent-update-pending').exists())
         with patch.object(watchdog,'request') as request:watchdog.update_agents({});request.assert_not_called()
 
 

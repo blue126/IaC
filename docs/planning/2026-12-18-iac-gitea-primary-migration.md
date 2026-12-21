@@ -81,6 +81,8 @@ PR 作业不拿 `iac-global` 锁，也不写 marker：它不改动任何东西�
 1. **身份和出站规则**：role 建账号、私有目录、出站规则和 unit drop-in，`iac-validate` 不进任何附加组（包括 marker 组），没有 marker 目录。`jenkins_agent_validate_connect` 默认 `false`：不下发连接 secret，不启用、不启动它的 agent 服务。`tests/ci/jenkins-agent-egress-test.py` 用改动前的渲染作 golden，逐字节证明 `iac-deploy`、`iac-apps` 的规则不变。
 2. **连上 controller**：controller 的 `jenkins_casc_nodes` 加 `iac-validate` 节点，同时改 `jenkins` role、`deploy-jenkins.yml`、watchdog、controller-maintenance、controller-admission 里写死的两个身份；连接 secret 进 IaC Vault，`host_vars/jenkins-agent.yml` 加 `jenkins_agent_validate_secret`，再把 `jenkins_agent_validate_connect` 设为 `true`。这是 controller 变更，按 AD-11 单独授权；它在 PR-A 的入口启用之前完成即可。
 
+   实现时核对（2026-12-22）：`jenkins` role 的节点和断言已在 PR-A 加上；本步改 `deploy-jenkins.yml` 的节点验证、watchdog 和 controller-maintenance 的 agent 状态集合。`controller-admission.py` 的执行身份白名单和 `validate-materials.py` 的 `agent` 材料只服务于已退役的 plan gateway 和 TLS remoting 客户端，`iac-validate` 不经过它们，所以保持两个身份、继续拒绝 `iac-validate`。`jenkins_agent_validate_connect` 在 `host_vars/jenkins-agent.yml` 设为 `true`，role 默认仍为 `false`：和 `jenkins_agent_activate` 一样由清单打开，Verify play 也读到同一个值。CT107 的 `jenkins_manage_casc` 仍是 `false`，`deploy-jenkins.yml` 不写 JCasC，也就不会建节点：`iac-validate` 节点要在 AD-11 窗口里照 `iac-apps` 的 `nodes/iac-apps/config.xml` 建（名称、标签、`remoteFS` 换成 `iac-validate`），连接 secret 从该节点读出后写进 Vault；`deploy-jenkins.yml` 的 Verify 只在启用 JCasC 后检查三个节点文件。
+
 ### D2 — PR 流水线的定义来自 `main`，不来自 PR head
 
 Multibranch 默认从被构建的分支读 Jenkinsfile。同仓库分支的 PR 被视为可信，PR 作者就能改 pipeline，包括绑哪个凭据、跑在哪个节点。GitHub Actions 的 `pull_request` 也用 PR 里的 workflow，但那里的 runner 是一次性的，也没有部署凭据；Jenkins 上不行。
@@ -321,7 +323,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 2. 核实 Gitea 版本和 Jenkins 插件没有未修复的安全公告；新插件 pin 进 BOM。
    2026-12-21 核查完毕，记录见 [`2026-12-21-gitea-migration-p0-advisories.md`](./2026-12-21-gitea-migration-p0-advisories.md)：Gitea 28.5.0 只剩一条无修复版本的中危公告，影响很小；Jenkins 核心 2.568.3 和 CT107 上 10 个插件有已修复的公告，需要单独的 controller 安全升级，建议在 P1 前完成。四个新插件已 pin。
 3. 从 Mac 用 `deploy-jenkins-agent.yml`（`control-plane`）给 CT110 加 `iac-validate`。出站规则先证明：重启后仍加载；`iac-validate` 一个放行（119:3000）、一个拒绝（PVE 8006）；`iac-deploy`、`iac-apps` 的规则与改动前相同。
-   代码在 2026-12-21 完成（D1 生命周期第 1 步），现场下发待授权；连上 controller 是 D1 生命周期第 2 步。
+   已部署并验证（2026-12-21）：重启 CT110 后规则开机加载，`--tags verify` 的出站探测全部符合预期，`iac-deploy`、`iac-apps` 的规则不变（D1 生命周期第 1 步）。连上 controller 是 D1 生命周期第 2 步。
 4. 在 Mac 上安装 `tea`（需用户同意）。
 
 ### PR-A（在 GitHub 上合并，此时 GitHub 仍是权威）
