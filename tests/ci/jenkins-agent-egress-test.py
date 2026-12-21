@@ -5,6 +5,10 @@ Renders the nftables template from the role defaults with dummy UIDs, then
 evaluates the rendered agent chain against the egress matrix (AD-10). On Linux
 the rendered file also goes through `nft -c`. Reads repository files only.
 
+Adding iac-validate must leave the iac-deploy and iac-apps rules untouched:
+the two-identity golden is the rendering before iac-validate existed, and the
+three-identity golden is what CT110 gets.
+
 REPO_VALIDATION_REQUIRE_ALL=1 turns a missing prerequisite (jinja2, PyYAML,
 or nft on Linux) into a failure instead of a skip.
 """
@@ -24,7 +28,9 @@ ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "ansible/roles/jenkins-agent"
 PLAYBOOK = ROOT / "ansible/playbooks/deploy-jenkins-agent.yml"
 REQUIRE_ALL = os.environ.get("REPO_VALIDATION_REQUIRE_ALL") == "1"
-UIDS = {"iac-deploy": 1001, "iac-apps": 1002}
+UIDS = {"iac-deploy": 1001, "iac-apps": 1002, "iac-validate": 1003}
+TWO_IDENTITY_GOLDEN = ROOT / "tests/ci/fixtures/jenkins-agent-egress-ct110-two-identities.nft"
+GOLDEN = ROOT / "tests/ci/fixtures/jenkins-agent-egress-ct110.nft"
 
 try:
     import jinja2
@@ -97,7 +103,7 @@ def verdict(text, uid, address, proto, port):
 
 def matrix_problems(text):
     found = []
-    deploy, apps = UIDS["iac-deploy"], UIDS["iac-apps"]
+    deploy, apps, validate = UIDS["iac-deploy"], UIDS["iac-apps"], UIDS["iac-validate"]
     cases = [
         # (uid, address, proto, port, expected)
         (deploy, "192.168.1.107", "tcp", 8080, "accept"),
@@ -127,6 +133,21 @@ def matrix_problems(text):
         (deploy, "140.82.112.3", "tcp", 22, "reject"),
         (apps, "140.82.112.3", "tcp", 80, "reject"),
         (deploy, "140.82.112.3", "udp", 443, "reject"),
+        # iac-validate: controller and Gitea HTTP only (migration design D1).
+        (validate, "192.168.1.107", "tcp", 8080, "accept"),
+        (validate, "192.168.1.119", "tcp", 3000, "accept"),
+        (validate, "192.168.1.119", "tcp", 2222, "reject"),
+        (validate, "192.168.1.50", "tcp", 8006, "reject"),
+        (validate, "192.168.1.52", "tcp", 8006, "reject"),
+        (validate, "192.168.1.106", "tcp", 22, "reject"),
+        (validate, "192.168.1.105", "tcp", 443, "reject"),
+        (validate, "192.168.1.107", "tcp", 22, "reject"),
+        (validate, "192.168.1.1", "udp", 53, "accept"),
+        (validate, "8.8.8.8", "udp", 53, "reject"),
+        # Public HTTPS, including the Anthropic API, stays open (D1).
+        (validate, "160.79.104.10", "tcp", 443, "accept"),
+        (validate, "2607:6bc0::10", "tcp", 443, "accept"),
+        (validate, "140.82.112.3", "tcp", 22, "reject"),
     ]
     # Undeclared private destinations, including HTTPS on them.
     for address in ["192.168.1.200", "10.0.0.5", "172.16.0.1", "100.64.0.1", "169.254.169.254",
@@ -142,7 +163,7 @@ def matrix_problems(text):
     hook = "type filter hook output priority filter; policy accept;"
     jump = "meta skuid { " + ", ".join(str(uid) for uid in sorted(UIDS.values())) + " } jump agent_egress"
     if output != [hook, jump]:
-        found.append(f"output chain must only jump for both identities: {output}")
+        found.append(f"output chain must only jump for the three identities: {output}")
     agent = chain(text, "agent_egress")
     if agent[:2] != ['oif "lo" accept', "ct state established,related accept"]:
         found.append("agent chain must start with loopback and established/related")
@@ -180,7 +201,32 @@ class EgressRulesTests(unittest.TestCase):
                 with self.subTest(identity=name, target=target):
                     self.assertTrue(ipaddress.ip_address(target["ip"]).is_private)
                     self.assertIn(target["proto"], ["tcp", "udp"])
-        self.assertEqual(sorted(defaults()["jenkins_agent_egress_targets"]), ["iac-apps", "iac-deploy"])
+        self.assertEqual(sorted(defaults()["jenkins_agent_egress_targets"]), ["iac-apps", "iac-deploy", "iac-validate"])
+
+    def test_rendering_matches_the_golden(self):
+        self.assertEqual(self.text, GOLDEN.read_text())
+
+    def test_deploy_and_apps_rules_are_unchanged(self):
+        before = TWO_IDENTITY_GOLDEN.read_text()
+        # Rendered for the two original identities alone: byte for byte.
+        two = {name: uid for name, uid in UIDS.items() if name != "iac-validate"}
+        self.assertEqual(render(uids=two), before)
+        # In the three-identity rendering, everything but the iac-validate
+        # lines and its UID in the jump set is the original text.
+        validate = UIDS["iac-validate"]
+        stripped = "".join(
+            line for line in self.text.splitlines(keepends=True)
+            if not line.lstrip().startswith(f"meta skuid {validate} ")
+        ).replace(f"{{ 1001, 1002, {validate} }}", "{ 1001, 1002 }")
+        self.assertEqual(stripped, before)
+        self.assertNotEqual(self.text, before)
+
+    def test_validate_targets_are_exactly_controller_and_gitea_http(self):
+        targets = defaults()["jenkins_agent_egress_targets"]["iac-validate"]
+        self.assertEqual(
+            sorted((target["ip"], target["proto"], target["port"]) for target in targets),
+            [("192.168.1.107", "tcp", 8080), ("192.168.1.119", "tcp", 3000)],
+        )
 
     def test_weakened_rules_fail(self):
         template = (ROLE / "templates/jenkins-agent-egress.nft.j2").read_text()
@@ -204,6 +250,12 @@ class EgressRulesTests(unittest.TestCase):
         targets = defaults()["jenkins_agent_egress_targets"]
         targets["iac-deploy"].append({"ip": "192.168.1.119", "proto": "tcp", "port": 3000})
         self.assertTrue(matrix_problems(render(variables={"jenkins_agent_egress_targets": targets})))
+        for target in [{"ip": "192.168.1.50", "proto": "tcp", "port": 8006},
+                       {"ip": "192.168.1.119", "proto": "tcp", "port": 2222}]:
+            with self.subTest(target=target):
+                targets = defaults()["jenkins_agent_egress_targets"]
+                targets["iac-validate"].append(target)
+                self.assertTrue(matrix_problems(render(variables={"jenkins_agent_egress_targets": targets})))
         self.assertTrue(matrix_problems(render(variables={"jenkins_agent_dns_resolvers": ["192.168.1.1", "8.8.8.8"]})))
 
     def test_nft_accepts_the_rendered_rules(self):
@@ -257,6 +309,71 @@ class UnitAndGateTests(unittest.TestCase):
         self.assertIn("pgrep", text)
         self.assertIn("status.MainPID", text)
         self.assertNotIn("tasks", deploy)
+
+
+class ValidateIdentityTests(unittest.TestCase):
+    """iac-validate holds no deployment credential, lock or marker (D1)."""
+
+    def setUp(self):
+        self.defaults = defaults()
+        self.runtime = yaml.safe_load((ROLE / "tasks/runtime.yml").read_text())
+        self.main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+
+    def task(self, tasks, name):
+        return next(task for task in tasks if task.get("name") == name)
+
+    def test_identity_list_is_exactly_three(self):
+        names = [instance["name"] for instance in self.defaults["jenkins_agent_instances"]]
+        self.assertEqual(sorted(names), ["iac-apps", "iac-deploy", "iac-validate"])
+        that = self.task(self.main, "Validate Jenkins agent configuration")["ansible.builtin.assert"]["that"]
+        self.assertIn("jenkins_agent_instances | map(attribute='name') | list | sort == "
+                      "['iac-apps', 'iac-deploy', 'iac-validate']", that)
+        self.assertEqual(self.defaults["jenkins_agent_markerless_identities"], ["iac-validate"])
+
+    def test_validate_is_not_connected_by_default(self):
+        self.assertIs(self.defaults["jenkins_agent_validate_connect"], False)
+        environment = jinja2.Environment()
+        environment.filters["bool"] = bool  # Ansible's filter, enough for real booleans
+        connected = self.defaults["jenkins_agent_connected_instances"]
+        for connect, expected in [(False, ["iac-deploy", "iac-apps"]), (True, ["iac-deploy", "iac-apps", "iac-validate"])]:
+            with self.subTest(connect=connect):
+                rendered = environment.from_string(
+                    "{{ (" + connected.strip()[2:-2] + ") | map(attribute='name') | list }}"
+                ).render(jenkins_agent_instances=self.defaults["jenkins_agent_instances"],
+                         jenkins_agent_validate_connect=connect)
+                self.assertEqual(rendered, str(expected))
+
+    def test_secrets_and_services_cover_only_connected_identities(self):
+        for tasks, name in [(self.main, "Validate Jenkins agent connection secrets"),
+                            (self.main, "Enable and start Jenkins agent services"),
+                            (self.runtime, "Create Jenkins agent secret directories"),
+                            (self.runtime, "Deploy Jenkins agent connection secrets")]:
+            with self.subTest(task=name):
+                self.assertEqual(self.task(tasks, name)["loop"], "{{ jenkins_agent_connected_instances }}")
+        handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+        self.assertEqual(handlers[0]["loop"], "{{ jenkins_agent_connected_instances }}")
+
+    def test_validate_gets_no_marker_group_or_directory(self):
+        accounts = self.task(self.runtime, "Create Jenkins agent accounts")["ansible.builtin.user"]
+        self.assertIs(accounts["append"], False)
+        self.assertIn("item.name in jenkins_agent_markerless_identities", accounts["groups"])
+        markers = self.task(self.runtime, "Create per-identity Jenkins agent marker directories")
+        self.assertIn("rejectattr('name', 'in', jenkins_agent_markerless_identities)", markers["loop"])
+        dropin = self.task(self.runtime, "Limit markerless identities to their own writable home")
+        self.assertEqual(dropin["ansible.builtin.copy"]["content"].splitlines(),
+                         ["[Service]", "ReadWritePaths=", "ReadWritePaths={{ jenkins_agent_base_dir }}/%i"])
+
+    def test_verify_probes_one_allowed_and_one_refused_validate_target(self):
+        verify = yaml.safe_load(PLAYBOOK.read_text())[1]["tasks"]
+        probes = self.task(verify, "Probe egress as each identity")["loop"]
+        self.assertIn({"user": "iac-validate", "target": "192.168.1.119/3000", "allowed": True}, probes)
+        self.assertIn({"user": "iac-validate", "target": "192.168.1.50/8006", "allowed": False}, probes)
+        # Each refused validate target is reached by the identity that declares it.
+        allowed = {probe["target"] for probe in probes if probe["allowed"] and probe["user"] != "iac-validate"}
+        for probe in probes:
+            if probe["user"] == "iac-validate" and not probe["allowed"]:
+                with self.subTest(target=probe["target"]):
+                    self.assertIn(probe["target"], allowed)
 
 
 if __name__ == "__main__":
