@@ -924,6 +924,44 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/workflow-job/1602.v2a_70b_80a_2396/workflow-job.hpi
       sha256: "75cc771d3473b219d8a2629c97e1ec244750f5f8133fdde7a34018115c6fd12a"
 
+  # Record-only pins for the Gitea migration (docs/planning/2026-12-18-iac-gitea-primary-migration.md,
+  # PR-A). Not installed on CT107 yet; installing them is a separately
+  # authorised Jenkins change in P1. Latest releases for core 2.568.3, outside
+  # every published advisory range (checked against the update center on
+  # 2026-12-21). remote-file is the Remote Jenkinsfile Provider (D2);
+  # copyartifact feeds oink/doc-proposal (D9).
+  pr_lane_plugins:
+    - id: branch-api
+      version: "2.1303.v9f3b_95dc329d"
+      url: https://updates.jenkins.io/download/plugins/branch-api/2.1303.v9f3b_95dc329d/branch-api.hpi
+      sha256: "6ecfc3d335cec791008a2d06ca933c6ccc97db1c14a4aee5030affebb97482e0"
+      required_core: "2.504.3"
+    - id: workflow-multibranch
+      version: "842.v3a_b_59b_57b_e6e"
+      url: https://updates.jenkins.io/download/plugins/workflow-multibranch/842.v3a_b_59b_57b_e6e/workflow-multibranch.hpi
+      sha256: "af26afd93b5d730d203d8f58d1e104712ad1a7ddcf6837886d3272b1c0057e46"
+      required_core: "2.555.3"
+    - id: gitea
+      version: "288.v41a_62fb_689a_c"
+      url: https://updates.jenkins.io/download/plugins/gitea/288.v41a_62fb_689a_c/gitea.hpi
+      sha256: "2ba9c66c336dd6fef2b1a141aae10fea6ae510e31a1961543d29d0abb6231c40"
+      required_core: "2.528.3"
+    - id: generic-webhook-trigger
+      version: "2.5.2"
+      url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
+      sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
+      required_core: "2.479.3"
+    - id: remote-file
+      version: "1.24"
+      url: https://updates.jenkins.io/download/plugins/remote-file/1.24/remote-file.hpi
+      sha256: "4f7616df417e6bee732a80385509794c9cfabf9c391e09ee71fb174356c8ec30"
+      required_core: "2.361.4"
+    - id: copyartifact
+      version: "805.v9d1393350780"
+      url: https://updates.jenkins.io/download/plugins/copyartifact/805.v9d1393350780/copyartifact.hpi
+      sha256: "6c5f79ab6cab339cfa8ce5b774c758f7b0a44662204142cc4fc670af94232741"
+      required_core: "2.541.3"
+
 terraform:
   version: "1.16.0"
   package_version: "1.16.0-1"
@@ -934,3 +972,31 @@ ansible:
     wheel_sha256: "b6bbdf05952852ad908861d652a9009c8474f1fe9c63a77ec202979a329d7d99"
   collections:
     community_general: "13.3.0"
+
+# Tools of the pull-request lane (iac-validate on CT110; migration design D1,
+# D6, D7, G2). The PR pipelines download these exact archives at run time with
+# scripts/ci/fetch-pr-tool.py from the trusted main checkout and refuse a
+# sha256 mismatch; nothing installs them on CT110. `binary` is the executable's
+# path inside the archive.
+pr_lane:
+  tools:
+    gitleaks:
+      version: "8.30.1"
+      url: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+      sha256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      binary: gitleaks
+    claude_code:
+      version: "2.1.352"
+      url: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.352.tgz
+      sha256: "aa6c5fe617c96991641336efaa28c37f302a8cd4ea30b7b2c1fae20c0932b2b6"
+      binary: package/claude
+    go:
+      version: "1.27.3"
+      url: https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
+      sha256: "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+      binary: go/bin/go
+    hugo:
+      version: "0.169.0"
+      url: https://github.com/gohugoio/hugo/releases/download/v0.169.0/hugo_extended_0.169.0_linux-amd64.tar.gz
+      sha256: "c41672a0725d307758a132bc94a962e59760eb33f9ba08c991b81f9881d6fa7d"
+      binary: hugo

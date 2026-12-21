@@ -1,0 +1,331 @@
+// oink/doc-publisher: rebuild a validated proposal and open one draft PR (migration design D9).
+// Parameterised job, pipeline from main over anonymous Gitea HTTP; replaces the
+// doc-publisher workflow. Copies an oink/doc-proposal build's artifacts,
+// revalidates and applies them with the tools of the candidate's merge base
+// (which must be in main's history), then pushes oink/doc-<receipt> and opens
+// a "WIP:" draft PR through the Gitea API. The oink-bot token is bound in the
+// Publish stage only; oink-bot cannot push or merge to main, and its PR must
+// pass repo-validation and review-policy-gate before a person merges it.
+
+// --- iac-validate lane helpers (identical in every ci/jenkins/Jenkinsfile-*; tests/ci/jenkins-pr-lane-test.py) ---
+// Every lane job runs on iac-validate (migration design D1): no deployment
+// credential, no iac-global lock, no marker. Each build gets its own HOME and
+// TMPDIR under the agent TMPDIR and must prove workspace, temp, credential-file
+// and process cleanup before it ends (AD-10).
+
+String laneAgentTmp() {
+    return '/var/lib/jenkins-agent/iac-validate/tmp'
+}
+
+@NonCPS
+String laneRunName(String buildTag) {
+    return 'run-' + buildTag.replaceAll(/[^A-Za-z0-9_.-]/, '_')
+}
+
+// Gitea repository of a pull-request build, from the PR URL the Gitea branch
+// source sets. Only homelab/IaC and its P1 rehearsal copy are accepted.
+@NonCPS
+String laneRepositoryUrl(String changeUrl, String changeId) {
+    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/(?:IaC|IaC-staging))\/pulls\/([0-9]+)$/
+    if (!match.matches() || match.group(2) != changeId) {
+        return null
+    }
+    return match.group(1) + '.git'
+}
+
+void laneRun(Closure body) {
+    String runRoot = laneAgentTmp() + '/' + laneRunName(env.BUILD_TAG)
+    withEnv([
+        'PATH=/opt/jenkins-toolchain/bin:/usr/bin:/bin',
+        "AGENT_TMP=${laneAgentTmp()}",
+        "RUN_ROOT=${runRoot}",
+    ]) {
+        try {
+            sh '''
+                set -eu
+                test "$(id -un)" = iac-validate
+                test "$TMPDIR" = "$AGENT_TMP"
+                mkdir -m 0700 "$RUN_ROOT" "$RUN_ROOT/home" "$RUN_ROOT/tmp" "$RUN_ROOT/tools"
+                find . -mindepth 1 -delete
+            '''
+            withEnv(["HOME=${runRoot}/home", "TMPDIR=${runRoot}/tmp"]) {
+                body()
+            }
+        } finally {
+            // No `return` here: it would swallow the try block's error.
+            def cleaned = sh(returnStatus: true, script: laneCleanupProof())
+            if (cleaned != 0) {
+                error 'Cleanup of the iac-validate run could not be proven; inspect CT110 before the next lane build.'
+            }
+        }
+    }
+}
+
+// Fetch main and, for a pull request, its head from Gitea over anonymous HTTP
+// into ./src, and add ./trusted as a worktree of main. PR content is never
+// executed from ./trusted. Sets BASE_SHA (main) and HEAD_SHA (PR head).
+void laneSources(String repositoryUrl, boolean pullRequest) {
+    withEnv(["SOURCE_URL=${repositoryUrl}", "PULL_REF=${pullRequest ? 'refs/pull/' + env.CHANGE_ID + '/head' : ''}"]) {
+        sh '''
+            set -eu
+            git init -q src
+            cd src
+            if [ -n "$PULL_REF" ]; then
+                git -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/main:refs/remotes/origin/main" "+$PULL_REF:refs/remotes/origin/pull"
+            else
+                git -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/main:refs/remotes/origin/main"
+            fi
+            git worktree add -q --detach ../trusted refs/remotes/origin/main
+        '''
+        env.BASE_SHA = sh(returnStdout: true, script: 'git -C src rev-parse refs/remotes/origin/main').trim()
+        env.HEAD_SHA = pullRequest ? sh(returnStdout: true, script: 'git -C src rev-parse refs/remotes/origin/pull').trim() : env.BASE_SHA
+        if (!(env.BASE_SHA ==~ /[0-9a-f]{40}/) || !(env.HEAD_SHA ==~ /[0-9a-f]{40}/)) {
+            error 'Could not resolve main or the pull-request head to a commit SHA.'
+        }
+        sh 'git -C src checkout -q --detach "$HEAD_SHA"'
+        echo "main ${env.BASE_SHA}, head ${env.HEAD_SHA}"
+    }
+}
+
+// The status is written for the revision the branch source scanned; refuse a
+// result for a head that moved while this build ran. The newer push builds itself.
+void laneHeadUnchanged(String repositoryUrl) {
+    withEnv(["SOURCE_URL=${repositoryUrl}"]) {
+        def now = sh(returnStdout: true, script: 'git -c credential.helper= ls-remote "$SOURCE_URL" "refs/pull/$CHANGE_ID/head" | cut -f1').trim()
+        if (now != env.HEAD_SHA) {
+            error "The pull-request head moved from ${env.HEAD_SHA} to ${now} during this build; its own build reports the new head."
+        }
+    }
+}
+
+// Download a tool pinned in pr_lane.tools of the trusted BOM into $RUN_ROOT/tools.
+void laneTool(String tool) {
+    withEnv(["LANE_TOOL=${tool}"]) {
+        sh 'python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
+    }
+}
+
+String laneCleanupProof() {
+    return '''
+        set -u
+        failed=0
+        if [ "$TMPDIR" != "$AGENT_TMP" ] || [ "$AGENT_TMP" != /var/lib/jenkins-agent/iac-validate/tmp ]; then
+            echo "Unexpected TMPDIR; refusing to clean it." >&2
+            exit 1
+        fi
+        case "$RUN_ROOT" in
+            "$AGENT_TMP"/run-*) ;;
+            *) echo "Unexpected RUN_ROOT; refusing to clean it." >&2; exit 1 ;;
+        esac
+        find "$WORKSPACE" -mindepth 1 -delete || failed=1
+        if [ -n "$(find "$WORKSPACE" -mindepth 1 -print)" ]; then
+            echo "The workspace is not empty." >&2
+            failed=1
+        fi
+        find "$TMPDIR" -mindepth 1 -delete || failed=1
+        if [ -n "$(find "$TMPDIR" -mindepth 1 -print)" ]; then
+            echo "TMPDIR (including $RUN_ROOT) is not empty." >&2
+            failed=1
+        fi
+        set -- "$WORKSPACE"
+        if [ -e "${WORKSPACE}@tmp" ]; then
+            set -- "$@" "${WORKSPACE}@tmp"
+        fi
+        secret_left="$(find "$@" -path '*@tmp/secretFiles/*' -print)" || failed=1
+        if [ -n "$secret_left" ]; then
+            echo "Bound credential files remain." >&2
+            failed=1
+        fi
+        # Every process of this UID must be the agent JVM or lie in this
+        # cleanup step's subtree; re-check for up to 15 s for the durable-task
+        # watcher of the previous sh step.
+        ppid_of() {
+            line="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+            rest="${line##*) }"
+            set -- $rest
+            echo "$2"
+        }
+        uid="$(id -u)"
+        jvm=""
+        for proc in /proc/[0-9]*; do
+            [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+            if grep -qaF -- '/opt/jenkins-agent/agent.jar' "$proc/cmdline" 2>/dev/null; then
+                jvm="${proc#/proc/}"
+            fi
+        done
+        if [ -z "$jvm" ]; then
+            echo "Agent JVM not found; cannot prove process cleanup." >&2
+            exit 1
+        fi
+        top=$$
+        while parent="$(ppid_of "$top")" && [ "$parent" != "$jvm" ] && [ "$parent" -gt 1 ] &&
+            [ "$(stat -c %u "/proc/$parent" 2>/dev/null)" = "$uid" ]; do
+            top="$parent"
+        done
+        leftovers() {
+            report="$1"
+            found=0
+            for proc in /proc/[0-9]*; do
+                pid="${proc#/proc/}"
+                [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+                [ "$pid" = "$jvm" ] && continue
+                ancestor="$pid"
+                while [ "$ancestor" != "$top" ] && [ "$ancestor" -gt 1 ] && ancestor="$(ppid_of "$ancestor")"; do
+                    :
+                done
+                [ "$ancestor" = "$top" ] && continue
+                if [ -e "$proc" ]; then
+                    found=1
+                    if [ "$report" = yes ]; then
+                        echo "Process $pid of this identity remains: $(tr '\\000' ' ' < "$proc/cmdline" 2>/dev/null)" >&2
+                    fi
+                fi
+            done
+            return "$found"
+        }
+        attempt=1
+        until leftovers no; do
+            if [ "$attempt" -ge 8 ]; then
+                leftovers yes || failed=1
+                break
+            fi
+            attempt=$((attempt + 1))
+            sleep 2
+        done
+        exit "$failed"
+    '''
+}
+// --- end iac-validate lane helpers ---
+
+pipeline {
+    agent { label 'iac-validate' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        disableResume()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+        ansiColor('xterm')
+        timeout(time: 30, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'PROPOSAL_BUILD', defaultValue: '', description: 'Validated oink/doc-proposal build number')
+        string(name: 'EXPECTED_BASE', defaultValue: '', description: 'Trusted candidate merge-base SHA')
+        string(name: 'EXPECTED_HEAD', defaultValue: '', description: 'Trusted candidate head SHA')
+        string(name: 'SOURCE_BRANCH', defaultValue: '', description: 'Trusted source branch that must resolve to the expected head')
+    }
+    stages {
+        stage('doc-publisher') {
+            steps {
+                script {
+                    if (!(params.PROPOSAL_BUILD ==~ /[1-9][0-9]*/) || !(params.EXPECTED_BASE ==~ /[0-9a-f]{40}/) ||
+                        !(params.EXPECTED_HEAD ==~ /[0-9a-f]{40}/) || !(params.SOURCE_BRANCH ==~ /[A-Za-z0-9][A-Za-z0-9._\/-]{0,200}/) ||
+                        params.SOURCE_BRANCH.contains('..')) {
+                        error 'Invalid parameters.'
+                    }
+                    laneRun {
+                        withEnv([
+                            'SOURCE_URL=http://192.168.1.119:3000/homelab/IaC.git',
+                            'GITEA_API=http://192.168.1.119:3000/api/v1/repos/homelab/IaC',
+                        ]) {
+                            stage('Source') {
+                                laneSources(env.SOURCE_URL, false)
+                                sh '''
+                                    set -eu
+                                    git -C src merge-base --is-ancestor "$EXPECTED_BASE" "$BASE_SHA"
+                                    git -C src checkout -q --detach "$EXPECTED_BASE"
+                                '''
+                                copyArtifacts projectName: 'oink/doc-proposal', selector: specific(params.PROPOSAL_BUILD),
+                                    filter: 'proposal-input/*.json', target: '.', fingerprintArtifacts: false
+                                laneTool('go')
+                                laneTool('hugo')
+                            }
+                            withEnv(["PATH=${env.RUN_ROOT}/tools/bin:/opt/jenkins-toolchain/bin:/usr/bin:/bin"]) {
+                                stage('Revalidate and apply') {
+                                    sh '''
+                                        set -eu
+                                        p="$PWD/proposal-input"
+                                        cd src
+                                        python3 tools/doc-gardening/validate-proposal.py --root . --manifest "$p/manifest.json" --candidate "$p/candidate.json" --proposal "$p/proposal.json" --expected-base "$EXPECTED_BASE" --expected-head "$EXPECTED_HEAD" --output "$p/revalidated-proposal-receipt.json"
+                                        cmp "$p/receipt.json" "$p/revalidated-proposal-receipt.json"
+                                        python3 tools/doc-gardening/apply-proposal.py --root . --manifest "$p/manifest.json" --candidate "$p/candidate.json" --proposal "$p/proposal.json" --expected-base "$EXPECTED_BASE" --expected-head "$EXPECTED_HEAD" --output "$p/apply-receipt.json"
+                                    '''
+                                }
+                                stage('Prepare branch') {
+                                    sh '''
+                                        set -eu
+                                        p="$PWD/proposal-input"
+                                        receipt_sha="$(jq -er '.receipt_sha256' "$p/apply-receipt.json")"
+                                        document_path="$(jq -er '.document_path' "$p/apply-receipt.json")"
+                                        post_sha="$(jq -er '.post_sha256' "$p/apply-receipt.json")"
+                                        source_head="$(git -c credential.helper= ls-remote "$SOURCE_URL" "refs/heads/$SOURCE_BRANCH" | cut -f1)"
+                                        [ "$source_head" = "$EXPECTED_HEAD" ] || { echo "source_branch_head_mismatch" >&2; exit 2; }
+                                        git -C src -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/$SOURCE_BRANCH:refs/remotes/origin/source"
+                                        [ "$(git -C src rev-parse refs/remotes/origin/source)" = "$EXPECTED_HEAD" ]
+                                        git -C src worktree add -q --detach ../publish "$EXPECTED_HEAD"
+                                        python3 - publish "$document_path" "$p/proposal.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+document = root / sys.argv[2]
+proposal = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
+find = proposal["edit"]["find"]
+replace = proposal["edit"]["replace"]
+text = document.read_text(encoding="utf-8")
+if text.count(find) != 1:
+    raise SystemExit("publisher_find_not_unique")
+document.write_text(text.replace(find, replace, 1), encoding="utf-8")
+PY
+                                        [ "$(sha256sum "publish/$document_path" | cut -d ' ' -f1)" = "$post_sha" ]
+                                        [ "$(git -C publish diff --name-only)" = "$document_path" ]
+                                        git -C publish diff --check
+                                        branch="oink/doc-$(printf '%s' "$receipt_sha" | cut -c1-16)"
+                                        git -C publish switch -q -c "$branch"
+                                        git -C publish -c user.name=oink-bot -c user.email=oink-bot@noreply.invalid commit -q -m "fix(oink): repair $document_path" -m "OINK-Receipt: $receipt_sha" -- "$document_path"
+                                        printf '%s\\n' "$branch" > "$RUN_ROOT/branch"
+                                        printf '%s\\n' "$document_path" > "$RUN_ROOT/document"
+                                        printf '%s\\n' "$receipt_sha" > "$RUN_ROOT/receipt"
+                                        printf '%s\\n' "$post_sha" > "$RUN_ROOT/post"
+                                    '''
+                                }
+                                stage('Publish') {
+                                    // The token reaches git through a credential helper and curl through
+                                    // a config on stdin, never through argv.
+                                    withCredentials([string(credentialsId: 'oink-bot-gitea-token', variable: 'OINK_BOT_TOKEN')]) {
+                                        sh '''
+                                            set -eu
+                                            branch="$(cat "$RUN_ROOT/branch")"
+                                            document_path="$(cat "$RUN_ROOT/document")"
+                                            receipt_sha="$(cat "$RUN_ROOT/receipt")"
+                                            post_sha="$(cat "$RUN_ROOT/post")"
+                                            api() {
+                                                printf 'header = "Authorization: token %s"\\n' "$OINK_BOT_TOKEN" | curl -sS --fail-with-body --config - "$@"
+                                            }
+                                            helper='!f() { echo username=oink-bot; echo "password=$OINK_BOT_TOKEN"; }; f'
+                                            if git -c credential.helper= ls-remote --exit-code "$SOURCE_URL" "refs/heads/$branch" >/dev/null; then
+                                                git -C src -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/$branch:refs/remotes/origin/oink"
+                                                [ "$(git -C src show "refs/remotes/origin/oink:$document_path" | sha256sum | cut -d ' ' -f1)" = "$post_sha" ] || { echo "idempotency_conflict" >&2; exit 2; }
+                                            else
+                                                git -C publish -c credential.helper= -c credential.helper="$helper" push -q "$SOURCE_URL" "HEAD:refs/heads/$branch"
+                                            fi
+                                            existing="$(api "$GITEA_API/pulls?state=open&limit=50" | jq -r --arg head "$branch" --arg base "$SOURCE_BRANCH" '[.[] | select(.head.ref == $head and .base.ref == $base)][0].html_url // empty')"
+                                            if [ -n "$existing" ]; then
+                                                echo "Draft PR exists: $existing"
+                                                exit 0
+                                            fi
+                                            body="$(printf '## OINK validated repair\\n\\n- receipt: `%s`\\n- document: `%s`\\n- source head: `%s`\\n\\nThis draft PR was independently rebuilt and validated by the trusted publisher. It must not be auto-merged.\\n' "$receipt_sha" "$document_path" "$EXPECTED_HEAD")"
+                                            jq -n --arg head "$branch" --arg base "$SOURCE_BRANCH" --arg title "WIP: fix(oink): repair $document_path" --arg body "$body" '{head: $head, base: $base, title: $title, body: $body}' > "$RUN_ROOT/pull.json"
+                                            api -X POST -H 'Content-Type: application/json' --data-binary "@$RUN_ROOT/pull.json" "$GITEA_API/pulls" | jq -r '.html_url'
+                                        '''
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

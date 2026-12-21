@@ -4,7 +4,10 @@
 Every job entry must reference an existing pipeline file and a node defined in
 the controller's jenkins_casc_nodes, and run as that node's user. Peer jobs stay
 disabled, bind no HCP credential, carry no runner-era `profile` key, and a job
-running Jenkinsfile-peer records `lightweight_checkout: false`. Runs
+running Jenkinsfile-peer records `lightweight_checkout: false`. Pull-request,
+oink and mirror-check jobs run only on iac-validate, deployment jobs never do,
+and iac-validate jobs bind only the two lane tokens, each in the one stage the
+migration design names (D1, D9). Runs
 unconditionally in repo-validation, where PyYAML is not guaranteed, so the two
 simple files are parsed with the standard library only.
 """
@@ -18,7 +21,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 JOBS_FILE = ROOT / "ci/agent-jobs.yml"
 NODES_FILE = ROOT / "ansible/roles/jenkins/defaults/main.yml"
-PEER_IDENTITIES = {"iac-deploy", "iac-apps"}
+PEER_IDENTITIES = {"iac-deploy", "iac-apps", "iac-validate"}
+# Gitea migration lane (docs/planning/2026-12-18-iac-gitea-primary-migration.md D1).
+LANE_IDENTITY = "iac-validate"
+LANE_PREFIXES = ("pr/", "oink/")
+LANE_JOBS = {"mirror-check"}
+LANE_CREDENTIALS = {"claude-code-oauth-token", "oink-bot-gitea-token"}
+# The only stage of each lane job that binds a token (design §5, ci/agent-jobs.yml).
+EXPECTED_LANE_STAGES = {
+    "pr/repo-validation": {},
+    "pr/claude-review": {"claude_review": ["claude-code-oauth-token"]},
+    "pr/doc-discovery": {"discover": ["claude-code-oauth-token"]},
+    "oink/doc-proposal": {"proposal": ["claude-code-oauth-token"]},
+    "oink/doc-publisher": {"publish": ["oink-bot-gitea-token"]},
+    "mirror-check": {},
+}
 # Peer jobs that may be enabled: listed by name, and only with recorded evidence.
 ENABLED_PEER_EXCEPTIONS = {"n8n-rental"}
 PEER_PIPELINE = "Jenkinsfile-peer"
@@ -118,6 +135,10 @@ def parse_nodes(text):
     return nodes
 
 
+def is_lane_job(name):
+    return name.startswith(LANE_PREFIXES) or name in LANE_JOBS
+
+
 def problems(jobs, nodes, root=ROOT):
     found = []
     for name, job in jobs.items():
@@ -162,6 +183,14 @@ def problems(jobs, nodes, root=ROOT):
         for credential in credentials:
             if str(credential).lower().startswith("hcp-"):
                 found.append(f"{name}: HCP credential {credential!r} is not allowed")
+        if is_lane_job(name) and node != LANE_IDENTITY:
+            found.append(f"{name}: lane job must run on {LANE_IDENTITY!r}, not {node!r}")
+        if node == LANE_IDENTITY and not is_lane_job(name):
+            found.append(f"{name}: only pull-request, oink and mirror-check jobs may run on {LANE_IDENTITY!r}")
+        if node == LANE_IDENTITY:
+            for credential in credentials:
+                if credential not in LANE_CREDENTIALS:
+                    found.append(f"{name}: {LANE_IDENTITY} may bind only {sorted(LANE_CREDENTIALS)}, not {credential!r}")
         if job.get("pipeline") == PEER_PIPELINE and job.get("lightweight_checkout") is not False:
             found.append(f"{name}: {PEER_PIPELINE} jobs must record lightweight_checkout: false")
     return found
@@ -173,7 +202,7 @@ class AgentJobsContractTests(unittest.TestCase):
         self.nodes = parse_nodes(NODES_FILE.read_text())
 
     def test_parsers_read_the_repository_files(self):
-        self.assertEqual(self.nodes, {"iac-deploy", "iac-apps"})
+        self.assertEqual(self.nodes, PEER_IDENTITIES)
         self.assertIn("IaC-Homelab-Pipeline", self.jobs)
         self.assertIsNone(self.jobs["Webhook-Router"]["node"])
         # Credential IDs only; compared piecewise so secret scanners do not
@@ -268,6 +297,57 @@ class AgentJobsContractTests(unittest.TestCase):
         self.assertIs(job["enabled"], True)
         self.assertTrue(job["evidence"])
         self.assertEqual(problems(self.jobs, self.nodes), [])
+
+    def test_fourth_identity_is_refused(self):
+        text = NODES_FILE.read_text()
+        self.assertEqual(len(PEER_IDENTITIES), 3)
+        extra = text.replace("jenkins_casc_nodes:\n", "jenkins_casc_nodes:\n  - name: iac-docbot\n", 1)
+        self.assertNotEqual(parse_nodes(extra), PEER_IDENTITIES)
+        jobs = copy.deepcopy(self.jobs)
+        jobs["oink/doc-publisher"].update(node="iac-docbot", unix_user="iac-docbot")
+        self.assertTrue(problems(jobs, self.nodes))
+
+    def test_lane_jobs_bind_only_their_stage_tokens(self):
+        lane = {name: job for name, job in self.jobs.items() if is_lane_job(name)}
+        self.assertEqual(sorted(lane), sorted(EXPECTED_LANE_STAGES))
+        for name, job in lane.items():
+            with self.subTest(job=name):
+                self.assertEqual(job["node"], LANE_IDENTITY)
+                self.assertIs(job["enabled"], False)
+                self.assertEqual(job.get("credentials_by_stage", {}), EXPECTED_LANE_STAGES[name])
+                self.assertTrue(job["pipeline"].startswith("ci/jenkins/Jenkinsfile-"))
+
+    def test_deployment_jobs_never_run_on_the_lane(self):
+        for name, job in self.jobs.items():
+            if not is_lane_job(name):
+                with self.subTest(job=name):
+                    self.assertNotEqual(job.get("node"), LANE_IDENTITY)
+
+    def test_lane_job_on_a_deployment_identity_is_refused(self):
+        for identity in ["iac-deploy", "iac-apps"]:
+            jobs = copy.deepcopy(self.jobs)
+            jobs["pr/repo-validation"].update(node=identity, unix_user=identity)
+            with self.subTest(identity=identity):
+                self.assertTrue(problems(jobs, self.nodes))
+
+    def test_deployment_job_on_the_lane_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["IaC-Homelab-Pipeline"].update(node=LANE_IDENTITY, unix_user=LANE_IDENTITY)
+        self.assertTrue(problems(jobs, self.nodes))
+
+    def test_deployment_or_scan_credential_on_the_lane_is_refused(self):
+        for credential in ["proxmox-deploy", "ansible-deploy-ssh", "n8n-api-key", "jenkins-ci-gitea-token"]:
+            text = JOBS_FILE.read_text().replace(
+                "      claude_review: [claude-code-oauth-token]\n",
+                f"      claude_review: [claude-code-oauth-token, {credential}]\n",
+            )
+            with self.subTest(credential=credential):
+                self.assertTrue(problems(parse_jobs(text), self.nodes))
+
+    def test_enabled_lane_job_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["mirror-check"].update(enabled=True, evidence="some evidence")
+        self.assertTrue(problems(jobs, self.nodes))
 
     def test_peer_pipeline_without_lightweight_checkout_false_is_refused(self):
         for change in [lambda job: job.pop("lightweight_checkout"), lambda job: job.update(lightweight_checkout=True),

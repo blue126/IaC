@@ -1,0 +1,8 @@
+# gitleaks configuration for the Jenkins pull-request lane (migration design D6).
+# ci/jenkins/Jenkinsfile-pr-validation reads this file from main, so a change
+# here takes effect only after it is merged. Add allowlist entries only for
+# reviewed false positives, each with a comment naming the reason.
+title = "IaC gitleaks configuration"
+
+[extend]
+useDefault = true
