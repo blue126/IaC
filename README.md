@@ -83,9 +83,9 @@
 |---------|----------|------------|-------------|
 | **Netbox** | Proxmox VM | Docker Compose | IPAM/DCIM network management |
 | **Immich** | Proxmox VM | Docker Compose | Photo management with ML |
-| **Jenkins** | Proxmox VM | Docker Compose | CI/CD orchestration |
-| **n8n** | Proxmox LXC | Docker Compose | Workflow automation |
-| **Gitea** | Proxmox VM | Docker Compose | Self-hosted Git |
+| **Jenkins** | Proxmox LXC | APT package | CI/CD orchestration |
+| **n8n** | Proxmox VM | Docker Compose | Workflow automation |
+| **Gitea** | Proxmox LXC | Native binary | Self-hosted Git (standalone LXC, systemd) |
 | **RustDesk** | Proxmox VM | Docker Compose | Remote desktop |
 | **Homepage** | Proxmox LXC | Docker Compose | Service dashboard |
 | **Caddy** | Proxmox LXC | Native binary | Reverse proxy + auto TLS |

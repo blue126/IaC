@@ -75,7 +75,7 @@ def validate_evidence(envelope,policy,now=None,zero=False,require_armed=True):
         path=Path(name)
         if path.is_absolute() or '..' in path.parts or sha_file(private_file(Path(policy['evidence_dir'])/path))!=expected:
             raise Refused('restore drill evidence file mismatch')
-    required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health','gitea_unchanged'}
+    required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health'}
     observed={record['name'] for record in evidence['commands'] if record['exit_code']==0}
     if not required<=observed or not evidence['evidence_files']:
         raise Refused('restore drill did not supply complete execution records')
@@ -139,8 +139,6 @@ class Controller:
     def status(self):
         status=command(['systemctl','show','jenkins.service','-p','ActiveState','-p','SubState'])
         result=dict(line.split('=',1) for line in status.splitlines())
-        gitea=command(['systemctl','show','gitea.service','-p','MainPID','-p','ExecMainStartTimestampMonotonic','-p','ActiveState'])
-        result['gitea']=dict(line.split('=',1) for line in gitea.splitlines())
         result['tuple']=tuple_for()
         try:
             with urllib.request.urlopen('http://127.0.0.1:8080/login',timeout=5) as response:result['healthy']=response.status==200
