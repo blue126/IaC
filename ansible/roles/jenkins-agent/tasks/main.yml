@@ -15,21 +15,25 @@
     that:
       - jenkins_agent_controller_url | length > 0
       - ci_toolchain_bom.jenkins.agent_jar.sha256 is match('^[0-9a-f]{64}$')
-      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
-      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 2
+      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-validate']
+      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 3
+      - jenkins_agent_markerless_identities == ['iac-validate']
+      - >-
+        jenkins_agent_connected_instances | map(attribute='name') | list | sort
+        in [['iac-apps', 'iac-deploy'], ['iac-apps', 'iac-deploy', 'iac-validate']]
       - jenkins_agent_base_dir == '/var/lib/jenkins-agent'
       - jenkins_agent_config_dir == '/etc/jenkins-agent'
       - jenkins_agent_jar_path == '/opt/jenkins-agent/agent.jar'
     fail_msg: >-
-      Jenkins agent URL, pinned agent.jar checksum, and the exact deploy/apps
-      identities are required.
+      Jenkins agent URL, pinned agent.jar checksum, and the exact deploy, apps
+      and validate identities are required.
 
 - name: Validate Jenkins agent connection secrets
   ansible.builtin.assert:
     that:
       - item.secret is match('^[0-9a-f]{64}$')
     fail_msg: "A Vault-backed connection secret is required for each Jenkins agent."
-  loop: "{{ jenkins_agent_instances }}"
+  loop: "{{ jenkins_agent_connected_instances }}"
   no_log: true
 
 - name: Validate the approved peer operating system
@@ -76,7 +80,7 @@
     enabled: true
     state: started
     daemon_reload: true
-  loop: "{{ jenkins_agent_instances }}"
+  loop: "{{ jenkins_agent_connected_instances }}"
   loop_control:
     label: "{{ item.name }}"
   when: jenkins_agent_activate | bool
