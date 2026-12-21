@@ -285,4 +285,95 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
             target.chmod(mode)
 
 
+class SecurityUpgradeTests(unittest.TestCase):
+    """jenkins.security_upgrade: BOM contract, and the real task file's gates run offline."""
+    setUp=RoleTests.setUp
+    ADVISORY = r'https://www\.jenkins\.io/security/advisory/\d{4}-\d{2}-\d{2}/(#SECURITY-\d+)?'
+    # Plugins upgraded only because a fixed plugin requires them, with no advisory of their own.
+    DEPENDENCY_ONLY = {'workflow-scm-step'}
+
+    def test_bom_contract(self):
+        import re
+        bom=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins'];upgrade=bom['security_upgrade']
+        source,target=upgrade['source_core'],upgrade['target_core']
+        self.assertEqual((target['version'],target['package_version']),(bom['core']['version'],bom['core']['package_version']))
+        self.assertEqual({key:source[key] for key in ['version','package_version','url','sha256']},{key:bom['core']['upgrade_path'][-1][key] for key in ['version','package_version','url','sha256']})
+        self.assertEqual(target['url'],'https://pkg.jenkins.io/debian-stable/binary/jenkins_%s_all.deb'%target['package_version'])
+        self.assertRegex(target['sha256'],r'^[0-9a-f]{64}$')
+        self.assertTrue(target['advisories'])
+        for url in target['advisories']:self.assertRegex(url,'^'+self.ADVISORY+'$')
+        version=lambda value:tuple(int(part) for part in value.split('.'))
+        ids=[plugin['id'] for plugin in upgrade['plugins']];self.assertEqual(len(ids),len(set(ids)))
+        pins={item['id']:item for section in ['pipeline_plugins','pr_lane_plugins'] for item in bom[section]}
+        for plugin in upgrade['plugins']:
+            with self.subTest(plugin=plugin['id']):
+                self.assertNotEqual(plugin['source_version'],plugin['version'])
+                self.assertEqual(plugin['url'],'https://updates.jenkins.io/download/plugins/{0}/{1}/{0}.hpi'.format(plugin['id'],plugin['version']))
+                self.assertRegex(plugin['sha256'],r'^[0-9a-f]{64}$')
+                self.assertLessEqual(version(plugin['required_core']),version(source['version']))
+                if plugin['id'] in self.DEPENDENCY_ONLY:self.assertEqual(plugin['advisories'],[])
+                else:
+                    self.assertTrue(plugin['advisories'])
+                    for url in plugin['advisories']:self.assertRegex(url,'^'+self.ADVISORY+'$')
+                # A record-only pin of the same plugin must describe the same artifact.
+                if plugin['id'] in pins:self.assertEqual((pins[plugin['id']]['version'],pins[plugin['id']]['sha256']),(plugin['version'],plugin['sha256']))
+        casc=next(item for item in bom['managed_plugins'] if item['id']=='configuration-as-code')
+        self.assertGreater(int(casc['version'].split('.')[0]),2147,'configuration-as-code is inside SECURITY-4429')
+
+    def test_task_order_and_entry_point(self):
+        text=(ROOT/'ansible/roles/jenkins/tasks/security-upgrade.yml').read_text()
+        order=[text.index(name) for name in ['Refuse a controller outside the security upgrade source or target','End the dry run before the gates and any write','Require explicit security upgrade authorization','Require a stopped controller and an archive taken after the stop','Create root-owned security upgrade directories','Activate security upgrade plugins without dependency resolution','Restore the replaced plugin files','Restore the exact source core package']]
+        self.assertEqual(order,sorted(order))
+        # Jenkins selects deploy-*.yml from changed files; this entry must stay Mac-only.
+        self.assertFalse((ROOT/'ansible/playbooks/deploy-jenkins-security.yml').exists())
+        self.assertTrue((ROOT/'ansible/playbooks/upgrade-jenkins-security.yml').exists())
+        defaults=yaml.safe_load((ROOT/'ansible/roles/jenkins/defaults/main.yml').read_text())
+        self.assertIs(defaults['jenkins_security_upgrade_authorized'],False)
+
+    def fixture(self,core,plugins,state='inactive',stopped=1000,backup_mtime=2000):
+        import zipfile
+        role=self.base/'project/ansible/roles/jenkins';(role/'tasks').mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/'ansible/roles/jenkins/tasks/security-upgrade.yml',role/'tasks/security-upgrade.yml')
+        entries=[{'id':name,'source_version':'1.0','version':'2.0','url':'https://example.invalid/'+name,'sha256':'c'*64,'required_core':'2.479.1','advisories':[]} for name in ['alpha','beta']]
+        bom={'jenkins':{'core':{'version':'2.580.3','package_version':'2.580.3'},'security_upgrade':{'source_core':{'version':'2.568.3','package_version':'2.568.3','url':'https://example.invalid/s','sha256':'a'*64},'target_core':{'version':'2.580.3','package_version':'2.580.3','url':'https://example.invalid/t','sha256':'b'*64},'plugins':entries}}}
+        (role.parents[2]/'ci').mkdir(exist_ok=True);(role.parents[2]/'ci/toolchain-bom.yml').write_text(yaml.safe_dump(bom))
+        home=self.base/'home';(home/'plugins').mkdir(parents=True,exist_ok=True)
+        for name,value in plugins.items():
+            with zipfile.ZipFile(home/'plugins'/(name+'.jpi'),'w') as archive:archive.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\nPlugin-Version: %s\r\n'%value)
+        backup=self.base/'jenkins-home.tar.gz';backup.write_bytes(b'synthetic archive');os.utime(backup,(backup_mtime,backup_mtime))
+        for name,body in [('dpkg-query','printf %s '+core),('systemctl','case "$*" in *ActiveState*) echo '+state+';; *) echo "Mon 2026-12-21 00:00:00 UTC";; esac'),('date','echo '+str(stopped))]:
+            path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
+        return role,home,backup
+
+    def run_upgrade(self,role,home,backup,check=False,**gates):
+        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_security_upgrade_dir':str(self.base/'state'),'ansible_distribution':'Debian','ansible_distribution_release':'bookworm','ansible_architecture':'x86_64','jenkins_security_upgrade_authorized':False,'jenkins_security_upgrade_authorization_id':'','jenkins_security_upgrade_backup_path':str(backup),'jenkins_security_upgrade_backup_sha256':hashlib.sha256(backup.read_bytes()).hexdigest()}
+        variables.update(gates)
+        path=self.base/'upgrade.yml';path.write_text(yaml.safe_dump([{'name':'Security upgrade fixture','hosts':'localhost','gather_facts':False,'vars':variables,'tasks':[{'name':'Run the real security upgrade tasks','include_tasks':str(role/'tasks/security-upgrade.yml')}]}]))
+        return subprocess.run(['ansible-playbook','-i','localhost,','-c','local',str(path)]+(['--check'] if check else []),env=self.env,text=True,capture_output=True)
+
+    def test_gates_refuse_before_any_write(self):
+        authorized={'jenkins_security_upgrade_authorized':True,'jenkins_security_upgrade_authorization_id':'CHANGE-1'}
+        cases=[
+            ('dry run',dict(core='2.568.3',plugins={'alpha':'1.0','beta':'1.0'}),dict(check=True),0,'alpha 1.0 -> 2.0'),
+            ('already upgraded',dict(core='2.580.3',plugins={'alpha':'2.0','beta':'2.0'}),{},0,'"core": "2.580.3 -> unchanged"'),
+            ('unauthorized',dict(core='2.568.3',plugins={'alpha':'1.0','beta':'2.0'}),{},2,'authorization gate failed'),
+            ('plugin drift',dict(core='2.568.3',plugins={'alpha':'1.5','beta':'1.0'}),authorized,2,'Controller drift'),
+            ('core drift',dict(core='2.555.3',plugins={'alpha':'1.0','beta':'1.0'}),authorized,2,'Controller drift'),
+            ('missing plugin',dict(core='2.568.3',plugins={'alpha':'1.0'}),authorized,2,'beta=absent'),
+            ('wrong archive digest',dict(core='2.568.3',plugins={'alpha':'1.0','beta':'1.0'}),{**authorized,'jenkins_security_upgrade_backup_sha256':'d'*64},2,'backup gate failed'),
+            ('jenkins running',dict(core='2.568.3',plugins={'alpha':'1.0','beta':'1.0'},state='active'),authorized,2,'backup gate failed'),
+            ('archive older than the stop',dict(core='2.568.3',plugins={'alpha':'1.0','beta':'1.0'},stopped=3000),authorized,2,'backup gate failed'),
+        ]
+        for label,setup,options,rc,message in cases:
+            with self.subTest(case=label):
+                for path in (self.base/'home/plugins').glob('*') if (self.base/'home/plugins').exists() else []:path.unlink()
+                role,home,backup=self.fixture(**setup)
+                before={path.name:path.read_bytes() for path in (home/'plugins').iterdir()}
+                result=self.run_upgrade(role,home,backup,**options)
+                self.assertEqual(result.returncode,rc,result.stdout+result.stderr)
+                self.assertIn(message,result.stdout)
+                self.assertFalse((self.base/'state').exists(),'a refused run wrote its working directory')
+                self.assertEqual({path.name:path.read_bytes() for path in (home/'plugins').iterdir()},before)
+
+
 if __name__=='__main__':unittest.main()

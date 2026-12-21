@@ -57,7 +57,23 @@
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/../../ci/toolchain-bom.yml"
         name: ci_toolchain_bom
-      when: jenkins_manage_casc | bool
+
+    - name: Read installed Jenkins core
+      check_mode: false
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, "-f=${Version}", jenkins]
+      register: jenkins_core_check
+      changed_when: false
+
+    # The core moves only through upgrade-jenkins-security.yml (AD-11); a
+    # mismatch means that upgrade, or a rollback, has not been recorded here.
+    - name: Assert Jenkins core matches the BOM
+      ansible.builtin.assert:
+        that:
+          - jenkins_core_check.stdout == ci_toolchain_bom.jenkins.core.package_version
+        fail_msg: >-
+          Jenkins core {{ jenkins_core_check.stdout }} differs from the BOM
+          {{ ci_toolchain_bom.jenkins.core.package_version }}.
 
     - name: Check JCasC-managed Jenkins node files
       ansible.builtin.stat:

@@ -592,7 +592,7 @@ class PeerPipelineTests(unittest.TestCase):
         self.assertEqual(pin_problems(self.text, BOM.read_text()), [])
         pins = bom_pins(BOM.read_text())
         # pipeline_plugins wins over plugin_upgrade.lock for the same id.
-        self.assertEqual(pins["git"]["version"], "5.10.1")
+        self.assertEqual(pins["git"]["version"], "5.11.1")
         self.assertEqual(pins["mailer"]["version"], "534.v1b_36f5864073")
 
     def test_missing_pin_or_unmapped_step_fails(self):

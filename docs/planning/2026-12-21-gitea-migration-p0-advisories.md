@@ -77,6 +77,6 @@
 
 ## 6. 后续
 
-1. controller 安全升级（核心到 LTS 2.580.3，§4.2 的插件和 `configuration-as-code` 升到最新，`generic-webhook-trigger` 升到 2.5.2）：单独设计、单独授权，按 AD-11 先 quiet-down、做经过验证的备份。建议在 P1 演练前完成。
+1. controller 安全升级（核心到 LTS 2.580.3，§4.2 的插件和 `configuration-as-code` 升到最新，`generic-webhook-trigger` 升到 2.5.2）：单独设计、单独授权，按 AD-11 先 quiet-down、做经过验证的备份。建议在 P1 演练前完成。设计和步骤见 [`2026-12-22-jenkins-controller-security-upgrade.md`](./2026-12-22-jenkins-controller-security-upgrade.md)。
 2. Gitea：跟进 GHSA-66m4-5jjr-2rg5 的修复版本；有新版本时按 `deploy-gitea.yml` 升级。
 3. P1 演练前再按同样方法核查一次，因为公告会继续发布。

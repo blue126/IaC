@@ -238,7 +238,7 @@ Checked on 2026-11-06 unless stated. Recheck before relying on them.
 | The `pg` backend runs on the gateway (Postgres 18.7, `tfstate.willfan.me`); acceptance tests T1–T4 passed against `tfstate_acceptance` (2026-12-17) | `tests/tfstate-pg/run-acceptance.sh` |
 | `terraform/oci` is in its `pg` phase (database `tfstate_oci`, writer the Mac through `scripts/tf-oci.sh`), lineage `ecdeabb4-…`, migrated 2026-12-21 with a no-change plan | `ci/tfstate-writers.yml`, AD-9 record in the PR |
 | Terraform is 1.16.0 in the BOM, on CT107 (held) and on CT110, and 1.17.1 on the Mac (checked 2026-12-19) | `ci/toolchain-bom.yml`, `terraform version` |
-| Latest Jenkins LTS is 2.580.2; published advisories cover versions up to 2.580.1 | Jenkins advisories, review-reality |
+| Latest Jenkins LTS is 2.580.3; the 2026-10-28 core advisory covers LTS up to 2.580.1; CT107 runs 2.568.3 until the security upgrade (checked 2026-12-22) | Jenkins update center, `docs/planning/2026-12-22-jenkins-controller-security-upgrade.md` |
 | ansible-core 2.19 reaches end of life this month; 2.20 needs Python 3.12 or later; 2.21 removes a parameter `cloud.terraform` uses | review-reality |
 | `check_mode: false` appears 79 times after the one-off playbook cleanup, none changing production configuration | Static audit of `ansible/` |
 | Lockable Resources 1582.v54e3b_a_8eda_3a_ has no current advisory and needs core 2.568.3 | Jenkins update center |
