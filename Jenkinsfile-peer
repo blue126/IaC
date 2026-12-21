@@ -1,6 +1,7 @@
 // Standard agent flow on the iac-deploy identity. The job stays disabled in
 // ci/agent-jobs.yml. The Terraform stage refuses before init while
 // terraform/proxmox still declares the local backend on the controller (CT107).
+// The Gitea push webhook must pass $.after as webhook_after (Pipeline drift).
 pipeline {
     agent { label 'iac-deploy' }
     options {
@@ -18,6 +19,7 @@ pipeline {
                 script {
                     lock('iac-global') {
                         def markerWritten = false
+                        def runRoot = "/var/lib/jenkins-agent/iac-deploy/tmp/iac-peer-${env.BUILD_NUMBER}"
                         withEnv([
                             'PATH=/opt/jenkins-toolchain/bin:/usr/bin:/bin',
                             'TF_CLI_CONFIG_FILE=/opt/jenkins-toolchain/terraform.rc',
@@ -25,6 +27,9 @@ pipeline {
                             'CHECKPOINT_DISABLE=1',
                             'ANSIBLE_COLLECTIONS_PATH=/opt/jenkins-toolchain/collections',
                             'MARKERS=/var/lib/jenkins-agent-markers',
+                            'AGENT_TMP=/var/lib/jenkins-agent/iac-deploy/tmp',
+                            "RUN_ROOT=${runRoot}",
+                            'SOURCE_URL=http://192.168.1.119:3000/homelab/IaC.git',
                         ]) {
                             try {
                                 // 1. Refuse while either identity has a run in progress; an
@@ -54,132 +59,151 @@ pipeline {
                                         printf '%s\\n' "$BUILD_URL" > "$MARKERS/iac-deploy/in-progress"
                                     '''
                                     markerWritten = true
-                                }
-
-                                // 2. Resolve the head of main once and keep the immutable SHA.
-                                stage('Source') {
+                                    // Per-run HOME and TMPDIR under the agent TMPDIR.
                                     sh '''
                                         set -eu
-                                        find . -mindepth 1 -delete
-                                        git init -q .
-                                        git fetch --no-tags https://github.com/blue126/IaC.git refs/heads/main
+                                        test "$TMPDIR" = "$AGENT_TMP"
+                                        mkdir -m 0700 "$RUN_ROOT" "$RUN_ROOT/home" "$RUN_ROOT/tmp"
                                     '''
-                                    def sha = sh(returnStdout: true, script: 'git rev-parse FETCH_HEAD').trim()
-                                    if (!(sha ==~ /[0-9a-f]{40}/)) {
-                                        error 'Could not resolve origin/main to a commit SHA.'
-                                    }
-                                    env.PEER_SHA = sha
-                                    sh 'git checkout -q --detach "$PEER_SHA"'
-                                    echo "Resolved origin/main to ${sha}"
                                 }
 
-                                // 3. The running pipeline must be the file at the resolved SHA.
-                                stage('Pipeline drift') {
-                                    if (!(env.GIT_COMMIT ==~ /[0-9a-f]{40}/)) {
-                                        error 'GIT_COMMIT is not set; cannot prove the running pipeline matches the resolved SHA.'
+                                withEnv(["HOME=${runRoot}/home", "TMPDIR=${runRoot}/tmp"]) {
+                                    // 2. Fetch main read-only (anonymous HTTP, no credential) and keep the SHA.
+                                    stage('Source') {
+                                        sh '''
+                                            set -eu
+                                            find . -mindepth 1 -delete
+                                            git init -q .
+                                            git -c credential.helper= fetch --no-tags "$SOURCE_URL" refs/heads/main
+                                        '''
+                                        def sha = sh(returnStdout: true, script: 'git rev-parse FETCH_HEAD').trim()
+                                        if (!(sha ==~ /[0-9a-f]{40}/)) {
+                                            error 'Could not resolve main to a commit SHA.'
+                                        }
+                                        env.PEER_SHA = sha
+                                        sh '''
+                                            set -eu
+                                            git checkout -q --detach "$PEER_SHA"
+                                            test "$(git rev-parse HEAD)" = "$PEER_SHA"
+                                        '''
+                                        echo "Resolved main to ${sha}"
                                     }
-                                    def drift = sh(returnStatus: true, script: '''
-                                        set -eu
-                                        git fetch --no-tags https://github.com/blue126/IaC.git "$GIT_COMMIT"
-                                        git diff --quiet "$GIT_COMMIT" "$PEER_SHA" -- Jenkinsfile-peer
-                                    ''')
-                                    if (drift != 0) {
-                                        error 'The running Jenkinsfile-peer differs from the file at the resolved origin/main SHA; stopping.'
-                                    }
-                                }
 
-                                // 4. The job list at the SHA must record lightweight checkout off.
-                                stage('Job list') {
-                                    def recorded = sh(returnStatus: true, script: '''
-                                        awk '
-                                            /^  [^ #][^:]*:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); next }
-                                            job == "IaC-Homelab-Pipeline" && /^    lightweight_checkout:[[:space:]]*false[[:space:]]*$/ { found = 1 }
-                                            END { exit found ? 0 : 1 }
-                                        ' ci/agent-jobs.yml
-                                    ''')
-                                    if (recorded != 0) {
-                                        error 'ci/agent-jobs.yml at the resolved SHA does not record lightweight_checkout: false for this job.'
-                                    }
-                                }
-
-                                // 5. Fail closed while the state still lives in a local backend.
-                                stage('Backend') {
-                                    def backendStatus = sh(returnStatus: true, script: 'grep -q \'backend "local"\' terraform/proxmox/versions.tf')
-                                    if (backendStatus != 1) {
-                                        error 'terraform/proxmox still declares backend "local" (or versions.tf is unreadable). Switch it to the shared backend before this pipeline runs Terraform.'
-                                    }
-                                }
-
-                                // 6. Plan; credentials are bound for this step only.
-                                stage('Terraform Plan') {
-                                    dir('terraform/proxmox') {
-                                        withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
-                                            sh 'terraform init -input=false -lockfile=readonly'
-                                            sh 'terraform plan -input=false -lock-timeout=5m -var-file="$TF_VARS" -out=tfplan'
+                                    // 3. The running pipeline must be the file at the resolved SHA.
+                                    stage('Pipeline drift') {
+                                        // Jenkins does not expose the revision it loaded this pipeline
+                                        // from (GIT_COMMIT is unset under skipDefaultCheckout). The Gitea
+                                        // push webhook carries the SHA main moved to ($.after, as
+                                        // webhook_after); the pipeline was loaded after that push. If main
+                                        // still points there when the source is fetched, main did not move
+                                        // in between, so the pipeline and the source come from the same
+                                        // commit. This relies on main only moving forward. Builds without
+                                        // that payload (manual "Build Now") are refused.
+                                        def pushed = env.webhook_after ?: ''
+                                        if (!(pushed ==~ /[0-9a-f]{40}/)) {
+                                            error 'No push SHA from the Gitea webhook (webhook_after); only push-triggered builds may run.'
+                                        }
+                                        if (pushed != env.PEER_SHA) {
+                                            error "The push was ${pushed} but main is now ${env.PEER_SHA}; stopping before any credential binding. The newer push triggers its own build."
                                         }
                                     }
-                                }
 
-                                // 7. Approval, bounded inside the lock.
-                                stage('Approval - Terraform Apply') {
-                                    timeout(time: 60, unit: 'MINUTES') {
-                                        input message: "Review the Terraform plan above for ${env.PEER_SHA}. Apply this saved plan?",
-                                              ok: 'Apply', submitter: 'iac-approvers'
-                                    }
-                                }
-
-                                // 8. Apply exactly the saved plan.
-                                stage('Terraform Apply') {
-                                    dir('terraform/proxmox') {
-                                        withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
-                                            sh 'terraform apply -input=false -lock-timeout=5m tfplan'
+                                    // 4. The job list at the SHA must record lightweight checkout off.
+                                    stage('Job list') {
+                                        def recorded = sh(returnStatus: true, script: '''
+                                            awk '
+                                                /^  [^ #][^:]*:[[:space:]]*$/ { job = $1; sub(/:$/, "", job); next }
+                                                job == "IaC-Homelab-Pipeline" && /^    lightweight_checkout:[[:space:]]*false[[:space:]]*$/ { found = 1 }
+                                                END { exit found ? 0 : 1 }
+                                            ' ci/agent-jobs.yml
+                                        ''')
+                                        if (recorded != 0) {
+                                            error 'ci/agent-jobs.yml at the resolved SHA does not record lightweight_checkout: false for this job.'
                                         }
                                     }
-                                }
 
-                                // 9. Refresh the inventory state copy.
-                                stage('Refresh Inventory') {
-                                    sh './scripts/refresh-terraform-state.sh proxmox'
-                                }
-
-                                // 10. Second approval, bounded inside the lock.
-                                stage('Approval - Ansible Deploy') {
-                                    timeout(time: 60, unit: 'MINUTES') {
-                                        input message: "Proceed with the Ansible deployment for ${env.PEER_SHA}?",
-                                              ok: 'Deploy', submitter: 'iac-approvers'
+                                    // 5. Fail closed while the state still lives in a local backend.
+                                    stage('Backend') {
+                                        def backendStatus = sh(returnStatus: true, script: 'grep -q \'backend "local"\' terraform/proxmox/versions.tf')
+                                        if (backendStatus != 1) {
+                                            error 'terraform/proxmox still declares backend "local" (or versions.tf is unreadable). Switch it to the shared backend before this pipeline runs Terraform.'
+                                        }
                                     }
-                                }
 
-                                // 11. Deploy and verify. ANSIBLE_SSH_ARGS drops ControlMaster and
-                                // ControlPersist from ansible.cfg so no SSH master outlives the step.
-                                stage('Ansible Deploy') {
-                                    dir('ansible') {
-                                        withCredentials([
-                                            string(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASS'),
-                                            sshUserPrivateKey(credentialsId: 'ansible-deploy-ssh', keyFileVariable: 'ANSIBLE_PRIVATE_KEY_FILE'),
-                                        ]) {
-                                            withEnv(['ANSIBLE_SSH_ARGS=-o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null']) {
-                                                sh '''
-                                                    set -eu
-                                                    vault_file="$(mktemp "$TMPDIR/vault-pass.XXXXXX")"
-                                                    trap 'rm -f "$vault_file"' EXIT
-                                                    chmod 0600 "$vault_file"
-                                                    printf '%s\\n' "$VAULT_PASS" > "$vault_file"
-                                                    export ANSIBLE_VAULT_PASSWORD_FILE="$vault_file"
-                                                    ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml
-                                                    ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml --tags verify
-                                                '''
+                                    // 6. Plan; credentials are bound for this step only.
+                                    stage('Terraform Plan') {
+                                        dir('terraform/proxmox') {
+                                            withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
+                                                sh 'terraform init -input=false -lockfile=readonly'
+                                                sh 'terraform plan -input=false -lock-timeout=5m -var-file="$TF_VARS" -out=tfplan'
+                                            }
+                                        }
+                                    }
+
+                                    // 7. Approval, bounded inside the lock.
+                                    stage('Approval - Terraform Apply') {
+                                        timeout(time: 60, unit: 'MINUTES') {
+                                            input message: "Review the Terraform plan above for ${env.PEER_SHA}. Apply this saved plan?",
+                                                  ok: 'Apply', submitter: 'iac-approvers'
+                                        }
+                                    }
+
+                                    // 8. Apply exactly the saved plan.
+                                    stage('Terraform Apply') {
+                                        dir('terraform/proxmox') {
+                                            withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
+                                                sh 'terraform apply -input=false -lock-timeout=5m tfplan'
+                                            }
+                                        }
+                                    }
+
+                                    // 9. Refresh the inventory state copy.
+                                    stage('Refresh Inventory') {
+                                        sh './scripts/refresh-terraform-state.sh proxmox'
+                                    }
+
+                                    // 10. Second approval, bounded inside the lock.
+                                    stage('Approval - Ansible Deploy') {
+                                        timeout(time: 60, unit: 'MINUTES') {
+                                            input message: "Proceed with the Ansible deployment for ${env.PEER_SHA}?",
+                                                  ok: 'Deploy', submitter: 'iac-approvers'
+                                        }
+                                    }
+
+                                    // 11. Deploy and verify. ANSIBLE_SSH_ARGS drops ControlMaster and
+                                    // ControlPersist from ansible.cfg so no SSH master outlives the step.
+                                    stage('Ansible Deploy') {
+                                        dir('ansible') {
+                                            withCredentials([
+                                                string(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASS'),
+                                                sshUserPrivateKey(credentialsId: 'ansible-deploy-ssh', keyFileVariable: 'ANSIBLE_PRIVATE_KEY_FILE'),
+                                            ]) {
+                                                withEnv(['ANSIBLE_SSH_ARGS=-o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null']) {
+                                                    sh '''
+                                                        set -eu
+                                                        vault_file="$(mktemp "$TMPDIR/vault-pass.XXXXXX")"
+                                                        trap 'rm -f "$vault_file"' EXIT
+                                                        chmod 0600 "$vault_file"
+                                                        printf '%s\\n' "$VAULT_PASS" > "$vault_file"
+                                                        export ANSIBLE_VAULT_PASSWORD_FILE="$vault_file"
+                                                        ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml
+                                                        ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml --tags verify
+                                                    '''
+                                                }
                                             }
                                         }
                                     }
                                 }
                             } finally {
                                 // Cleanup proof. The marker is removed only when every check
-                                // passes; otherwise it stays and the build fails.
-                                def cleaned = sh(returnStatus: true, script: '''
+                                // passes; otherwise it stays and the build fails. A run that
+                                // never wrote its marker touched nothing and leaves the
+                                // workspace and TMPDIR for whoever holds the marker. (No
+                                // `return` here: it would swallow the try block's error.)
+                                def cleaned = !markerWritten ? 0 : sh(returnStatus: true, script: '''
                                     set -u
                                     failed=0
-                                    if [ "$TMPDIR" != "/var/lib/jenkins-agent/iac-deploy/tmp" ]; then
+                                    if [ "$TMPDIR" != "$AGENT_TMP" ] || [ "$AGENT_TMP" != "/var/lib/jenkins-agent/iac-deploy/tmp" ]; then
                                         echo "Unexpected TMPDIR; refusing to clean it." >&2
                                         exit 1
                                     fi
@@ -191,7 +215,7 @@ pipeline {
                                     fi
                                     find "$TMPDIR" -mindepth 1 -delete || failed=1
                                     if [ -n "$(find "$TMPDIR" -mindepth 1 -print)" ]; then
-                                        echo "TMPDIR is not empty." >&2
+                                        echo "TMPDIR (including $RUN_ROOT) is not empty." >&2
                                         failed=1
                                     fi
                                     # withCredentials inside dir(...) writes to <dir>@tmp/secretFiles,
@@ -232,19 +256,38 @@ pipeline {
                                         [ "$(stat -c %u "/proc/$parent" 2>/dev/null)" = "$uid" ]; do
                                         top="$parent"
                                     done
-                                    for proc in /proc/[0-9]*; do
-                                        pid="${proc#/proc/}"
-                                        [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
-                                        [ "$pid" = "$jvm" ] && continue
-                                        ancestor="$pid"
-                                        while [ "$ancestor" != "$top" ] && [ "$ancestor" -gt 1 ] && ancestor="$(ppid_of "$ancestor")"; do
-                                            :
+                                    # Earlier sh steps leave a durable-task watcher that polls
+                                    # every 3 s before it exits, so re-check for up to 15 s and
+                                    # report only what is still there on the last pass.
+                                    leftovers() {
+                                        report="$1"
+                                        found=0
+                                        for proc in /proc/[0-9]*; do
+                                            pid="${proc#/proc/}"
+                                            [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+                                            [ "$pid" = "$jvm" ] && continue
+                                            ancestor="$pid"
+                                            while [ "$ancestor" != "$top" ] && [ "$ancestor" -gt 1 ] && ancestor="$(ppid_of "$ancestor")"; do
+                                                :
+                                            done
+                                            [ "$ancestor" = "$top" ] && continue
+                                            if [ -e "$proc" ]; then
+                                                found=1
+                                                if [ "$report" = yes ]; then
+                                                    echo "Process $pid of this identity remains: $(tr '\\000' ' ' < "$proc/cmdline" 2>/dev/null)" >&2
+                                                fi
+                                            fi
                                         done
-                                        [ "$ancestor" = "$top" ] && continue
-                                        if [ -e "$proc" ]; then
-                                            echo "Process $pid of this identity remains: $(tr '\\000' ' ' < "$proc/cmdline" 2>/dev/null)" >&2
-                                            failed=1
+                                        return "$found"
+                                    }
+                                    attempt=1
+                                    until leftovers no; do
+                                        if [ "$attempt" -ge 8 ]; then
+                                            leftovers yes || failed=1
+                                            break
                                         fi
+                                        attempt=$((attempt + 1))
+                                        sleep 2
                                     done
                                     exit "$failed"
                                 ''')

@@ -4,7 +4,7 @@
 
 > 2026-12-17 更新：所有者已在私有仓库交回 `Jenkinsfile-peer`（n8n-rental PR #15），本契约改用新的基线。`n8n-rental-clasp-validation` 已退役：它验证的 clasp 部署路径在 main 上已不再使用。该 Jenkins 作业在 controller 上停用，也不再有 peer 入口。
 
-> 2026-12-18 更新：首次 peer 运行（#28）证明 Jenkins 不提供加载 pipeline 时的 `GIT_COMMIT`（`skipDefaultCheckout` 下为空；git 插件 5.10.1 和 `readTrusted` 都会重新解析分支）。第 2 条改为与触发构建的 Gitea 推送 SHA 比对（n8n-rental PR #17），清理检查会等待 durable-task 的轮询进程退出。
+> 2026-12-18 更新：首次 peer 运行（#28）证明 Jenkins 不提供加载 pipeline 时的 `GIT_COMMIT`（`skipDefaultCheckout` 下为空；git 插件 5.10.1 和 `readTrusted` 都会重新解析分支）。第 2 条改为与触发构建的 Gitea 推送 SHA 比对（n8n-rental PR #17），清理检查会等待 durable-task 的轮询进程退出。IaC 自己的 `Jenkinsfile-peer` 采用同样的检查（迁移设计 D4），源码地址为 `http://192.168.1.119:3000/homelab/IaC.git`。
 
 > 2026-12-18 启用：controller 上的作业已切到 peer。#30 在 CT110 上以 `iac-apps` 发布成功并证明清理，#29 审批超时 abort 后也证明了清理。`ci/agent-jobs.yml` 以点名例外把 `n8n-rental` 设为 `enabled: true`（其他 peer 作业仍须为 false）。尚欠：agent 断线重连后的清理、与 IaC 部署的锁互斥，以及 Google stage 的实际运行。
 
