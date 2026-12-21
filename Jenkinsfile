@@ -14,6 +14,8 @@ pipeline {
         timeout(time: 180, unit: 'MINUTES')
         // Don't run concurrent builds
         disableConcurrentBuilds()
+        // A controller restart ends the build and voids any pending approval (AD-4)
+        disableResume()
         // Enable ANSI color output
         ansiColor('xterm')
     }

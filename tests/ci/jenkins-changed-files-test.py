@@ -75,16 +75,16 @@ class ChangedFilesTests(unittest.TestCase):
     def test_same_commit_lists_nothing(self):
         self.assertEqual(self.files(previous=self.base), [])
 
-    def test_unusable_previous_commit_falls_back_to_the_parent_with_a_warning(self):
+    def test_unusable_previous_commit_lists_every_file_with_a_warning(self):
         self.commit({"a": "1"})
-        self.commit({"b": "1"})
+        self.commit({"b": "1", "README.md": None})
         self.git("checkout", "-q", "--orphan", "other")
         foreign = self.commit({"c": "1"})
         self.git("checkout", "-q", "main")
         for previous in ["", "0" * 40, "HEAD~2", foreign]:
             with self.subTest(previous=previous):
                 result = self.run_script(previous=previous)
-                self.assertEqual((result.returncode, result.stdout.splitlines()), (0, ["b"]))
+                self.assertEqual((result.returncode, result.stdout.splitlines()), (0, ["a", "b"]))
                 self.assertIn("WARNING", result.stderr)
 
     def test_override_wins_and_skips_earlier_changes(self):
@@ -100,12 +100,17 @@ class ChangedFilesTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
-    def test_no_base_or_no_repository_fails(self):
-        self.assertNotEqual(self.run_script().returncode, 0)
-        with tempfile.TemporaryDirectory() as empty:
-            result = subprocess.run([str(SCRIPT), "", self.base], cwd=empty, env={**self.env, "GIT_CEILING_DIRECTORIES": str(Path(empty).parent)},
-                                    text=True, capture_output=True)
-            self.assertNotEqual(result.returncode, 0)
+    def test_first_build_on_a_root_commit_lists_every_file(self):
+        self.assertEqual(self.files(), ["README.md"])
+
+    def test_no_repository_fails(self):
+        for previous in ["", self.base]:
+            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as empty:
+                result = subprocess.run([str(SCRIPT), "", previous], cwd=empty,
+                                        env={**self.env, "GIT_CEILING_DIRECTORIES": str(Path(empty).parent)},
+                                        text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":
