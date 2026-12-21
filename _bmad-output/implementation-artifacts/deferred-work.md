@@ -52,3 +52,21 @@
 - retired: 27b9c8614462
   reason: not_planned
   issue: 118
+- retired: 48986d14a04d
+  reason: completed
+  issue: 407
+- retired: 3e5e4fb6ef89
+  reason: completed
+  issue: 407
+- retired: 47343d35fd49
+  reason: completed
+  issue: 407
+- retired: 10d574aedcd2
+  reason: not_planned
+  issue: 407
+- retired: 453022a7a8da
+  reason: not_planned
+  issue: 407
+- retired: 9edeaed3bc69
+  reason: not_planned
+  issue: 407
