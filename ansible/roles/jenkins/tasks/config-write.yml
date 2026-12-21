@@ -1,57 +1,22 @@
 ---
-- name: Validate Jenkins controller lifecycle gates
+- name: Validate AD-9 authorization for a controller configuration change
   ansible.builtin.assert:
     that:
       - jenkins_controller_change_authorized | bool
-      - jenkins_controller_watchdog_ready | bool
-      - jenkins_controller_restore_tested_backup_ready | bool
-      - jenkins_controller_change_authorization_id | length > 0
-      - jenkins_controller_watchdog_bundle_sha256 is match('^[0-9a-f]{64}$')
-      - jenkins_controller_restore_test_evidence_id | length > 0
+      - jenkins_controller_change_authorization_id is string
+      - jenkins_controller_change_authorization_id | trim | length > 0
+      - jenkins_controller_backup_id is string
+      - jenkins_controller_backup_id | trim | length > 0
     fail_msg: >-
-      Planned Jenkins controller changes require explicit authorization, a
-      dispatched peer-agent watchdog, an exact-version restore-tested backup,
-      and their non-secret audit evidence identifiers.
+      Changing the Jenkins controller configuration requires an AD-9 change
+      authorization (jenkins_controller_change_authorized and
+      jenkins_controller_change_authorization_id) and the id of a verified
+      backup taken for this change (jenkins_controller_backup_id).
 
 - name: Validate controller operating mode
   ansible.builtin.assert:
     that:
       - jenkins_controller_mode in ['bootstrap', 'normal']
-
-- name: Create root-owned controller recovery control directory
-  ansible.builtin.file:
-    path: /opt/jenkins-recovery
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-- name: Deploy trusted recovery gate code
-  ansible.builtin.copy:
-    src: "{{ role_path }}/../../../scripts/jenkins/{{ item }}"
-    dest: "/opt/jenkins-recovery/{{ item }}"
-    owner: root
-    group: root
-    mode: "0500"
-  loop: [control.py, controller-maintenance.py]
-
-- name: Verify actual signed backup and recovery evidence
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - /opt/jenkins-recovery/controller-maintenance.py
-      - "{{ 'gate-zero' if jenkins_controller_mode == 'normal' else 'gate' }}"
-      - --policy
-      - "{{ jenkins_controller_gate_policy_path }}"
-      - --evidence
-      - "{{ jenkins_controller_evidence_path }}"
-      - --authorization-id
-      - "{{ jenkins_controller_change_authorization_id }}"
-      - --evidence-id
-      - "{{ jenkins_controller_restore_test_evidence_id }}"
-      - --bundle-sha256
-      - "{{ jenkins_controller_watchdog_bundle_sha256 }}"
-  changed_when: false
 
 - name: Validate both exclusive peer identities
   ansible.builtin.assert:

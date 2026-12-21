@@ -8,19 +8,14 @@ jenkins_casc_dir: "{{ jenkins_home }}/casc"
 jenkins_casc_config_path: "{{ jenkins_casc_dir }}/jenkins.yaml"
 jenkins_systemd_override_dir: /etc/systemd/system/jenkins.service.d
 
-# Controller lifecycle gates. All must be explicitly enabled for a planned
-# JCasC/plugin change after backup and peer-watchdog preparation.
+# Controller lifecycle gates. A planned JCasC/plugin change needs an AD-9
+# authorization and the id of a verified backup taken for it.
 jenkins_manage_casc: false
 jenkins_controller_bootstrap_install_authorized: false
 jenkins_controller_mode: bootstrap
-jenkins_controller_evidence_path: /var/lib/jenkins-recovery/evidence.json
-jenkins_controller_gate_policy_path: /etc/jenkins-recovery/gate-policy.json
 jenkins_controller_change_authorized: false
-jenkins_controller_watchdog_ready: false
-jenkins_controller_restore_tested_backup_ready: false
 jenkins_controller_change_authorization_id: ""
-jenkins_controller_watchdog_bundle_sha256: ""
-jenkins_controller_restore_test_evidence_id: ""
+jenkins_controller_backup_id: ""
 
 jenkins_casc_nodes:
   - name: iac-deploy

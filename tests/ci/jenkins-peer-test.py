@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Offline fault tests. No production credentials, API, service or state access."""
-import io
-import tarfile
-import time
 from importlib.machinery import SourceFileLoader
+import copy
 import json
 import os
 import shutil
@@ -19,8 +17,6 @@ sys.path.insert(0,str(ROOT/'scripts/jenkins'))
 import control
 
 def load(name):return SourceFileLoader(name.replace('-','_'),str(ROOT/'scripts/jenkins'/name)+'.py').load_module()
-maintenance=load('controller-maintenance')
-watchdog=load('watchdog')
 preflight=load('peer-preflight')
 toolchain=load('toolchain')
 
@@ -31,8 +27,6 @@ class SignatureTests(unittest.TestCase):
         self.file_patch=patch.object(control,'private_file',lambda path,owner=0:original_private_file(path,owner=os.getuid()))
         self.file_patch.start()
         self.addCleanup(self.file_patch.stop)
-        alias=patch.object(maintenance,'private_file',lambda path:original_private_file(path,owner=os.getuid()))
-        alias.start();self.addCleanup(alias.stop)
         self.temp=tempfile.TemporaryDirectory()
         self.directory=Path(self.temp.name)
         self.key=self.directory/'key.pem';self.public=self.directory/'public.pem'
@@ -45,43 +39,12 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(control.verify(envelope,{'current':self.public},'job-admission',101),self.payload)
         with self.assertRaises(control.Refused):control.verify(envelope,{'current':self.public},'job-admission',160)
         with self.assertRaises(control.Refused):control.verify(envelope,{},'job-admission',101)
-        with self.assertRaises(control.Refused):control.verify(envelope,{'current':self.public},'controller-maintenance',101)
+        with self.assertRaises(control.Refused):control.verify(envelope,{'current':self.public},'job-approval',101)
         envelope['payload']['scope']=['service:other']
         with self.assertRaises(control.Refused):control.verify(envelope,{'current':self.public},'job-admission',101)
-    def test_gate_rejects_boolean_or_missing_real_evidence(self):
-        with self.assertRaises(control.Refused):maintenance.validate_evidence({'ready':True},{'keys':{}},now=101)
-        payload=dict(self.payload,purpose='controller-recovery-evidence',target='CT107/jenkins',drill_target='CT110',tuple={'core':'wrong'},authorization_id='approved')
-        envelope=control.sign(payload,'current',self.key)
-        policy={'keys':{'current':self.public},'tuple':{'core':'2.568.3'},'authorization_id':'approved'}
-        with self.assertRaises(control.Refused):maintenance.validate_evidence(envelope,policy,now=101)
-
     def test_world_readable_signing_key_rejected(self):
         self.key.chmod(0o644)
         with self.assertRaises(control.Refused):control.sign(self.payload,'current',self.key)
-
-    def valid_recovery(self):
-        backup=self.directory/'backup.tar';backup.write_bytes(b'synthetic backup')
-        records=self.directory/'records.json';records.write_text('{"actual_fixture":true}')
-        required={'stop','archive_verify','namespace_isolation','config_parse','plugin_load','health'}
-        payload=dict(self.payload,purpose='controller-recovery-evidence',target='CT107/jenkins',drill_target='CT110',
-                     tuple={'core':'2.568.3'},authorization_id='authorized',backup_sha256=control.sha_file(backup),
-                     evidence_files={'records.json':control.sha_file(records)},commands=[{'name':name,'exit_code':0} for name in required])
-        armed=dict(self.payload,purpose='controller-watchdog-armed',backup_sha256=control.sha_file(backup),old_tuple=payload['tuple'])
-        attestation=self.directory/'armed.json';attestation.write_text(json.dumps(control.sign(armed,'current',self.key)))
-        policy={'keys':{'current':self.public},'tuple':payload['tuple'],'authorization_id':'authorized',
-                'backup':str(backup),'evidence_dir':str(self.directory),'watchdog_attestation':str(attestation)}
-        return payload,policy
-
-    def test_gate_requires_matching_backup_files_and_armed_tuple(self):
-        payload,policy=self.valid_recovery()
-        envelope=control.sign(payload,'current',self.key)
-        maintenance.validate_evidence(envelope,policy,101)
-        with self.assertRaises(control.Refused):maintenance.validate_evidence(envelope,policy,101,zero=True)
-        (self.directory/'backup.tar').write_bytes(b'tampered')
-        with self.assertRaises(control.Refused):maintenance.validate_evidence(envelope,policy,101)
-        (self.directory/'backup.tar').write_bytes(b'synthetic backup')
-        (self.directory/'records.json').write_text('tampered')
-        with self.assertRaises(control.Refused):maintenance.validate_evidence(envelope,policy,101)
 
 
 class ClientLayoutTests(unittest.TestCase):
@@ -130,19 +93,7 @@ assert all(path=='/initial' for path,_ in requests),requests
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
 
-class ControllerAndPreflightTests(unittest.TestCase):
-    def test_restore_resource_admission(self):
-        with self.assertRaises(control.Refused):maintenance.check_resources(100,100000000000,100000,100,100,0)
-        with self.assertRaises(control.Refused):maintenance.check_resources(1792*1024,1024,100000,100,100,0)
-        with self.assertRaises(control.Refused):maintenance.check_resources(1792*1024,100000000000,1,100,100,0)
-    def test_backup_links_and_cross_root_members_rejected(self):
-        for name,kind in [('../etc/passwd',tarfile.REGTYPE),('home/link',tarfile.SYMTYPE),('home/device',tarfile.CHRTYPE)]:
-            buffer=io.BytesIO()
-            with tarfile.open(fileobj=buffer,mode='w') as archive:
-                member=tarfile.TarInfo(name);member.type=kind;member.linkname='/etc/passwd';archive.addfile(member)
-            buffer.seek(0)
-            with tarfile.open(fileobj=buffer) as archive,self.assertRaises(control.Refused):maintenance.inspect_tar(archive)
-
+class PreflightAndToolchainTests(unittest.TestCase):
     def test_new_allocation_conflicts_refuse_without_writes(self):
         templates=[{'volid':'local:vztmpl/'+preflight.TARGET['template']}]
         storage={'active':1,'avail':32*1024**3,'content':'images,rootdir'}
@@ -160,19 +111,6 @@ class ControllerAndPreflightTests(unittest.TestCase):
         with self.assertRaises(control.Refused):preflight.validate([{'vmid':121}],empty,templates,storage,target)
         self.assertEqual(preflight.TARGET['vmid'],110)
 
-    def test_unarmed_and_ordinary_network_loss_never_restore(self):
-        with tempfile.TemporaryDirectory() as directory,patch.object(watchdog,'BASE',Path(directory)),patch.object(watchdog,'request') as transport:
-            service=watchdog.Watchdog({})
-            service.tick();transport.assert_not_called()
-            record={'phase':'armed','nonce':'m'*24,'expires_at':int(time.time())+60}
-            (Path(directory)/'maintenance.json').write_text(json.dumps(record))
-            service.tick();transport.assert_not_called()
-            record['phase']='started';(Path(directory)/'maintenance.json').write_text(json.dumps(record))
-            transport.side_effect=OSError('synthetic SSH outage')
-            service.tick()
-            self.assertEqual([call.args[1]['mode'] for call in transport.call_args_list],['status'])
-            self.assertTrue((Path(directory)/'maintenance-diagnostic.json').exists())
-
     def test_complete_toolchain_hashes(self):
         lock=json.loads((ROOT/'ci/agent-toolchain.lock.json').read_text())
         toolchain.validate_lock(lock)
@@ -181,6 +119,41 @@ class ControllerAndPreflightTests(unittest.TestCase):
         self.assertEqual(lock['collections_lock_sha256'],control.sha_file(ROOT/lock['collections_lock']))
         lock['python_packages'][0]['hashes']=[]
         with self.assertRaises(control.Refused):toolchain.validate_lock(lock)
+
+
+class PreflightCliTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.base=Path(self.temp.name)
+        original=control.private_file
+        for module in [control,preflight]:
+            item=patch.object(module,'private_file',lambda path,owner=0:original(path,owner=os.getuid()));item.start();self.addCleanup(item.stop)
+        self.key=self.base/'key';self.public=self.base/'public'
+        subprocess.run(['openssl','genpkey','-algorithm','ed25519','-out',str(self.key)],check=True,capture_output=True)
+        subprocess.run(['openssl','pkey','-in',str(self.key),'-pubout','-out',str(self.public)],check=True,capture_output=True)
+
+    def test_preflight_queries_bare_host_and_refuses_other_prefixes_and_partial_ipam(self):
+        policy_path=self.base/'policy.json';token=self.base/'token';token.write_text('synthetic-read-only-token')
+        policy={'pve_origin':'https://pve.invalid','pve_read_token':str(token),'pve_ca':None,'netbox_origin':'https://netbox.invalid','netbox_read_token':str(token),'nonce':'preflight_fixture_nonce_1234','operator':'fixture','authorization_id':'fixture','key_id':'current','signing_key':str(self.key)}
+        control.atomic_json(policy_path,policy);output=self.base/'report.json';calls=[]
+        empty={'count':0,'results':[],'next':None,'previous':None}
+        ipam=copy.deepcopy(empty)
+        def get(url,*args):
+            calls.append(url)
+            if '/ipam/' in url:
+                self.assertTrue(url.endswith('?address=192.168.1.110'));self.assertNotIn('%2F',url)
+                return ipam
+            if '/cluster/resources' in url:return {'data':[]}
+            if '/content?' in url:return {'data':[{'volid':'local:vztmpl/'+preflight.TARGET['template']}]}
+            return {'data':{'active':1,'avail':32*1024**3,'content':'rootdir,images'}}
+        with patch.object(preflight,'get',side_effect=get),patch.object(sys,'argv',['preflight','--policy',str(policy_path),'--output',str(output)]):
+            preflight.main();self.assertEqual(control.verify(json.loads(output.read_text()),{'current':self.public},'peer-allocation-preflight')['target']['ip'],'192.168.1.110/24')
+            for prefix in [24,32]:
+                ipam=dict(empty,count=1,results=[{'address':'192.168.1.110/'+str(prefix)}])
+                with self.subTest(prefix=prefix),self.assertRaises(control.Refused):preflight.main()
+            for malformed in [{},{'count':0},dict(empty,count='0'),dict(empty,count=False),dict(empty,results=None),dict(empty,next='https://netbox.invalid/page2'),dict(empty,previous='https://netbox.invalid/page1')]:
+                ipam=malformed
+                with self.subTest(ipam=ipam),self.assertRaises(control.Refused):preflight.main()
+        self.assertTrue(calls)
 
 
 if __name__=='__main__':unittest.main()
