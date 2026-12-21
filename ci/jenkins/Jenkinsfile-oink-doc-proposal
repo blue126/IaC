@@ -1,0 +1,277 @@
+// oink/doc-proposal: one exact documentation edit proposal (migration design D9).
+// Parameterised job, pipeline from main over anonymous Gitea HTTP; replaces the
+// doc-proposal workflow. Copies the preparation bundle and one result envelope
+// from a pr/doc-discovery build (Copy Artifact), checks out the candidate's
+// merge base (which must be in main's history), and runs that commit's
+// tools/doc-gardening. CLAUDE_CODE_OAUTH_TOKEN is bound in the Proposal stage
+// only. Nothing is written to Gitea.
+
+// --- iac-validate lane helpers (identical in every ci/jenkins/Jenkinsfile-*; tests/ci/jenkins-pr-lane-test.py) ---
+// Every lane job runs on iac-validate (migration design D1): no deployment
+// credential, no iac-global lock, no marker. Each build gets its own HOME and
+// TMPDIR under the agent TMPDIR and must prove workspace, temp, credential-file
+// and process cleanup before it ends (AD-10).
+
+String laneAgentTmp() {
+    return '/var/lib/jenkins-agent/iac-validate/tmp'
+}
+
+@NonCPS
+String laneRunName(String buildTag) {
+    return 'run-' + buildTag.replaceAll(/[^A-Za-z0-9_.-]/, '_')
+}
+
+// Gitea repository of a pull-request build, from the PR URL the Gitea branch
+// source sets. Only homelab/IaC and its P1 rehearsal copy are accepted.
+@NonCPS
+String laneRepositoryUrl(String changeUrl, String changeId) {
+    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/(?:IaC|IaC-staging))\/pulls\/([0-9]+)$/
+    if (!match.matches() || match.group(2) != changeId) {
+        return null
+    }
+    return match.group(1) + '.git'
+}
+
+void laneRun(Closure body) {
+    String runRoot = laneAgentTmp() + '/' + laneRunName(env.BUILD_TAG)
+    withEnv([
+        'PATH=/opt/jenkins-toolchain/bin:/usr/bin:/bin',
+        "AGENT_TMP=${laneAgentTmp()}",
+        "RUN_ROOT=${runRoot}",
+    ]) {
+        try {
+            sh '''
+                set -eu
+                test "$(id -un)" = iac-validate
+                test "$TMPDIR" = "$AGENT_TMP"
+                mkdir -m 0700 "$RUN_ROOT" "$RUN_ROOT/home" "$RUN_ROOT/tmp" "$RUN_ROOT/tools"
+                find . -mindepth 1 -delete
+            '''
+            withEnv(["HOME=${runRoot}/home", "TMPDIR=${runRoot}/tmp"]) {
+                body()
+            }
+        } finally {
+            // No `return` here: it would swallow the try block's error.
+            def cleaned = sh(returnStatus: true, script: laneCleanupProof())
+            if (cleaned != 0) {
+                error 'Cleanup of the iac-validate run could not be proven; inspect CT110 before the next lane build.'
+            }
+        }
+    }
+}
+
+// Fetch main and, for a pull request, its head from Gitea over anonymous HTTP
+// into ./src, and add ./trusted as a worktree of main. PR content is never
+// executed from ./trusted. Sets BASE_SHA (main) and HEAD_SHA (PR head).
+void laneSources(String repositoryUrl, boolean pullRequest) {
+    withEnv(["SOURCE_URL=${repositoryUrl}", "PULL_REF=${pullRequest ? 'refs/pull/' + env.CHANGE_ID + '/head' : ''}"]) {
+        sh '''
+            set -eu
+            git init -q src
+            cd src
+            if [ -n "$PULL_REF" ]; then
+                git -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/main:refs/remotes/origin/main" "+$PULL_REF:refs/remotes/origin/pull"
+            else
+                git -c credential.helper= fetch -q --no-tags "$SOURCE_URL" "+refs/heads/main:refs/remotes/origin/main"
+            fi
+            git worktree add -q --detach ../trusted refs/remotes/origin/main
+        '''
+        env.BASE_SHA = sh(returnStdout: true, script: 'git -C src rev-parse refs/remotes/origin/main').trim()
+        env.HEAD_SHA = pullRequest ? sh(returnStdout: true, script: 'git -C src rev-parse refs/remotes/origin/pull').trim() : env.BASE_SHA
+        if (!(env.BASE_SHA ==~ /[0-9a-f]{40}/) || !(env.HEAD_SHA ==~ /[0-9a-f]{40}/)) {
+            error 'Could not resolve main or the pull-request head to a commit SHA.'
+        }
+        sh 'git -C src checkout -q --detach "$HEAD_SHA"'
+        echo "main ${env.BASE_SHA}, head ${env.HEAD_SHA}"
+    }
+}
+
+// The status is written for the revision the branch source scanned; refuse a
+// result for a head that moved while this build ran. The newer push builds itself.
+void laneHeadUnchanged(String repositoryUrl) {
+    withEnv(["SOURCE_URL=${repositoryUrl}"]) {
+        def now = sh(returnStdout: true, script: 'git -c credential.helper= ls-remote "$SOURCE_URL" "refs/pull/$CHANGE_ID/head" | cut -f1').trim()
+        if (now != env.HEAD_SHA) {
+            error "The pull-request head moved from ${env.HEAD_SHA} to ${now} during this build; its own build reports the new head."
+        }
+    }
+}
+
+// Download a tool pinned in pr_lane.tools of the trusted BOM into $RUN_ROOT/tools.
+void laneTool(String tool) {
+    withEnv(["LANE_TOOL=${tool}"]) {
+        sh 'python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
+    }
+}
+
+String laneCleanupProof() {
+    return '''
+        set -u
+        failed=0
+        if [ "$TMPDIR" != "$AGENT_TMP" ] || [ "$AGENT_TMP" != /var/lib/jenkins-agent/iac-validate/tmp ]; then
+            echo "Unexpected TMPDIR; refusing to clean it." >&2
+            exit 1
+        fi
+        case "$RUN_ROOT" in
+            "$AGENT_TMP"/run-*) ;;
+            *) echo "Unexpected RUN_ROOT; refusing to clean it." >&2; exit 1 ;;
+        esac
+        find "$WORKSPACE" -mindepth 1 -delete || failed=1
+        if [ -n "$(find "$WORKSPACE" -mindepth 1 -print)" ]; then
+            echo "The workspace is not empty." >&2
+            failed=1
+        fi
+        find "$TMPDIR" -mindepth 1 -delete || failed=1
+        if [ -n "$(find "$TMPDIR" -mindepth 1 -print)" ]; then
+            echo "TMPDIR (including $RUN_ROOT) is not empty." >&2
+            failed=1
+        fi
+        set -- "$WORKSPACE"
+        if [ -e "${WORKSPACE}@tmp" ]; then
+            set -- "$@" "${WORKSPACE}@tmp"
+        fi
+        secret_left="$(find "$@" -path '*@tmp/secretFiles/*' -print)" || failed=1
+        if [ -n "$secret_left" ]; then
+            echo "Bound credential files remain." >&2
+            failed=1
+        fi
+        # Every process of this UID must be the agent JVM or lie in this
+        # cleanup step's subtree; re-check for up to 15 s for the durable-task
+        # watcher of the previous sh step.
+        ppid_of() {
+            line="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+            rest="${line##*) }"
+            set -- $rest
+            echo "$2"
+        }
+        uid="$(id -u)"
+        jvm=""
+        for proc in /proc/[0-9]*; do
+            [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+            if grep -qaF -- '/opt/jenkins-agent/agent.jar' "$proc/cmdline" 2>/dev/null; then
+                jvm="${proc#/proc/}"
+            fi
+        done
+        if [ -z "$jvm" ]; then
+            echo "Agent JVM not found; cannot prove process cleanup." >&2
+            exit 1
+        fi
+        top=$$
+        while parent="$(ppid_of "$top")" && [ "$parent" != "$jvm" ] && [ "$parent" -gt 1 ] &&
+            [ "$(stat -c %u "/proc/$parent" 2>/dev/null)" = "$uid" ]; do
+            top="$parent"
+        done
+        leftovers() {
+            report="$1"
+            found=0
+            for proc in /proc/[0-9]*; do
+                pid="${proc#/proc/}"
+                [ "$(stat -c %u "$proc" 2>/dev/null)" = "$uid" ] || continue
+                [ "$pid" = "$jvm" ] && continue
+                ancestor="$pid"
+                while [ "$ancestor" != "$top" ] && [ "$ancestor" -gt 1 ] && ancestor="$(ppid_of "$ancestor")"; do
+                    :
+                done
+                [ "$ancestor" = "$top" ] && continue
+                if [ -e "$proc" ]; then
+                    found=1
+                    if [ "$report" = yes ]; then
+                        echo "Process $pid of this identity remains: $(tr '\\000' ' ' < "$proc/cmdline" 2>/dev/null)" >&2
+                    fi
+                fi
+            done
+            return "$found"
+        }
+        attempt=1
+        until leftovers no; do
+            if [ "$attempt" -ge 8 ]; then
+                leftovers yes || failed=1
+                break
+            fi
+            attempt=$((attempt + 1))
+            sleep 2
+        done
+        exit "$failed"
+    '''
+}
+// --- end iac-validate lane helpers ---
+
+pipeline {
+    agent { label 'iac-validate' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        disableResume()
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '30'))
+        timestamps()
+        ansiColor('xterm')
+        timeout(time: 20, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'SOURCE_JOB', defaultValue: '', description: 'Candidate discovery job, pr/doc-discovery/PR-<n>')
+        string(name: 'SOURCE_BUILD', defaultValue: '', description: 'Candidate discovery build number')
+        string(name: 'DOCUMENT_ID', defaultValue: '', description: 'Stable candidate document ID')
+        string(name: 'CANDIDATE_ID', defaultValue: '', description: 'Trusted candidate ID to propose for')
+        string(name: 'EXPECTED_BASE', defaultValue: '', description: 'Trusted candidate merge-base SHA')
+        string(name: 'EXPECTED_HEAD', defaultValue: '', description: 'Trusted candidate head SHA')
+    }
+    stages {
+        stage('doc-proposal') {
+            steps {
+                script {
+                    if (!(params.SOURCE_JOB ==~ /pr\/doc-discovery\/PR-[0-9]+/) || !(params.SOURCE_BUILD ==~ /[1-9][0-9]*/) ||
+                        !(params.DOCUMENT_ID ==~ /doc-[0-9a-f]{20}/) || !(params.CANDIDATE_ID ==~ /[A-Za-z0-9._:-]{1,128}/) ||
+                        !(params.EXPECTED_BASE ==~ /[0-9a-f]{40}/) || !(params.EXPECTED_HEAD ==~ /[0-9a-f]{40}/)) {
+                        error 'Invalid parameters.'
+                    }
+                    laneRun {
+                        stage('Source') {
+                            laneSources('http://192.168.1.119:3000/homelab/IaC.git', false)
+                            sh '''
+                                set -eu
+                                git -C src merge-base --is-ancestor "$EXPECTED_BASE" "$BASE_SHA"
+                                git -C src checkout -q --detach "$EXPECTED_BASE"
+                            '''
+                            copyArtifacts projectName: params.SOURCE_JOB, selector: specific(params.SOURCE_BUILD),
+                                filter: "candidate-discovery/**,candidate-results/${params.DOCUMENT_ID}.json,candidate-results/${params.DOCUMENT_ID}.run.json",
+                                target: 'candidate-artifacts', fingerprintArtifacts: false
+                        }
+                        stage('Bridge') {
+                            sh '''
+                                set -eu
+                                mkdir proposal-input
+                                cd src
+                                python3 tools/doc-gardening/bridge-candidate.py --root . --manifest "../candidate-artifacts/candidate-discovery/manifests/$DOCUMENT_ID.json" --result "../candidate-artifacts/candidate-results/$DOCUMENT_ID.json" --run-record "../candidate-artifacts/candidate-results/$DOCUMENT_ID.run.json" --candidate-id "$CANDIDATE_ID" --expected-base "$EXPECTED_BASE" --expected-head "$EXPECTED_HEAD" --output-manifest ../proposal-input/manifest.json --output-candidate ../proposal-input/candidate.json
+                                python3 tools/doc-gardening/render-proposal.py --manifest ../proposal-input/manifest.json --candidate ../proposal-input/candidate.json --output "$RUN_ROOT/prompt.md"
+                            '''
+                            laneTool('claude_code')
+                        }
+                        stage('Proposal') {
+                            def proposed
+                            withCredentials([string(credentialsId: 'claude-code-oauth-token', variable: 'CLAUDE_CODE_OAUTH_TOKEN')]) {
+                                proposed = sh(returnStatus: true, script: '''
+                                    set -eu
+                                    cd src
+                                    "$RUN_ROOT/tools/bin/claude" -p "$(cat "$RUN_ROOT/prompt.md")" --output-format json --setting-sources user --strict-mcp-config --no-session-persistence --model claude-opus-5 --max-turns 3 --allowedTools "Read" --json-schema "$(jq -c . tools/doc-gardening/schemas/edit-proposal-v1.json)" > "$RUN_ROOT/proposal-output.json"
+                                ''')
+                            }
+                            if (proposed != 0) {
+                                error 'Claude did not complete the proposal.'
+                            }
+                        }
+                        stage('Validate proposal') {
+                            sh '''
+                                set -eu
+                                jq -e '.subtype == "success" and .is_error == false and .structured_output != null' "$RUN_ROOT/proposal-output.json" >/dev/null
+                                jq -c .structured_output "$RUN_ROOT/proposal-output.json" > proposal-input/proposal.json
+                                cd src
+                                python3 tools/doc-gardening/validate-proposal.py --root . --manifest ../proposal-input/manifest.json --candidate ../proposal-input/candidate.json --proposal ../proposal-input/proposal.json --expected-base "$EXPECTED_BASE" --expected-head "$EXPECTED_HEAD" --output ../proposal-input/receipt.json
+                            '''
+                            archiveArtifacts artifacts: 'proposal-input/manifest.json,proposal-input/candidate.json,proposal-input/proposal.json,proposal-input/receipt.json', allowEmptyArchive: false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

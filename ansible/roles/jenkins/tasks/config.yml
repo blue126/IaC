@@ -3,8 +3,8 @@
   ansible.builtin.assert:
     that:
       - jenkins_controller_mode in ['bootstrap', 'normal']
-      - jenkins_casc_nodes | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
-      - jenkins_casc_nodes | length == 2
+      - jenkins_casc_nodes | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-validate']
+      - jenkins_casc_nodes | length == 3
       - jenkins_home == '/var/lib/jenkins'
       - jenkins_systemd_override_dir == '/etc/systemd/system/jenkins.service.d'
       - jenkins_casc_dir == jenkins_home + '/casc'

@@ -90,6 +90,36 @@ run_evaluator() {
   STRUCTURED_OUTPUT="$(<"$1")" bash "${evaluator_script}"
 }
 
+# scripts/ci/review-verdict.sh: the same checks for the Jenkins review lane.
+VERDICT_SCRIPT="${REPOSITORY_ROOT}/scripts/ci/review-verdict.sh"
+
+run_script_validator() {
+  local verdict_path="$1"
+  local review_result="${2-success}"
+  local review_conclusion="${3-success}"
+
+  REVIEW_RESULT="${review_result}" REVIEW_CONCLUSION="${review_conclusion}" \
+    bash "${VERDICT_SCRIPT}" validate "${verdict_path}"
+}
+
+run_script_evaluator() {
+  bash "${VERDICT_SCRIPT}" evaluate "$1"
+}
+
+# The workflow validator and the script must agree on every fixture.
+assert_same_validation() {
+  local verdict_path="$1"
+  local label="$2"
+  local workflow_status=0
+  local script_status=0
+
+  run_validator "${verdict_path}" "${@:3}" >/dev/null 2>&1 || workflow_status=1
+  run_script_validator "${verdict_path}" "${@:3}" >/dev/null 2>&1 || script_status=1
+  [[ "${workflow_status}" -eq "${script_status}" ]] || {
+    fail "workflow and review-verdict.sh disagree on ${label}: ${workflow_status} vs ${script_status}"
+  }
+}
+
 write_verdict() {
   local path="$1"
   local status="$2"
@@ -100,6 +130,7 @@ write_verdict() {
 }
 
 [[ -f "${WORKFLOW}" ]] || fail "Claude Review workflow is missing"
+[[ -x "${VERDICT_SCRIPT}" ]] || fail "scripts/ci/review-verdict.sh is missing or not executable"
 [[ ! -e "${REPOSITORY_ROOT}/.github/workflows/claude-code-review.yml" ]] || {
   fail "legacy Claude comment workflow must be removed"
 }
@@ -198,6 +229,20 @@ status=$?
 set -e
 [[ ${status} -eq 11 ]] || fail "human_required verdict must exit 11, got ${status}"
 
+for verdict in "${pass_verdict}" "${pass_with_advisory_verdict}" "${needs_fix_verdict}" "${human_required_verdict}"; do
+  run_script_validator "${verdict}" >/dev/null || fail "review-verdict.sh must validate ${verdict##*/}"
+  assert_same_validation "${verdict}" "${verdict##*/}"
+done
+run_script_evaluator "${pass_verdict}" >/dev/null || fail "review-verdict.sh: pass verdict must exit 0"
+for expectation in "${needs_fix_verdict}|10" "${human_required_verdict}|11"; do
+  IFS='|' read -r verdict expected <<< "${expectation}"
+  set +e
+  run_script_evaluator "${verdict}" >/dev/null 2>&1
+  status=$?
+  set -e
+  [[ ${status} -eq ${expected} ]] || fail "review-verdict.sh: ${verdict##*/} must exit ${expected}, got ${status}"
+done
+
 human_required_actionable_verdict="${FIXTURE_DIR}/human-required-actionable.json"
 jq '.status = "human_required"' "${needs_fix_verdict}" > "${human_required_actionable_verdict}"
 run_validator "${human_required_actionable_verdict}" >/dev/null || {
@@ -261,8 +306,17 @@ for invalid_case in extra-top-level invalid-finding unknown-severity duplicate-f
     if run_validator "${invalid_verdict}" failure success >/dev/null 2>&1; then
       fail "failed upstream review must fail before validation"
     fi
-  elif run_validator "${invalid_verdict}" >/dev/null 2>&1; then
-    fail "${invalid_case} verdict must fail local validation"
+    if run_script_validator "${invalid_verdict}" failure success >/dev/null 2>&1; then
+      fail "review-verdict.sh: failed upstream review must fail before validation"
+    fi
+  else
+    if run_validator "${invalid_verdict}" >/dev/null 2>&1; then
+      fail "${invalid_case} verdict must fail local validation"
+    fi
+    if run_script_validator "${invalid_verdict}" >/dev/null 2>&1; then
+      fail "review-verdict.sh: ${invalid_case} verdict must fail validation"
+    fi
+    assert_same_validation "${invalid_verdict}" "${invalid_case}"
   fi
 done
 
@@ -270,6 +324,9 @@ for upstream_case in 'skipped|success' 'success|failure' 'success|' 'success|red
   IFS='|' read -r review_result review_conclusion <<< "${upstream_case}"
   if run_validator "${pass_verdict}" "${review_result}" "${review_conclusion}" >/dev/null 2>&1; then
     fail "upstream state must fail before local validation: ${upstream_case}"
+  fi
+  if run_script_validator "${pass_verdict}" "${review_result}" "${review_conclusion}" >/dev/null 2>&1; then
+    fail "review-verdict.sh: upstream state must fail before validation: ${upstream_case}"
   fi
 done
 
@@ -319,5 +376,13 @@ grep -Fq 'method=PATCH' "${mock_log}" || fail "renderer must update an existing 
 grep -Fq '&lt;img src=x&gt;' "${mock_log}" || fail "renderer must HTML-escape finding content"
 grep -Fq '&amp;#64;octocat' "${mock_log}" || fail "renderer must neutralize user mentions"
 grep -Fq 'actionable: false' "${mock_log}" || fail "renderer must display actionable state"
+
+summary="$(bash "${VERDICT_SCRIPT}" summary "${renderer_verdict}" 0123456789abcdef0123456789abcdef01234567)"
+grep -Fq '&lt;img src=x&gt;' <<< "${summary}" || fail "review-verdict.sh summary must HTML-escape finding content"
+grep -Fq '&amp;#64;octocat' <<< "${summary}" || fail "review-verdict.sh summary must neutralize user mentions"
+grep -Fq -- '- Status: `pass`' <<< "${summary}" || fail "review-verdict.sh summary must show the status"
+if bash "${VERDICT_SCRIPT}" summary "${renderer_verdict}" not-a-sha >/dev/null 2>&1; then
+  fail "review-verdict.sh summary must refuse a malformed head SHA"
+fi
 
 echo "Review policy gate contract tests passed"

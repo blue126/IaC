@@ -49,6 +49,68 @@ jobs:
     enabled: true
     evidence: 'Gitea 119 cutover (2026-12-19): Jenkins n8n-rental #31 (477c2c3f0c779e307838896629db19852f1710fd) and #32 (cf45efcadfce93009f4f9c3b25b9a38ac79085fc), each triggered by a push to Gitea 119, fetched Source from http://192.168.1.119:3000 with webhook_after == PEER_SHA, then aborted at publish approval (G3); earlier #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven; reconnect (2026-12-21): #34 kept iac-global and its marker while the iac-apps agent was stopped about 2 min, then after reconnect and abort proved cleanup on the new JVM, and #35 ran normally to approval; lock exclusion (2026-12-21): IaC-Homelab-Pipeline #297 waited on iac-global held by n8n-rental #34, and n8n-rental #35 waited on it held by #297'
 
+  # Gitea migration lane (docs/planning/2026-12-18-iac-gitea-primary-migration.md
+  # D1, D2, D5, D9). Every entry runs on iac-validate, which holds no deployment
+  # credential, takes no iac-global lock and writes no marker; deployment
+  # entries never run there. The pr/ projects are Gitea Multibranch projects
+  # whose pipeline comes from main (Remote Jenkinsfile Provider). Each stage key
+  # names the only stage that binds the listed tokens. Disabled until P1.
+  pr/repo-validation:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-pr-validation
+    branch: pull-requests
+    status_context: repo-validation
+    credentials_by_stage:
+    enabled: false
+    evidence: null
+  pr/claude-review:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-pr-review
+    branch: pull-requests
+    status_context: review-policy-gate
+    credentials_by_stage:
+      claude_review: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  pr/doc-discovery:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-pr-doc-discovery
+    branch: pull-requests
+    status_context: null
+    credentials_by_stage:
+      discover: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  oink/doc-proposal:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-oink-doc-proposal
+    branch: main
+    credentials_by_stage:
+      proposal: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  oink/doc-publisher:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-oink-doc-publisher
+    branch: main
+    credentials_by_stage:
+      publish: [oink-bot-gitea-token]
+    enabled: false
+    evidence: null
+  mirror-check:
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline: ci/jenkins/Jenkinsfile-mirror-check
+    branch: main
+    credentials_by_stage:
+    enabled: false
+    evidence: null
+
 # n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
 # clasp deploy path that n8n-rental main no longer uses. The Jenkins job is
 # disabled on the controller and has no peer entry.
