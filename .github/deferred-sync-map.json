@@ -50,6 +50,15 @@
       "summary": "为每个 OpenAI voice 槽位分别建立并部署独立的 Base 参考 profile，让 llm-workstation 上可用的音色不止一个。",
       "title": "为每个 OpenAI voice 槽位分别建立并部署独立的 Base 参考 profile，让 llm-workstation 上可用的音色不止一个"
     },
+    "18d66fa0a76f": {
+      "issue": 408,
+      "label": "enhancement",
+      "repository": "blue126/IaC",
+      "source_spec": "_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md",
+      "state": "OPEN",
+      "summary": "Before enabling the Terraform stage on CT110, declare SSH egress for `iac-deploy` to the Proxmox node addresses the bpg provider's `ssh {}` blocks use.",
+      "title": "Before enabling the Terraform stage on CT110, declare SSH egress for `iac-deploy` to the Proxmox node addresses the bpg provider's `ssh {}` blocks use"
+    },
     "1a992d6fa3dc": {
       "issue": 10,
       "label": "enhancement",
@@ -90,6 +99,15 @@
       "summary": "保留 Ansible Vault 到私有 Notion Credentials DB 的单向密码同步，并以显式 credential allowlist、全量日志脱敏和 OINK/detector 隔离加固这个人类可读 GUI。",
       "title": "保留 Ansible Vault 到私有 Notion Credentials DB 的单向密码同步，并以显式 credential allowlist、全量日志脱敏和 OINK/detector 隔离加固这个人类可读 GUI"
     },
+    "2944b6ebb933": {
+      "issue": 410,
+      "label": "enhancement",
+      "repository": "blue126/IaC",
+      "source_spec": "_bmad-output/initiative-openbao-secret-service/initiative-openbao-secret-service.md",
+      "state": "OPEN",
+      "summary": "Once OpenBao is in production, move the homelab passwords the owner looks up in Notion into it, use its web UI for lookup, then remove the password columns from Notion.",
+      "title": "Once OpenBao is in production, move the homelab passwords the owner looks up in Notion into it, use its web UI for lookup, then remove the password columns from Notion"
+    },
     "307af3bddfe3": {
       "issue": 113,
       "label": "enhancement",
@@ -119,6 +137,15 @@
       "state": "OPEN",
       "summary": "修正 PBS verify-all 的旧 store 引用，并明确周期校验计划。",
       "title": "修正 PBS verify-all 的旧 store 引用，并明确周期校验计划"
+    },
+    "633ecb4f89f7": {
+      "issue": 409,
+      "label": "enhancement",
+      "repository": "blue126/IaC",
+      "source_spec": "_bmad-output/initiative-ci-only-execution/tickets/story-ct110-egress-and-update-gate-plan.md",
+      "state": "OPEN",
+      "summary": "Before CT110 runs Terraform, declare egress for `iac-deploy` to the pg state backend on TCP 5432, by its stable internal DNS name and LAN-only.",
+      "title": "Before CT110 runs Terraform, declare egress for `iac-deploy` to the pg state backend on TCP 5432, by its stable internal DNS name and LAN-only"
     },
     "73de65770358": {
       "issue": 119,
