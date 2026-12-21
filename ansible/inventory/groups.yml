@@ -32,7 +32,6 @@ all:
         gitea:          # CT119; LAN-only per docs/planning/2026-12-19-gitea-off-ct107.md (G8)
         jenkins:        # CT107, Jenkins controller
         jenkins_agent:  # CT110, Jenkins agent
-        jenkins_pr_agent:  # CT121, PR validation agent (no write credentials)
 
     pve_lxc:
     pve_vms:

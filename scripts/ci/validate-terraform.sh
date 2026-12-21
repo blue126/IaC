@@ -28,10 +28,9 @@ for root in "$@"; do
   esac
 done
 
-# Mock-provider test fixtures are temporary roots built under the temp directory by
-# tests/oci-ingress/prepare-oci-terraform.py (<temp>/oci-*) and
-# tests/pr-agent-firewall/prepare-pr-agent-terraform.py (<temp>/pve-*). Cleanup is
-# registered before any of them is built and removes only such a directory.
+# Mock-provider test fixtures are temporary roots built by tests/oci-ingress/prepare-oci-terraform.py
+# under the temp directory. Cleanup is registered before any of them is built and
+# removes only a non-empty <temp>/oci-* directory, never anything else.
 temp_root="${TMPDIR:-/tmp}"
 temp_root="${temp_root%/}"
 fixture_dirs=()
@@ -39,7 +38,7 @@ fixture_dirs=()
 remove_fixture_dir() {
   local dir="$1"
   local name="${dir#"${temp_root}/"}"
-  if [[ -z "${dir}" || "${name}" == "${dir}" || ( "${name}" != oci-* && "${name}" != pve-* ) || "${name}" == */* ]]; then
+  if [[ -z "${dir}" || "${name}" == "${dir}" || "${name}" != oci-* || "${name}" == */* ]]; then
     echo "Refusing to remove unexpected Terraform test fixture path: ${dir}" >&2
     return 0
   fi
@@ -65,13 +64,6 @@ run_mock_tests() {
       # Prints the fixture root, <temp>/oci-terraform-*.
       output="$(python3 "${REPOSITORY_ROOT}/tests/oci-ingress/prepare-oci-terraform.py")"
       [[ -n "${output}" ]] || { echo "OCI test fixture path is empty" >&2; return 1; }
-      fixture_dirs+=("${output}")
-      fixture="${output}"
-      ;;
-    terraform/proxmox)
-      # Prints the fixture root, <temp>/pve-terraform-*.
-      output="$(python3 "${REPOSITORY_ROOT}/tests/pr-agent-firewall/prepare-pr-agent-terraform.py")"
-      [[ -n "${output}" ]] || { echo "PR agent test fixture path is empty" >&2; return 1; }
       fixture_dirs+=("${output}")
       fixture="${output}"
       ;;

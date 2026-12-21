@@ -10,44 +10,19 @@
       - jenkins_agent_install_authorized | bool
     fail_msg: Peer package installation and deployment require separate authorization.
 
-- name: Validate the agent profile against the inventory group
-  ansible.builtin.assert:
-    that:
-      - jenkins_agent_profile in ['peer', 'pr']
-      - not ('jenkins_agent' in group_names and 'jenkins_pr_agent' in group_names)
-      - "'jenkins_agent' not in group_names or jenkins_agent_profile == 'peer'"
-      - "'jenkins_pr_agent' not in group_names or jenkins_agent_profile == 'pr'"
-    fail_msg: CT110 (jenkins_agent) runs the peer profile and the PR validation LXC (jenkins_pr_agent) the pr profile.
-
-# Literal identity lists, never derived from jenkins_agent_instances: adding an
-# identity in inventory fails here (AD-10).
 - name: Validate Jenkins agent configuration
   ansible.builtin.assert:
     that:
       - jenkins_agent_controller_url | length > 0
       - ci_toolchain_bom.jenkins.agent_jar.sha256 is match('^[0-9a-f]{64}$')
-      - >-
-        (jenkins_agent_profile == 'peer'
-         and jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
-         and jenkins_agent_instances | map(attribute='name') | list | unique | length == 2)
-        or
-        (jenkins_agent_profile == 'pr'
-         and jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-docbot', 'iac-review', 'iac-validate']
-         and jenkins_agent_instances | map(attribute='name') | list | unique | length == 3)
-      - jenkins_agent_public_egress.keys() | list | sort == jenkins_agent_instances | map(attribute='name') | list | sort
-      - jenkins_agent_egress_targets.keys() | list | sort == jenkins_agent_instances | map(attribute='name') | list | sort
-      - >-
-        jenkins_agent_profile == 'pr' or
-        (jenkins_agent_public_egress.values() | reject('equalto', 'any443') | list | length == 0)
-      - >-
-        jenkins_agent_profile == 'peer' or
-        (jenkins_agent_public_egress['iac-review'] is not string and jenkins_agent_public_egress['iac-review'] | length > 0)
+      - jenkins_agent_instances | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
+      - jenkins_agent_instances | map(attribute='name') | list | unique | length == 2
       - jenkins_agent_base_dir == '/var/lib/jenkins-agent'
       - jenkins_agent_config_dir == '/etc/jenkins-agent'
       - jenkins_agent_jar_path == '/opt/jenkins-agent/agent.jar'
     fail_msg: >-
-      Jenkins agent URL, pinned agent.jar checksum, and the exact identities of
-      the profile (peer: deploy/apps; pr: validate/review/docbot) are required.
+      Jenkins agent URL, pinned agent.jar checksum, and the exact deploy/apps
+      identities are required.
 
 - name: Validate Jenkins agent connection secrets
   ansible.builtin.assert:
