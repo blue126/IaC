@@ -286,6 +286,11 @@ class LanePipelineTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertTrue(line in self.texts["pr/claude-review"], line)
 
+    def test_lane_plugin_pins_do_not_repeat_other_pins(self):
+        # pipeline_plugins records the CT107 versions; pr_lane_plugins adds only what it lacks.
+        repeated = set(lane_plugin_pins(self.bom)) & set(peer_contract.bom_pins(self.bom))
+        self.assertEqual(repeated, set())
+
     def test_lane_tools_are_pinned(self):
         for tool in ["gitleaks", "claude_code", "go", "hugo"]:
             block = re.search(r"\n    " + tool + r":\n((?:      .*\n)+)", self.bom)

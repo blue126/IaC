@@ -943,12 +943,12 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/workflow-job/1602.v2a_70b_80a_2396/workflow-job.hpi
       sha256: "75cc771d3473b219d8a2629c97e1ec244750f5f8133fdde7a34018115c6fd12a"
 
-  # Record-only pins for the Gitea migration (docs/planning/2026-12-18-iac-gitea-primary-migration.md,
-  # PR-A). Not installed on CT107 yet; installing them is a separately
-  # authorised Jenkins change in P1. Latest releases for core 2.568.3, outside
-  # every published advisory range (checked against the update center on
-  # 2026-12-21). remote-file is the Remote Jenkinsfile Provider (D2);
-  # copyartifact feeds oink/doc-proposal (D9).
+  # Record-only pins for the Gitea migration PR lane (docs/planning/2026-12-18-iac-gitea-primary-migration.md,
+  # PR-A) that pipeline_plugins above does not already pin: the Multibranch
+  # dependencies of the Gitea branch source. Not installed on CT107 yet;
+  # installing them is a separately authorised Jenkins change in P1. Latest
+  # releases for core 2.568.3, outside every published advisory range
+  # (update center, 2026-12-21).
   pr_lane_plugins:
     - id: branch-api
       version: "2.1303.v9f3b_95dc329d"
@@ -960,26 +960,6 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/workflow-multibranch/842.v3a_b_59b_57b_e6e/workflow-multibranch.hpi
       sha256: "af26afd93b5d730d203d8f58d1e104712ad1a7ddcf6837886d3272b1c0057e46"
       required_core: "2.555.3"
-    - id: gitea
-      version: "288.v41a_62fb_689a_c"
-      url: https://updates.jenkins.io/download/plugins/gitea/288.v41a_62fb_689a_c/gitea.hpi
-      sha256: "2ba9c66c336dd6fef2b1a141aae10fea6ae510e31a1961543d29d0abb6231c40"
-      required_core: "2.528.3"
-    - id: generic-webhook-trigger
-      version: "2.5.2"
-      url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
-      sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
-      required_core: "2.479.3"
-    - id: remote-file
-      version: "1.24"
-      url: https://updates.jenkins.io/download/plugins/remote-file/1.24/remote-file.hpi
-      sha256: "4f7616df417e6bee732a80385509794c9cfabf9c391e09ee71fb174356c8ec30"
-      required_core: "2.361.4"
-    - id: copyartifact
-      version: "805.v9d1393350780"
-      url: https://updates.jenkins.io/download/plugins/copyartifact/805.v9d1393350780/copyartifact.hpi
-      sha256: "6c5f79ab6cab339cfa8ce5b774c758f7b0a44662204142cc4fc670af94232741"
-      required_core: "2.541.3"
 
 terraform:
   version: "1.16.0"
