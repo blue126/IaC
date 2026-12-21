@@ -1,0 +1,336 @@
+---
+# One-time controller security upgrade from ci/toolchain-bom.yml
+# jenkins.security_upgrade (AD-11). The operator puts Jenkins in quiet-down,
+# waits for builds to end, stops Jenkins and archives JENKINS_HOME first; this
+# file inspects read-only, then refuses to write without that fresh archive.
+- name: Load CI toolchain BOM for the security upgrade
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../../../ci/toolchain-bom.yml"
+    name: ci_toolchain_bom
+
+- name: Select the security upgrade contract
+  ansible.builtin.set_fact:
+    jenkins_security_upgrade: "{{ ci_toolchain_bom.jenkins.security_upgrade }}"
+
+- name: Validate the security upgrade contract against the BOM core
+  ansible.builtin.assert:
+    that:
+      - jenkins_security_upgrade.target_core.package_version == ci_toolchain_bom.jenkins.core.package_version
+      - jenkins_security_upgrade.source_core.package_version != jenkins_security_upgrade.target_core.package_version
+      - jenkins_security_upgrade.target_core.sha256 is match('^[0-9a-f]{64}$')
+      - jenkins_security_upgrade.source_core.sha256 is match('^[0-9a-f]{64}$')
+      - >-
+        (jenkins_security_upgrade.plugins | map(attribute='id') | unique | list | length) ==
+        (jenkins_security_upgrade.plugins | length)
+    fail_msg: The security upgrade contract does not describe one source and one target tuple.
+
+- name: Validate each security upgrade plugin pin
+  ansible.builtin.assert:
+    that:
+      - item.sha256 is match('^[0-9a-f]{64}$')
+      - item.source_version != item.version
+      - jenkins_security_upgrade.target_core.version is version(item.required_core, '>=')
+      - jenkins_security_upgrade.source_core.version is version(item.required_core, '>=')
+  loop: "{{ jenkins_security_upgrade.plugins }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+- name: Validate controller platform for the security upgrade
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Debian'
+      - ansible_distribution_release == 'bookworm'
+      - ansible_architecture == 'x86_64'
+
+- name: Read installed Jenkins core for the security upgrade
+  check_mode: false
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Version}", jenkins]
+  register: jenkins_security_upgrade_core
+  changed_when: false
+
+- name: Read installed versions of the security upgrade plugins
+  check_mode: false
+  ansible.builtin.shell: |
+    set -euo pipefail
+    plugin={{ (jenkins_home ~ '/plugins/' ~ item.id ~ '.jpi') | quote }}
+    if [[ -e {{ (jenkins_home ~ '/plugins/' ~ item.id ~ '.hpi') | quote }} ]]; then
+      echo duplicate
+    elif [[ ! -f "${plugin}" ]]; then
+      echo absent
+    else
+      unzip -p "${plugin}" META-INF/MANIFEST.MF | tr -d '\r' |
+        sed -n 's/^Plugin-Version: //p'
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ jenkins_security_upgrade.plugins }}"
+  loop_control:
+    label: "{{ item.id }}"
+  register: jenkins_security_upgrade_observed
+  changed_when: false
+
+- name: Initialize the security upgrade classification
+  ansible.builtin.set_fact:
+    jenkins_security_upgrade_core_pending: >-
+      {{ jenkins_security_upgrade_core.stdout == jenkins_security_upgrade.source_core.package_version }}
+    jenkins_security_upgrade_pending: []
+    jenkins_security_upgrade_plan: []
+    jenkins_security_upgrade_drift: []
+
+- name: Collect plugins still at their source version
+  ansible.builtin.set_fact:
+    jenkins_security_upgrade_pending: "{{ jenkins_security_upgrade_pending + [item.item] }}"
+    jenkins_security_upgrade_plan: >-
+      {{ jenkins_security_upgrade_plan + [item.item.id ~ ' ' ~ item.item.source_version ~ ' -> ' ~ item.item.version] }}
+  when: item.stdout == item.item.source_version
+  loop: "{{ jenkins_security_upgrade_observed.results }}"
+  loop_control:
+    label: "{{ item.item.id }}"
+
+- name: Collect plugins at neither the source nor the target version
+  ansible.builtin.set_fact:
+    jenkins_security_upgrade_drift: >-
+      {{ jenkins_security_upgrade_drift + [item.item.id ~ '=' ~ item.stdout] }}
+  when: item.stdout not in [item.item.source_version, item.item.version]
+  loop: "{{ jenkins_security_upgrade_observed.results }}"
+  loop_control:
+    label: "{{ item.item.id }}"
+
+- name: Refuse a controller outside the security upgrade source or target
+  ansible.builtin.assert:
+    that:
+      - >-
+        jenkins_security_upgrade_core.stdout in [
+          jenkins_security_upgrade.source_core.package_version,
+          jenkins_security_upgrade.target_core.package_version]
+      - jenkins_security_upgrade_drift | length == 0
+    fail_msg: >-
+      Controller drift: core {{ jenkins_security_upgrade_core.stdout }},
+      plugins {{ jenkins_security_upgrade_drift }}. Record the live state and
+      revise the security upgrade contract before changing the controller.
+
+- name: Report the security upgrade plan
+  ansible.builtin.debug:
+    msg:
+      core: >-
+        {{ jenkins_security_upgrade_core.stdout }} ->
+        {{ jenkins_security_upgrade.target_core.package_version
+           if jenkins_security_upgrade_core_pending | bool else 'unchanged' }}
+      plugins: "{{ jenkins_security_upgrade_plan }}"
+
+- name: End the dry run before the gates and any write
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode
+
+- name: End when the controller already matches the security upgrade
+  ansible.builtin.meta: end_host
+  when:
+    - not jenkins_security_upgrade_core_pending | bool
+    - jenkins_security_upgrade_pending | length == 0
+
+- name: Require explicit security upgrade authorization
+  ansible.builtin.assert:
+    that:
+      - jenkins_security_upgrade_authorized | bool
+      - jenkins_security_upgrade_authorization_id is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+      - jenkins_security_upgrade_backup_path is match('^/[A-Za-z0-9._/-]+$')
+      - jenkins_security_upgrade_backup_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      authorization gate failed: the security upgrade needs
+      jenkins_security_upgrade_authorized, an authorization id, and the path
+      and SHA-256 of the verified JENKINS_HOME archive.
+
+- name: Read Jenkins service state and last stop time
+  ansible.builtin.shell: |
+    set -euo pipefail
+    systemctl show --property=ActiveState --value jenkins
+    stopped="$(systemctl show --property=InactiveEnterTimestamp --value jenkins)"
+    if [[ -n "${stopped}" ]]; then date -d "${stopped}" +%s; else echo 0; fi
+  args:
+    executable: /bin/bash
+  register: jenkins_security_upgrade_service
+  changed_when: false
+
+- name: Read the verified JENKINS_HOME archive
+  ansible.builtin.stat:
+    path: "{{ jenkins_security_upgrade_backup_path }}"
+    checksum_algorithm: sha256
+  register: jenkins_security_upgrade_backup
+
+- name: Require a stopped controller and an archive taken after the stop
+  ansible.builtin.assert:
+    that:
+      - jenkins_security_upgrade_service.stdout_lines[0] == 'inactive'
+      - jenkins_security_upgrade_service.stdout_lines[1] | int > 0
+      - jenkins_security_upgrade_backup.stat.exists
+      - jenkins_security_upgrade_backup.stat.isreg
+      - jenkins_security_upgrade_backup.stat.size > 0
+      - jenkins_security_upgrade_backup.stat.checksum == jenkins_security_upgrade_backup_sha256
+      - jenkins_security_upgrade_backup.stat.mtime >= jenkins_security_upgrade_service.stdout_lines[1] | int
+    fail_msg: >-
+      backup gate failed: Jenkins must be stopped, and the archive must exist,
+      match the given SHA-256 and be written after the stop (AD-11).
+
+- name: Set security upgrade working paths
+  ansible.builtin.set_fact:
+    jenkins_security_upgrade_run_dir: "{{ jenkins_security_upgrade_dir }}/{{ jenkins_security_upgrade_authorization_id }}"
+
+- name: Check that this authorization has not run before
+  ansible.builtin.stat:
+    path: "{{ jenkins_security_upgrade_run_dir }}"
+  register: jenkins_security_upgrade_existing_run
+
+- name: Refuse to reuse an authorization
+  ansible.builtin.assert:
+    that: not jenkins_security_upgrade_existing_run.stat.exists
+    fail_msg: "{{ jenkins_security_upgrade_run_dir }} exists; use a new authorization id."
+
+- name: Stage, activate and verify the security upgrade
+  block:
+    - name: Create root-owned security upgrade directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop:
+        - "{{ jenkins_security_upgrade_dir }}"
+        - "{{ jenkins_security_upgrade_run_dir }}"
+        - "{{ jenkins_security_upgrade_run_dir }}/downloads"
+        - "{{ jenkins_security_upgrade_run_dir }}/plugin-backup"
+
+    - name: Download the exact security upgrade plugins
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ jenkins_security_upgrade_run_dir }}/downloads/{{ item.id }}.jpi"
+        checksum: "sha256:{{ item.sha256 }}"
+        mode: "0600"
+      loop: "{{ jenkins_security_upgrade_pending }}"
+      loop_control:
+        label: "{{ item.id }}:{{ item.version }}"
+
+    - name: Download the exact target and source core packages
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ jenkins_security_upgrade_run_dir }}/downloads/jenkins-{{ item.package_version }}.deb"
+        checksum: "sha256:{{ item.sha256 }}"
+        mode: "0600"
+      loop:
+        - "{{ jenkins_security_upgrade.target_core }}"
+        - "{{ jenkins_security_upgrade.source_core }}"
+      loop_control:
+        label: "jenkins {{ item.package_version }}"
+      when: jenkins_security_upgrade_core_pending | bool
+
+    - name: Back up the plugin files being replaced
+      ansible.builtin.copy:
+        src: "{{ jenkins_home }}/plugins/{{ item.id }}.jpi"
+        dest: "{{ jenkins_security_upgrade_run_dir }}/plugin-backup/{{ item.id }}.jpi"
+        remote_src: true
+        mode: preserve
+      loop: "{{ jenkins_security_upgrade_pending }}"
+      loop_control:
+        label: "{{ item.id }}:{{ item.source_version }}"
+
+    - name: Replace plugins and core with rollback
+      block:
+        - name: Keep Jenkins stopped while plugins change
+          ansible.builtin.systemd:
+            name: jenkins
+            state: stopped
+
+        - name: Copy security upgrade plugins to temporary live paths
+          ansible.builtin.copy:
+            src: "{{ jenkins_security_upgrade_run_dir }}/downloads/{{ item.id }}.jpi"
+            dest: "{{ jenkins_home }}/plugins/.{{ item.id }}.jpi.upgrade"
+            remote_src: true
+            owner: jenkins
+            group: jenkins
+            mode: "0644"
+          loop: "{{ jenkins_security_upgrade_pending }}"
+          loop_control:
+            label: "{{ item.id }}"
+
+        - name: Activate security upgrade plugins without dependency resolution
+          ansible.builtin.command:
+            argv:
+              - mv
+              - -f
+              - "{{ jenkins_home }}/plugins/.{{ item.id }}.jpi.upgrade"
+              - "{{ jenkins_home }}/plugins/{{ item.id }}.jpi"
+          changed_when: true
+          loop: "{{ jenkins_security_upgrade_pending }}"
+          loop_control:
+            label: "{{ item.id }} (with_dependencies=false)"
+
+        - name: Install the exact target core package
+          ansible.builtin.apt:
+            deb: >-
+              {{ jenkins_security_upgrade_run_dir }}/downloads/jenkins-{{
+                 jenkins_security_upgrade.target_core.package_version }}.deb
+            state: present
+          when: jenkins_security_upgrade_core_pending | bool
+
+        - name: Start Jenkins on the security upgrade tuple
+          ansible.builtin.systemd:
+            name: jenkins
+            state: restarted
+            enabled: true
+            daemon_reload: true
+
+        - name: Verify the security upgrade tuple
+          ansible.builtin.include_tasks: security-upgrade-verify.yml
+      rescue:
+        - name: Stop Jenkins for security upgrade rollback
+          ansible.builtin.systemd:
+            name: jenkins
+            state: stopped
+
+        - name: Remove temporary security upgrade plugin files
+          ansible.builtin.file:
+            path: "{{ jenkins_home }}/plugins/.{{ item.id }}.jpi.upgrade"
+            state: absent
+          loop: "{{ jenkins_security_upgrade_pending }}"
+          loop_control:
+            label: "{{ item.id }}"
+
+        - name: Restore the replaced plugin files
+          ansible.builtin.copy:
+            src: "{{ jenkins_security_upgrade_run_dir }}/plugin-backup/{{ item.id }}.jpi"
+            dest: "{{ jenkins_home }}/plugins/{{ item.id }}.jpi"
+            remote_src: true
+            owner: jenkins
+            group: jenkins
+            mode: "0644"
+          loop: "{{ jenkins_security_upgrade_pending }}"
+          loop_control:
+            label: "{{ item.id }}:{{ item.source_version }}"
+
+        - name: Restore the exact source core package
+          ansible.builtin.apt:
+            deb: >-
+              {{ jenkins_security_upgrade_run_dir }}/downloads/jenkins-{{
+                 jenkins_security_upgrade.source_core.package_version }}.deb
+            state: present
+            allow_downgrade: true
+          when: jenkins_security_upgrade_core_pending | bool
+
+        - name: Restart the restored source controller
+          ansible.builtin.systemd:
+            name: jenkins
+            state: restarted
+            daemon_reload: true
+
+        - name: Stop after restoring the source controller
+          ansible.builtin.fail:
+            msg: >-
+              Security upgrade failed; the replaced plugins and the source core
+              were restored. Check the controller, and restore the verified
+              JENKINS_HOME archive if it does not come back cleanly.
+  always:
+    - name: Remove this run's downloaded artifacts
+      ansible.builtin.file:
+        path: "{{ jenkins_security_upgrade_run_dir }}/downloads"
+        state: absent

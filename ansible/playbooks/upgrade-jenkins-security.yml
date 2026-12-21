@@ -1,0 +1,27 @@
+---
+# Controller security upgrade (ci/toolchain-bom.yml jenkins.security_upgrade).
+# A control-plane operator change run from the Mac under AD-11, never from
+# Jenkins. --check --diff stops after the read-only inspection and plan; a
+# real run needs the authorization and verified-archive variables described
+# in docs/planning/2026-12-22-jenkins-controller-security-upgrade.md.
+- name: Upgrade the Jenkins controller to the security baseline
+  hosts: jenkins
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Run the Jenkins security upgrade lifecycle
+      ansible.builtin.include_role:
+        name: jenkins
+        tasks_from: security-upgrade
+  tags: [jenkins_security_upgrade]
+
+- name: Verify the Jenkins security baseline
+  hosts: jenkins
+  gather_facts: false
+  become: true
+  tags: [verify]
+  tasks:
+    - name: Run the Jenkins security baseline verification
+      ansible.builtin.include_role:
+        name: jenkins
+        tasks_from: security-upgrade-verify

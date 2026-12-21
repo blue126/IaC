@@ -1,0 +1,95 @@
+---
+# Read-only checks that the controller runs the security upgrade target tuple.
+# Agent reconnection and job loading need an authenticated Jenkins session;
+# the operator checks them as listed in the upgrade record.
+- name: Load CI toolchain BOM for security upgrade verification
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../../../ci/toolchain-bom.yml"
+    name: ci_toolchain_bom
+
+- name: Wait for Jenkins to answer on the target core
+  check_mode: false
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ jenkins_http_port }}/login"
+    status_code: 200
+    timeout: 10
+  register: jenkins_security_verify_http
+  retries: 36
+  delay: 5
+  until: jenkins_security_verify_http.status == 200
+
+- name: Read installed Jenkins core after the security upgrade
+  check_mode: false
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Version}", jenkins]
+  register: jenkins_security_verify_core
+  changed_when: false
+
+- name: Read Jenkins service state after the security upgrade
+  check_mode: false
+  ansible.builtin.command:
+    argv: [systemctl, is-active, jenkins]
+  register: jenkins_security_verify_service
+  changed_when: false
+  failed_when: false
+
+- name: Count failed plugins in the current Jenkins service invocation
+  check_mode: false
+  ansible.builtin.shell: |
+    set -euo pipefail
+    service_started="$(systemctl show --property=ActiveEnterTimestamp --value jenkins)"
+    journalctl -u jenkins --since "${service_started}" --no-pager |
+      awk '/Failed Loading plugin/{count++} END{print count+0}'
+  args:
+    executable: /bin/bash
+  register: jenkins_security_verify_failed_plugins
+  changed_when: false
+
+- name: Read security upgrade plugin files
+  ansible.builtin.stat:
+    path: "{{ jenkins_home }}/plugins/{{ item.id }}.jpi"
+    checksum_algorithm: sha256
+  loop: "{{ ci_toolchain_bom.jenkins.security_upgrade.plugins }}"
+  loop_control:
+    label: "{{ item.id }}"
+  register: jenkins_security_verify_plugins
+
+- name: Check for disabled security upgrade plugins
+  ansible.builtin.stat:
+    path: "{{ jenkins_home }}/plugins/{{ item.id }}.jpi.disabled"
+  loop: "{{ ci_toolchain_bom.jenkins.security_upgrade.plugins }}"
+  loop_control:
+    label: "{{ item.id }}"
+  register: jenkins_security_verify_disabled
+
+- name: Check the agent node definitions are still present
+  ansible.builtin.stat:
+    path: "{{ jenkins_home }}/nodes/{{ item }}/config.xml"
+  loop: [iac-deploy, iac-apps]
+  register: jenkins_security_verify_nodes
+
+- name: Assert the controller runs the security upgrade target tuple
+  ansible.builtin.assert:
+    that:
+      - jenkins_security_verify_core.stdout == ci_toolchain_bom.jenkins.security_upgrade.target_core.package_version
+      - jenkins_security_verify_http.x_jenkins | default('') == ci_toolchain_bom.jenkins.security_upgrade.target_core.version
+      - jenkins_security_verify_service.stdout == 'active'
+      - jenkins_security_verify_failed_plugins.stdout == '0'
+      - jenkins_security_verify_nodes.results | map(attribute='stat.exists') | list == [true, true]
+    fail_msg: >-
+      Jenkins core {{ jenkins_security_verify_core.stdout }}, X-Jenkins
+      {{ jenkins_security_verify_http.x_jenkins | default('none') }}, service
+      {{ jenkins_security_verify_service.stdout }}, failed plugin log lines
+      {{ jenkins_security_verify_failed_plugins.stdout }}: the controller does
+      not run the security upgrade target cleanly.
+
+- name: Assert each security upgrade plugin is the exact target and enabled
+  ansible.builtin.assert:
+    that:
+      - item.0.stat.exists
+      - item.0.stat.checksum == item.0.item.sha256
+      - not item.1.stat.exists
+    fail_msg: "{{ item.0.item.id }} is missing, disabled, or not the {{ item.0.item.version }} artifact."
+  loop: "{{ jenkins_security_verify_plugins.results | zip(jenkins_security_verify_disabled.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item.id }}"
