@@ -70,3 +70,6 @@
 - retired: 9edeaed3bc69
   reason: not_planned
   issue: 407
+- retired: c828e598eb2e
+  reason: not_planned
+  issue: 407
