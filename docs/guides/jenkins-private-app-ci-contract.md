@@ -8,11 +8,13 @@
 
 > 2026-12-18 启用：controller 上的作业已切到 peer。#30 在 CT110 上以 `iac-apps` 发布成功并证明清理，#29 审批超时 abort 后也证明了清理。`ci/agent-jobs.yml` 以点名例外把 `n8n-rental` 设为 `enabled: true`（其他 peer 作业仍须为 false）。尚欠：agent 断线重连后的清理、与 IaC 部署的锁互斥，以及 Google stage 的实际运行。
 
+> 2026-12-21 更新：Gitea 搬到 LXC 119 后，`SOURCE_URL` 改为 `http://192.168.1.119:3000/admin/n8n-rental.git`（n8n-rental PR #18），基线随之更新为 `cf45efc`，与 `ci/agent-jobs.yml` 的 `source_baseline` 一致。验收构建 #31、#32 见 `ci/agent-jobs.yml` 的 `evidence`。
+
 | 对象 | 固定版本/摘要 |
 | --- | --- |
-| n8n-rental main（含 peer pipeline） | `91ad60233ccac385b7a3500c3ebbc616b326c144` |
+| n8n-rental main（含 peer pipeline） | `cf45efcadfce93009f4f9c3b25b9a38ac79085fc` |
 | 现行 `Jenkinsfile` SHA256（在 controller 上运行） | `cca50f5dd58d6ba038de5a936675a5233e40024a604571752b28a24ebd2ffdb1` |
-| `Jenkinsfile-peer` SHA256 | `095f13922fca27837bd032536a7f91ce328b44538a8ae9c339f4d405a2eb95ec` |
+| `Jenkinsfile-peer` SHA256 | `c6b5c57fbcc2cfa54fdbcf124f67948670f2d1882d74783ee80c1ee9952dea70` |
 
 所有者的补丁只能调整 CI 身份、锁、审批和清理：
 
