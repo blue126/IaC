@@ -27,8 +27,8 @@ table inet jenkins_agent_egress {
 		oif "lo" accept
 		ct state established,related accept
 		meta skuid 1002 ip daddr 192.168.1.107 tcp dport 8080 accept
-		meta skuid 1002 ip daddr 192.168.1.107 tcp dport 3000 accept
-		meta skuid 1002 ip daddr 192.168.1.107 tcp dport 2222 accept
+		meta skuid 1002 ip daddr 192.168.1.119 tcp dport 3000 accept
+		meta skuid 1002 ip daddr 192.168.1.119 tcp dport 2222 accept
 		meta skuid 1002 ip daddr 192.168.1.106 tcp dport 22 accept
 		meta skuid 1002 ip daddr 192.168.1.105 tcp dport 443 accept
 		meta skuid 1001 ip daddr 192.168.1.107 tcp dport 8080 accept
