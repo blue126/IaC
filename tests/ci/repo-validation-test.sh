@@ -74,8 +74,8 @@ output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sh
 assert_output "${output}" "terraform_applicable=true"
 assert_output "${output}" "terraform_roots=terraform/oci"
 
-# The OCI mock tests, their fixture builder and the validator that runs them
-# select terraform/oci.
+# The mock tests, their fixture builders and the validator that runs them
+# select their roots.
 while IFS='|' read -r terraform_path expected_roots; do
   base_sha="${head_sha}"
   commit_fixture "${terraform_path}" "# terraform root trigger fixture"
@@ -88,7 +88,9 @@ tests/oci-ingress/hub-instance.tftest.hcl|terraform/oci
 tests/oci-ingress/prepare-oci-terraform.py|terraform/oci
 tests/oci-ingress/restored-hub/main.tf|terraform/oci
 tests/oci-ingress/other.tftest.hcl|terraform/oci
-scripts/ci/validate-terraform.sh|terraform/oci
+scripts/ci/validate-terraform.sh|terraform/proxmox,terraform/oci
+tests/pr-agent-firewall/pr-agent-firewall.tftest.hcl|terraform/proxmox
+tests/pr-agent-firewall/prepare-pr-agent-terraform.py|terraform/proxmox
 TERRAFORM_ROOTS
 
 base_sha="${head_sha}"
@@ -261,8 +263,13 @@ oci_fixture="$(mock_test_fixture 'oci-terraform-[^/ ]+')"
 grep -Fq "terraform -chdir=${oci_fixture} init -backend=false -input=false" "${MOCK_LOG}" || \
   fail "Terraform OCI test fixture was not initialized without a backend"
 [[ ! -e "${oci_fixture}" ]] || fail "Terraform OCI test fixture was not removed: ${oci_fixture}"
-if grep -Eq "^terraform -chdir=[^ ]+/proxmox test\$" "${MOCK_LOG}"; then
-  fail "terraform/proxmox has no mock tests"
+pve_fixture="$(mock_test_fixture 'pve-terraform-[^/ ]+')"
+[[ -n "${pve_fixture}" ]] || fail "Terraform PR agent mock tests were not executed"
+grep -Fq "terraform -chdir=${pve_fixture} init -backend=false -input=false" "${MOCK_LOG}" || \
+  fail "Terraform PR agent test fixture was not initialized without a backend"
+[[ ! -e "${pve_fixture}" ]] || fail "Terraform PR agent test fixture was not removed: ${pve_fixture}"
+if grep -Eq "^terraform -chdir=[^ ]+/terraform/proxmox test\$" "${MOCK_LOG}"; then
+  fail "terraform/proxmox mock tests must run in a fixture, never in the real root"
 fi
 
 # terraform/remotecc now lives in the private remotecc repository (IaC/).
@@ -270,13 +277,13 @@ if TERRAFORM_BIN="${MOCK_BIN}/terraform" "${TERRAFORM_VALIDATOR}" terraform/remo
   fail "terraform/remotecc must be rejected by the Terraform validator"
 fi
 
-for failing_root in terraform/oci; do
+for failing_root in terraform/oci terraform/proxmox; do
   : >"${MOCK_LOG}"
   if TERRAFORM_BIN="${MOCK_BIN}/terraform" MOCK_FAIL_SUFFIX=" test" \
     "${TERRAFORM_VALIDATOR}" "${failing_root}" >/dev/null 2>&1; then
     fail "Terraform mock test failure must propagate for ${failing_root}"
   fi
-  failed_fixture="$(mock_test_fixture 'oci-[^ ]+')"
+  failed_fixture="$(mock_test_fixture '(oci|pve)-[^ ]+')"
   [[ -n "${failed_fixture}" ]] || fail "Terraform mock tests were not executed for ${failing_root}"
   [[ ! -e "${failed_fixture}" ]] || fail "Terraform test fixture was not removed after a failure: ${failed_fixture}"
 done

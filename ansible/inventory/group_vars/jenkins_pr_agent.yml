@@ -1,0 +1,37 @@
+---
+# PR validation LXC 121 (docs/planning/2026-12-19-jenkins-pr-validation-lxc.md).
+# Runs the jenkins-agent role with the pr profile; CT110 keeps the role defaults.
+jenkins_agent_profile: pr
+jenkins_pr_agent_gitea_address: 192.168.1.119
+# Anthropic's published inbound ranges for the Claude API, checked against
+# https://platform.claude.com/docs/en/api/ip-addresses on 2026-12-21.
+jenkins_pr_agent_anthropic_ranges:
+  - 160.79.104.0/23
+  - 153.61.224.0/22
+  - 2607:6bc0::/48
+
+jenkins_agent_instances:
+  - name: iac-validate
+    secret: "{{ vault_jenkins_pr_agent_validate_secret }}"
+  - name: iac-review
+    secret: "{{ vault_jenkins_pr_agent_review_secret }}"
+  - name: iac-docbot
+    secret: "{{ vault_jenkins_pr_agent_docbot_secret }}"
+
+# Private destinations; every other private range is refused (layer two).
+jenkins_agent_egress_targets:
+  iac-validate:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: "{{ jenkins_pr_agent_gitea_address }}", proto: tcp, port: 3000}
+  iac-review:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: "{{ jenkins_pr_agent_gitea_address }}", proto: tcp, port: 3000}
+  iac-docbot:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: "{{ jenkins_pr_agent_gitea_address }}", proto: tcp, port: 3000}
+
+# iac-review holds the Claude token and reaches only the Anthropic API.
+jenkins_agent_public_egress:
+  iac-validate: any443
+  iac-review: "{{ jenkins_pr_agent_anthropic_ranges }}"
+  iac-docbot: any443

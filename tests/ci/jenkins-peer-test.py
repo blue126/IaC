@@ -150,6 +150,16 @@ class ControllerAndPreflightTests(unittest.TestCase):
         for resources,ipam,images,pool in [([{'vmid':110}],{'count':0},templates,storage),([],{'count':1},templates,storage),([],{'count':0},[],storage),([],{'count':0},templates,dict(storage,avail=1))]:
             with self.assertRaises(control.Refused):preflight.validate(resources,ipam,images,pool)
 
+    def test_pr_agent_target_checks_its_own_vmid(self):
+        target=preflight.TARGETS['jenkins-pr-agent']
+        self.assertEqual((target['vmid'],target['ip'],target['name']),(121,'192.168.1.121/24','jenkins-pr-agent'))
+        templates=[{'volid':'local:vztmpl/'+target['template']}]
+        storage={'active':1,'avail':32*1024**3,'content':'images,rootdir'}
+        empty={'count':0,'results':[],'next':None,'previous':None}
+        self.assertIs(preflight.validate([{'vmid':110}],empty,templates,storage,target),target)
+        with self.assertRaises(control.Refused):preflight.validate([{'vmid':121}],empty,templates,storage,target)
+        self.assertEqual(preflight.TARGET['vmid'],110)
+
     def test_unarmed_and_ordinary_network_loss_never_restore(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(watchdog,'BASE',Path(directory)),patch.object(watchdog,'request') as transport:
             service=watchdog.Watchdog({})

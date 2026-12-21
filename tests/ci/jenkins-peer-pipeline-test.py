@@ -20,7 +20,7 @@ CONTROLLER = ROOT / "Jenkinsfile"
 jobs_contract = SourceFileLoader("peer_jobs_contract", str(ROOT / "tests/ci/jenkins-agent-jobs-test.py")).load_module()
 
 # AD-1 control-plane playbooks and the AD-16 gateway backend: operator runs from the Mac.
-CONTROL_PLANE_PLAYBOOKS = {"deploy-jenkins.yml", "deploy-jenkins-agent.yml", "deploy-cloudflared.yml", "deploy-tfstate-pg.yml"}
+CONTROL_PLANE_PLAYBOOKS = {"deploy-jenkins.yml", "deploy-jenkins-agent.yml", "deploy-jenkins-pr-agent.yml", "deploy-cloudflared.yml", "deploy-tfstate-pg.yml"}
 LOCK_ARGUMENT = re.compile(r"\s*(?:resource\s*:\s*)?(['\"])iac-global\1\s*[,)]")
 REQUIRED_OPTIONS = [
     "skipDefaultCheckout(true)",

@@ -19,6 +19,13 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS_FILE = ROOT / "ci/agent-jobs.yml"
 NODES_FILE = ROOT / "ansible/roles/jenkins/defaults/main.yml"
 PEER_IDENTITIES = {"iac-deploy", "iac-apps"}
+# PR validation LXC identities (docs/planning/2026-12-19-jenkins-pr-validation-lxc.md).
+# Both sets are literals here, never read from the job list.
+PR_IDENTITIES = {"iac-validate", "iac-review", "iac-docbot"}
+PR_HOST, PEER_HOST = "jenkins-pr-agent", "ct110"
+PR_LANES = ("pr/", "oink/", "ci/")
+CLAUDE_CREDENTIAL = "claude-code-oauth-token"
+DOCBOT_CREDENTIAL = "oink-bot-gitea-token"
 # Peer jobs that may be enabled: listed by name, and only with recorded evidence.
 ENABLED_PEER_EXCEPTIONS = {"n8n-rental"}
 PEER_PIPELINE = "Jenkinsfile-peer"
@@ -49,6 +56,21 @@ def flow_list(raw):
     return [scalar(item) for item in raw[1:-1].split(",") if item.strip()]
 
 
+def parse_agent_hosts(text):
+    """Return {host: [identity, ...]} from the top-level agent_hosts: map."""
+    hosts, inside = {}, False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            inside = line.rstrip() == "agent_hosts:"
+            continue
+        match = re.match(r"^  ([^\s:#][^:]*):(.*)$", line)
+        if inside and match:
+            hosts[match.group(1)] = flow_list(match.group(2))
+    return hosts
+
+
 def parse_jobs(text):
     """Return {job: {key: value}} for the direct keys of each entry under jobs:.
 
@@ -60,33 +82,40 @@ def parse_jobs(text):
     def unrecognised(job, text):
         job.setdefault(UNRECOGNISED, []).append(text.strip())
 
-    jobs, in_jobs, current, nested, stage = {}, False, None, None, None
+    jobs, in_jobs, current, nested, stage, node_stages = {}, False, None, None, None, None
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not line.startswith(" "):
             in_jobs = line.rstrip() == "jobs:"
-            current = nested = stage = None
+            current = nested = stage = node_stages = None
             continue
         if not in_jobs:
             continue
         match = re.match(r"^  ([^\s:#][^:]*):\s*$", line)
         if match:
             current = jobs.setdefault(match.group(1), {})
-            nested = stage = None
+            nested = stage = node_stages = None
             continue
         match = re.match(r"^    ([A-Za-z_][\w-]*):(.*)$", line)
         if match and current is not None:
             key, raw = match.groups()
-            nested = stage = None
+            nested = stage = node_stages = None
             if key == "credentials_by_stage":
                 nested = current[key] = {}
+                if raw.strip():
+                    unrecognised(current, line)
+            elif key == "nodes_by_stage":
+                node_stages = current[key] = {}
                 if raw.strip():
                     unrecognised(current, line)
             else:
                 current[key] = value(raw)
             continue
         match = re.match(r"^      ([A-Za-z_][\w-]*):(.*)$", line)
+        if match and node_stages is not None:
+            node_stages[match.group(1)] = scalar(match.group(2))
+            continue
         if match and nested is not None:
             stage, raw = match.groups()
             items = flow_list(raw)
@@ -132,9 +161,16 @@ def problems(jobs, nodes, root=ROOT):
                 target = (base / relative).resolve()
             if target is None or not target.is_relative_to(base) or not target.is_file():
                 found.append(f"{name}: missing pipeline file {pipeline!r}")
+        if "pipeline_planned" in job:
+            planned = str(job.get("pipeline_planned") or "")
+            if "pipeline" in job or job.get("enabled") is not False:
+                found.append(f"{name}: a planned pipeline needs no pipeline key and enabled: false")
+            if not re.fullmatch(r"ci/jenkins/Jenkinsfile-[a-z0-9-]+", planned):
+                found.append(f"{name}: planned pipeline {planned!r} must be ci/jenkins/Jenkinsfile-*")
         node = job.get("node")
         if node is not None:
-            if node not in nodes:
+            # A PR identity's node is defined with the controller step; until then its job stays disabled.
+            if node not in nodes and not (node in PR_IDENTITIES and job.get("enabled") is False):
                 found.append(f"{name}: unknown node {node!r}")
             if job.get("unix_user") != node:
                 found.append(f"{name}: unix_user must equal node {node!r}")
@@ -167,10 +203,74 @@ def problems(jobs, nodes, root=ROOT):
     return found
 
 
+def stage_nodes(job):
+    """{stage: node} for each credential stage; the job's node unless nodes_by_stage names one."""
+    by_stage = job.get("nodes_by_stage") or {}
+    return {stage: by_stage.get(stage, job.get("node")) for stage in job.get("credentials_by_stage", {})}
+
+
+def job_nodes(job):
+    return {node for node in [job.get("node"), *(job.get("nodes_by_stage") or {}).values()] if node}
+
+
+def host_problems(jobs, hosts):
+    """Identity placement and credential scope across the two agent hosts (AD-10, design V4)."""
+    found = []
+    if set(hosts.get(PEER_HOST) or []) != PEER_IDENTITIES or len(hosts.get(PEER_HOST) or []) != len(PEER_IDENTITIES):
+        found.append(f"agent_hosts.{PEER_HOST} must be exactly {sorted(PEER_IDENTITIES)}")
+    if set(hosts.get(PR_HOST) or []) != PR_IDENTITIES or len(hosts.get(PR_HOST) or []) != len(PR_IDENTITIES):
+        found.append(f"agent_hosts.{PR_HOST} must be exactly {sorted(PR_IDENTITIES)}")
+    if set(hosts) != {PEER_HOST, PR_HOST}:
+        found.append(f"agent_hosts must name only {PEER_HOST} and {PR_HOST}")
+    for name, job in jobs.items():
+        nodes = job_nodes(job)
+        host = job.get("agent_host")
+        if not nodes:
+            if host is not None:
+                found.append(f"{name}: a job without a node has no agent_host")
+            continue
+        if host not in hosts:
+            found.append(f"{name}: unknown agent_host {host!r}")
+            continue
+        for node in nodes - set(hosts[host]):
+            found.append(f"{name}: node {node!r} is not on {host}")
+        lane = name.startswith(PR_LANES)
+        if lane and not nodes <= PR_IDENTITIES:
+            found.append(f"{name}: PR, oink and ci jobs run only on {sorted(PR_IDENTITIES)}")
+        if not lane and not nodes <= PEER_IDENTITIES:
+            found.append(f"{name}: deployment jobs run only on {sorted(PEER_IDENTITIES)}")
+        if job.get("nodes_by_stage") is not None:
+            if job.get("node") is not None or job.get("unix_user") is not None:
+                found.append(f"{name}: nodes_by_stage replaces node and unix_user")
+            if set(job["nodes_by_stage"]) != set(job.get("credentials_by_stage", {})):
+                found.append(f"{name}: nodes_by_stage and credentials_by_stage must name the same stages")
+        for stage, node in stage_nodes(job).items():
+            credentials = job["credentials_by_stage"][stage]
+            if node == "iac-validate" and credentials:
+                found.append(f"{name}: iac-validate stage {stage!r} binds {credentials}")
+            if CLAUDE_CREDENTIAL in credentials and node != "iac-review":
+                found.append(f"{name}: {CLAUDE_CREDENTIAL} binds only on iac-review, not {node!r}")
+            if DOCBOT_CREDENTIAL in credentials and node != "iac-docbot":
+                found.append(f"{name}: {DOCBOT_CREDENTIAL} binds only on iac-docbot, not {node!r}")
+            if node in PR_IDENTITIES and set(credentials) - {CLAUDE_CREDENTIAL, DOCBOT_CREDENTIAL}:
+                found.append(f"{name}: PR identities bind no other credential")
+    return found
+
+
+def job_restrictions(jobs):
+    """Job Restrictions allow-list per node: full job name, optionally followed by a branch/PR path."""
+    names = {}
+    for name, job in jobs.items():
+        for node in job_nodes(job):
+            names.setdefault(node, set()).add(name)
+    return {node: "^(" + "|".join(re.escape(name) for name in sorted(names[node])) + ")(/.*)?$" for node in names}
+
+
 class AgentJobsContractTests(unittest.TestCase):
     def setUp(self):
         self.jobs = parse_jobs(JOBS_FILE.read_text())
         self.nodes = parse_nodes(NODES_FILE.read_text())
+        self.hosts = parse_agent_hosts(JOBS_FILE.read_text())
 
     def test_parsers_read_the_repository_files(self):
         self.assertEqual(self.nodes, {"iac-deploy", "iac-apps"})
@@ -275,6 +375,95 @@ class AgentJobsContractTests(unittest.TestCase):
             jobs = copy.deepcopy(self.jobs)
             change(jobs["IaC-Homelab-Pipeline"])
             self.assertTrue(problems(jobs, self.nodes))
+
+
+class PrLaneContractTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = parse_jobs(JOBS_FILE.read_text())
+        self.nodes = parse_nodes(NODES_FILE.read_text())
+        self.hosts = parse_agent_hosts(JOBS_FILE.read_text())
+
+    def test_current_hosts_pass(self):
+        self.assertEqual(self.hosts, {PEER_HOST: ["iac-deploy", "iac-apps"], PR_HOST: ["iac-validate", "iac-review", "iac-docbot"]})
+        self.assertEqual(host_problems(self.jobs, self.hosts), [])
+
+    def test_pr_lane_entries_are_present_and_disabled(self):
+        lane = {name: job for name, job in self.jobs.items() if name.startswith(PR_LANES)}
+        self.assertEqual(set(lane), {"pr/repo-validation", "pr/claude-review", "pr/doc-discovery", "oink/proposal/doc-proposal",
+                                     "oink/publisher/doc-publisher", "ci/mirror-check", "ci/cache-warm"})
+        for name, job in lane.items():
+            with self.subTest(job=name):
+                self.assertIs(job["enabled"], False)
+                self.assertIsNone(job["evidence"])
+                self.assertNotIn("scope", job)
+        self.assertEqual(self.jobs["pr/doc-discovery"]["nodes_by_stage"], {"prepare": "iac-validate", "discover": "iac-review"})
+
+    def test_third_identity_on_ct110_is_refused(self):
+        for hosts in [{**self.hosts, PEER_HOST: ["iac-deploy", "iac-apps", "iac-validate"]},
+                      {**self.hosts, PEER_HOST: ["iac-deploy"]},
+                      {**self.hosts, PR_HOST: ["iac-validate", "iac-review", "iac-docbot", "iac-deploy"]},
+                      {**self.hosts, "other": ["iac-review"]}]:
+            with self.subTest(hosts=hosts):
+                self.assertTrue(host_problems(self.jobs, hosts))
+
+    def test_pr_job_on_a_deployment_identity_is_refused(self):
+        for node in ["iac-deploy", "iac-apps"]:
+            jobs = copy.deepcopy(self.jobs)
+            jobs["pr/repo-validation"].update(agent_host=PEER_HOST, node=node, unix_user=node)
+            with self.subTest(node=node):
+                self.assertTrue(host_problems(jobs, self.hosts))
+
+    def test_deployment_job_on_a_pr_identity_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["IaC-Homelab-Pipeline"].update(agent_host=PR_HOST, node="iac-validate", unix_user="iac-validate")
+        self.assertTrue(host_problems(jobs, self.hosts))
+
+    def test_credential_scope_is_refused_when_widened(self):
+        for name, stage, credentials in [
+            ("pr/repo-validation", "validate", [CLAUDE_CREDENTIAL]),
+            ("ci/mirror-check", "check", ["proxmox-deploy"]),
+            ("pr/doc-discovery", "prepare", [CLAUDE_CREDENTIAL]),
+            ("pr/claude-review", "review", [CLAUDE_CREDENTIAL, DOCBOT_CREDENTIAL]),
+            ("oink/publisher/doc-publisher", "publish", [DOCBOT_CREDENTIAL, CLAUDE_CREDENTIAL]),
+            ("oink/proposal/doc-proposal", "proposal", ["ansible-deploy-ssh"]),
+        ]:
+            jobs = copy.deepcopy(self.jobs)
+            jobs[name]["credentials_by_stage"][stage] = credentials
+            with self.subTest(job=name, credentials=credentials):
+                self.assertTrue(host_problems(jobs, self.hosts))
+
+    def test_doc_discovery_stage_node_swap_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["pr/doc-discovery"]["nodes_by_stage"] = {"prepare": "iac-review", "discover": "iac-validate"}
+        self.assertTrue(host_problems(jobs, self.hosts))
+
+    def test_pr_job_enabled_before_its_node_exists_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["pr/repo-validation"]["enabled"] = True
+        self.assertTrue(problems(jobs, self.nodes))
+
+    def test_planned_pipeline_outside_ci_jenkins_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["pr/repo-validation"]["pipeline_planned"] = "Jenkinsfile-peer"
+        self.assertTrue(problems(jobs, self.nodes))
+
+    def test_job_restrictions_keep_lanes_apart(self):
+        restrictions = job_restrictions(self.jobs)
+        self.assertEqual(restrictions["iac-docbot"], r"^(oink/publisher/doc\-publisher)(/.*)?$")
+        lane = [name for name in self.jobs if name.startswith(PR_LANES)]
+        deploy = [name for name, job in self.jobs.items() if job_nodes(job) and not name.startswith(PR_LANES)]
+        for node in PEER_IDENTITIES & set(restrictions):
+            for name in lane + ["pr/sched-probe", "oink/x", "ci/x"]:
+                with self.subTest(node=node, job=name):
+                    self.assertIsNone(re.match(restrictions[node], name))
+        for node in PR_IDENTITIES:
+            for name in deploy + ["IaC-sched-probe"]:
+                with self.subTest(node=node, job=name):
+                    self.assertIsNone(re.match(restrictions[node], name))
+        self.assertTrue(re.match(restrictions["iac-validate"], "pr/repo-validation/PR-12"))
+        self.assertTrue(re.match(restrictions["iac-review"], "pr/doc-discovery/PR-12"))
+        self.assertIsNone(re.match(restrictions["iac-review"], "pr/repo-validation/PR-12"))
+        self.assertIsNone(re.match(restrictions["iac-docbot"], "oink/proposal/doc-proposal"))
 
 
 if __name__ == "__main__":

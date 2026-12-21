@@ -1,0 +1,276 @@
+---
+# PR validation LXC 121 (docs/planning/2026-12-19-jenkins-pr-validation-lxc.md).
+# AD-1 control-plane: the operator runs it from the Mac; Jenkins never does.
+- name: Deploy Jenkins PR Validation Agent
+  hosts: jenkins_pr_agent
+  gather_facts: true
+  become: true
+  # Update gate: runs before `common`, so a refused run changes nothing on the
+  # host. PR jobs write no markers, so only the process check applies.
+  pre_tasks:
+    - name: Read installed Jenkins agent unit state
+      ansible.builtin.systemd:
+        name: "jenkins-agent@{{ item }}"
+      loop: [iac-validate, iac-review, iac-docbot]
+      register: jenkins_agent_gate_units
+
+    - name: Require operator maintenance confirmation before updating installed agents
+      ansible.builtin.assert:
+        that:
+          - jenkins_agent_maintenance_confirmed | default(false) | bool
+        fail_msg: >-
+          Jenkins agent units are installed. Quiet down the controller, then
+          rerun with -e jenkins_agent_maintenance_confirmed=true.
+      when: >-
+        jenkins_agent_gate_units.results
+        | selectattr('status.LoadState', 'defined')
+        | selectattr('status.LoadState', 'equalto', 'loaded') | list | length > 0
+
+    - name: Read existing Jenkins agent accounts
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: List processes of each existing agent identity
+      check_mode: false
+      ansible.builtin.command:
+        argv: [pgrep, -u, "{{ ansible_facts.getent_passwd[item.item][1] }}"]
+      loop: "{{ jenkins_agent_gate_units.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: jenkins_agent_gate_processes
+      changed_when: false
+      failed_when: jenkins_agent_gate_processes.rc not in [0, 1]
+      when: item.item in ansible_facts.getent_passwd
+
+    - name: Refuse while an identity runs anything besides its agent JVM
+      ansible.builtin.assert:
+        that:
+          - >-
+            item.stdout_lines | default([]) | map('int')
+            | difference([item.item.status.MainPID | default(0) | int]) | length == 0
+        fail_msg: "{{ item.item.item }} has processes other than its agent JVM: {{ item.stdout_lines }}"
+      loop: "{{ jenkins_agent_gate_processes.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: item is not skipped
+
+    # The host-side guest firewall allows only TCP 443 to the internet, so the
+    # template's plain-HTTP sources would fail before `common` updates the cache.
+    - name: Use HTTPS Debian mirrors
+      ansible.builtin.copy:
+        content: |
+          deb https://deb.debian.org/debian bookworm main contrib
+          deb https://deb.debian.org/debian bookworm-updates main contrib
+          deb https://deb.debian.org/debian-security bookworm-security main contrib
+        dest: /etc/apt/sources.list
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install unattended security upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+
+    - name: Enable unattended security upgrades
+      ansible.builtin.copy:
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        owner: root
+        group: root
+        mode: "0644"
+
+  roles:
+    - common
+    - jenkins-agent
+
+- name: Verify Jenkins PR Validation Agent Deployment
+  hosts: jenkins_pr_agent
+  gather_facts: false
+  become: true
+  tags: [verify]
+  vars:
+    jenkins_pr_agent_identities: [iac-validate, iac-review, iac-docbot]
+  tasks:
+    - name: Read Jenkins agent account IDs
+      check_mode: false
+      ansible.builtin.command: "id -u {{ item }}"
+      loop: "{{ jenkins_pr_agent_identities }}"
+      register: jenkins_agent_account_ids
+      changed_when: false
+
+    - name: Assert three distinct non-root identities
+      ansible.builtin.assert:
+        that:
+          - jenkins_agent_account_ids.results | map(attribute='stdout') | map('int') | min > 0
+          - jenkins_agent_account_ids.results | map(attribute='stdout') | unique | length == 3
+
+    - name: Read supplementary groups of each identity
+      check_mode: false
+      ansible.builtin.command: "id -nG {{ item }}"
+      loop: "{{ jenkins_pr_agent_identities }}"
+      register: jenkins_agent_account_groups
+      changed_when: false
+
+    - name: Assert no identity has sudo, docker or marker groups
+      ansible.builtin.assert:
+        that:
+          - item.stdout.split() == [item.item]
+      loop: "{{ jenkins_agent_account_groups.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Check Jenkins agent private directories
+      ansible.builtin.stat:
+        path: "/var/lib/jenkins-agent/{{ item.0 }}{{ '/' + item.1 if item.1 else '' }}"
+      loop: "{{ jenkins_pr_agent_identities | product(['', 'workspace', 'tmp']) | list }}"
+      loop_control:
+        label: "{{ item.0 }}:{{ item.1 | default('home', true) }}"
+      register: jenkins_agent_directory_stats
+
+    - name: Assert Jenkins agent directories are private
+      ansible.builtin.assert:
+        that:
+          - item.stat.isdir
+          - item.stat.mode == "0700"
+          - item.stat.pw_name == item.item.0
+          - item.stat.gr_name == item.item.0
+      loop: "{{ jenkins_agent_directory_stats.results }}"
+      loop_control:
+        label: "{{ item.item.0 }}:{{ item.item.1 }}"
+
+    - name: Check that no marker directory exists
+      ansible.builtin.stat:
+        path: /var/lib/jenkins-agent-markers
+      register: jenkins_agent_marker_stat
+
+    - name: Assert PR identities have no marker directory
+      ansible.builtin.assert:
+        that:
+          - not jenkins_agent_marker_stat.stat.exists
+
+    - name: Check Jenkins agent service status
+      ansible.builtin.systemd:
+        name: "jenkins-agent@{{ item }}"
+      loop: "{{ jenkins_pr_agent_identities }}"
+      register: jenkins_agent_service_status
+
+    - name: Assert Jenkins agent services are active
+      ansible.builtin.assert:
+        that:
+          - item.status.ActiveState == "active"
+          - item.status.User == item.item
+      loop: "{{ jenkins_agent_service_status.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: jenkins_agent_activate | default(false) | bool
+
+    - name: Assert staged Jenkins agent services are not running
+      ansible.builtin.assert:
+        that:
+          - >-
+            item.status.LoadState == 'not-found' or
+            (item.status.LoadState == 'loaded' and item.status.ActiveState == 'inactive' and
+             item.status.MainPID | default(-1) | int == 0)
+      loop: "{{ jenkins_agent_service_status.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not jenkins_agent_activate | default(false) | bool
+
+    - name: Check the egress rules are loaded and enabled at boot
+      check_mode: false
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - nft list table inet jenkins_agent_egress
+        - systemctl is-enabled nftables
+      changed_when: false
+
+    # Design §5.2: each refusal counts only while another identity reaches the
+    # same target. Probes run whether or not the agents are active.
+    - name: Probe egress as each identity
+      check_mode: false
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ item.user }}"
+          - --
+          - timeout
+          - "5"
+          - bash
+          - -c
+          - "exec 3<>/dev/tcp/{{ item.target }}"
+      loop:
+        - {user: iac-validate, target: 192.168.1.107/8080, allowed: true}
+        - {user: iac-validate, target: "{{ jenkins_pr_agent_gitea_address }}/3000", allowed: true}
+        - {user: iac-validate, target: pypi.org/443, allowed: true}
+        - {user: iac-validate, target: 192.168.1.50/8006, allowed: false}
+        - {user: iac-validate, target: 192.168.1.106/22, allowed: false}
+        - {user: iac-validate, target: 192.168.1.105/443, allowed: false}
+        - {user: iac-review, target: 192.168.1.107/8080, allowed: true}
+        - {user: iac-review, target: api.anthropic.com/443, allowed: true}
+        - {user: iac-review, target: pypi.org/443, allowed: false}
+        - {user: iac-review, target: github.com/443, allowed: false}
+        - {user: iac-review, target: 192.168.1.50/8006, allowed: false}
+        - {user: iac-docbot, target: "{{ jenkins_pr_agent_gitea_address }}/3000", allowed: true}
+        - {user: iac-docbot, target: proxy.golang.org/443, allowed: true}
+        - {user: iac-docbot, target: 192.168.1.50/8006, allowed: false}
+        - {user: iac-docbot, target: "{{ jenkins_pr_agent_gitea_address }}/2222", allowed: false}
+      loop_control:
+        label: "{{ item.user }} -> {{ item.target }} {{ 'allowed' if item.allowed else 'refused' }}"
+      register: jenkins_agent_egress_probes
+      changed_when: false
+      failed_when: (jenkins_agent_egress_probes.rc == 0) != item.allowed
+
+    - name: Read the recorded root-test image ID
+      ansible.builtin.slurp:
+        src: /etc/jenkins-pr/root-image.id
+      register: jenkins_pr_agent_image_id
+
+    # Podman runs as iac-validate with the same environment as its agent unit.
+    - name: Prove rootless Podman for iac-validate
+      check_mode: false
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - iac-validate
+          - --
+          - env
+          - HOME=/var/lib/jenkins-agent/iac-validate
+          - XDG_RUNTIME_DIR=/run/user/{{ jenkins_agent_account_ids.results[0].stdout }}
+          - CONTAINERS_CONF=/etc/jenkins-pr/containers.conf
+          - CONTAINERS_STORAGE_CONF=/etc/jenkins-pr/storage.conf
+          - podman
+          - run
+          - --rm
+          - --pull=never
+          - --cap-add=NET_ADMIN,SYS_ADMIN
+          - "{{ item.network }}"
+          - "{{ jenkins_pr_agent_image_id.content | b64decode | trim }}"
+          - bash
+          - -c
+          - "{{ item.command }}"
+      loop:
+        - {network: --network=none, allowed: true,
+           command: 'test "$(id -u)" = 0 && unshare -n true && printf "table inet t {}\n" | nft -c -f -'}
+        - {network: --network=none, allowed: false, command: "exec 3<>/dev/tcp/pypi.org/443"}
+        - {network: --network=slirp4netns, allowed: true, command: "timeout 5 bash -c 'exec 3<>/dev/tcp/pypi.org/443'"}
+        - {network: --network=slirp4netns, allowed: false, command: "timeout 5 bash -c 'exec 3<>/dev/tcp/192.168.1.50/8006'"}
+      loop_control:
+        label: "{{ item.network }} {{ item.command }}"
+      register: jenkins_pr_agent_podman_probes
+      changed_when: false
+      failed_when: (jenkins_pr_agent_podman_probes.rc == 0) != item.allowed
+
+    - name: Prove the other identities cannot run Podman
+      check_mode: false
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ item }}", --, /usr/bin/podman, --version]
+      loop: [iac-review, iac-docbot]
+      register: jenkins_pr_agent_podman_refused
+      changed_when: false
+      failed_when: jenkins_pr_agent_podman_refused.rc == 0
