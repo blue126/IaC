@@ -57,7 +57,7 @@ class StateTests(unittest.TestCase):
             if path=='quietDown':self.state['quieting_down']=True
             if path=='cancelQuietDown':self.state['quieting_down']=False
             if path.startswith('computer/'):return b'{"computer":[]}'
-            if path=='scriptText':return json.dumps({name:{'offline':False,'connect_time':1} for name in ['iac-deploy','iac-apps']}).encode()
+            if path=='scriptText':return json.dumps({name:{'offline':False,'connect_time':1} for name in ['iac-deploy','iac-apps','iac-validate']}).encode()
             return json.dumps({'quietingDown':self.state['quieting_down']}).encode()
         install(self.controller,'api',api)
         install(watchdog,'request',self.request)

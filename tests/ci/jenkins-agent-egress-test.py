@@ -343,6 +343,12 @@ class ValidateIdentityTests(unittest.TestCase):
                          jenkins_agent_validate_connect=connect)
                 self.assertEqual(rendered, str(expected))
 
+    def test_ct110_connects_validate_with_a_vault_secret(self):
+        host_vars = yaml.safe_load((ROOT / "ansible/inventory/host_vars/jenkins-agent.yml").read_text())
+        self.assertIs(host_vars["jenkins_agent_validate_connect"], True)
+        self.assertEqual(host_vars["jenkins_agent_validate_secret"],
+                         "{{ vault_jenkins_agent_validate_secret }}")
+
     def test_secrets_and_services_cover_only_connected_identities(self):
         for tasks, name in [(self.main, "Validate Jenkins agent connection secrets"),
                             (self.main, "Enable and start Jenkins agent services"),

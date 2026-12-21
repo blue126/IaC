@@ -443,7 +443,7 @@ class Controller:
                 if self.status()['ActiveState'] not in {'inactive','failed'}:raise Refused('failure stop did not stop Jenkins')
             result=self.status()
         elif phase=='agent-status':
-            script="import groovy.json.JsonOutput; import jenkins.model.Jenkins; println(JsonOutput.toJson(['iac-deploy','iac-apps'].collectEntries { name -> def c=Jenkins.get().getComputer(name); [name,[offline:c==null || c.isOffline(),connect_time:c==null ? 0 : c.getConnectTime()]] }))"
+            script="import groovy.json.JsonOutput; import jenkins.model.Jenkins; println(JsonOutput.toJson(['iac-deploy','iac-apps','iac-validate'].collectEntries { name -> def c=Jenkins.get().getComputer(name); [name,[offline:c==null || c.isOffline(),connect_time:c==null ? 0 : c.getConnectTime()]] }))"
             result=json.loads(self.api('scriptText',True,{'script':script}))
         elif phase=='status':result=self.status()
         elif phase=='stop':self.stop();result=self.status()
