@@ -170,7 +170,7 @@ pipeline {
                     // These run only from the Mac (AD-1 control-plane, AD-16), so
                     // never offer them for approval here: an approval nobody may
                     // give would come back in every later build.
-                    def controlPlane = ['deploy-jenkins.yml', 'deploy-jenkins-agent.yml', 'deploy-jenkins-pr-agent.yml', 'deploy-cloudflared.yml', 'deploy-tfstate-pg.yml']
+                    def controlPlane = ['deploy-jenkins.yml', 'deploy-jenkins-agent.yml', 'deploy-cloudflared.yml', 'deploy-tfstate-pg.yml']
                     def manualPlaybooks = playbooks.findAll { controlPlane.contains(it) }.toList()
                     playbooks.removeAll(controlPlane)
 

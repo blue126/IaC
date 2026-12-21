@@ -84,14 +84,12 @@
     name: "{{ jenkins_agent_marker_group }}"
     system: true
     state: present
-  when: jenkins_agent_profile == 'peer'
 
 - name: Create Jenkins agent accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
-    # PR jobs write no markers (D1): the pr profile has no marker group.
-    groups: "{{ jenkins_agent_marker_group if jenkins_agent_profile == 'peer' else '' }}"
+    groups: "{{ jenkins_agent_marker_group }}"
     append: false
     home: "{{ jenkins_agent_base_dir }}/{{ item.name }}"
     shell: /bin/bash
@@ -111,13 +109,11 @@
   changed_when: false
   no_log: true
 
-- name: Assert distinct non-root execution identities
+- name: Assert two distinct non-root execution identities
   ansible.builtin.assert:
     that:
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | min > 0
-      - >-
-        jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length
-        == (2 if jenkins_agent_profile == 'peer' else 3)
+      - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 2
 
 - name: Read the peer DNS resolver configuration
   ansible.builtin.slurp:
@@ -257,7 +253,6 @@
     owner: root
     group: "{{ jenkins_agent_marker_group }}"
     mode: "0750"
-  when: jenkins_agent_profile == 'peer'
 
 - name: Create per-identity Jenkins agent marker directories
   ansible.builtin.file:
@@ -270,8 +265,3 @@
   loop_control:
     label: "{{ item.name }}"
   no_log: true
-  when: jenkins_agent_profile == 'peer'
-
-- name: Configure rootless Podman for the PR validation identity
-  ansible.builtin.include_tasks: podman.yml
-  when: jenkins_agent_profile == 'pr'

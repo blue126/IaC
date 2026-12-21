@@ -63,14 +63,9 @@ while IFS= read -r -d '' changed_file; do
     tests/oci-ingress/*)
       terraform_oci=true
       ;;
-    # The PR validation LXC mock-provider tests (terraform/proxmox).
-    tests/pr-agent-firewall/*)
-      terraform_proxmox=true
-      ;;
-    # Runs the mock tests, so a change to it alone still runs them.
+    # Runs the terraform/oci mock tests, so a change to it alone still runs them.
     scripts/ci/validate-terraform.sh)
       terraform_oci=true
-      terraform_proxmox=true
       ;;
     terraform/oci/*)
       terraform_oci=true

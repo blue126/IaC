@@ -934,14 +934,3 @@ ansible:
     wheel_sha256: "b6bbdf05952852ad908861d652a9009c8474f1fe9c63a77ec202979a329d7d99"
   collections:
     community_general: "13.3.0"
-
-# PR validation LXC (jenkins-pr-agent, VMID 121): rootless Podman for the
-# iac-validate identity and the image its root-only tests run in. The image is
-# built at Ansible deploy time from ci/containers/pr-root/Containerfile; a
-# change here or there takes effect only after a redeploy from main.
-pr_agent:
-  podman_packages: [podman, crun, slirp4netns, uidmap]
-  root_image:
-    version: "1"
-    base: docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
-    debian_snapshot: "20261220T000000Z"

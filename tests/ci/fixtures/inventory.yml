@@ -13,7 +13,6 @@ all:
     immich:
     jenkins:
     jenkins_agent:
-    jenkins_pr_agent:
     llm-workstation:
     llm-server:
     mcp-gateway:

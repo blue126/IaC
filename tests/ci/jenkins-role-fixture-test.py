@@ -224,37 +224,6 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
                 # A staged run never starts or restarts a remoting service.
                 self.assertEqual(log.read_text().splitlines(),expected,result.stdout)
 
-    def test_profile_assertions_keep_ct110_at_two_identities(self):
-        # The real role assertions, run against synthetic inventories: CT110
-        # (peer) never takes a third identity, and the group fixes the profile.
-        source=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
-        tasks=[copy.deepcopy(next(x for x in source if x['name']==name)) for name in
-               ['Validate the agent profile against the inventory group','Validate Jenkins agent configuration']]
-        peer=['iac-deploy','iac-apps'];pr=['iac-validate','iac-review','iac-docbot']
-        defaults=yaml.safe_load((ROOT/'ansible/roles/jenkins-agent/defaults/main.yml').read_text())
-        def variables(profile,names,public=None):
-            return {**{key:defaults[key] for key in ['jenkins_agent_base_dir','jenkins_agent_config_dir','jenkins_agent_jar_path']},
-                    'ci_toolchain_bom':{'jenkins':{'agent_jar':{'sha256':'0'*64}}},'jenkins_agent_controller_url':'http://192.168.1.107:8080',
-                    'jenkins_agent_profile':profile,'jenkins_agent_instances':[{'name':name} for name in names],
-                    'jenkins_agent_egress_targets':{name:[] for name in names},
-                    'jenkins_agent_public_egress':public if public is not None else {name:('any443' if profile=='peer' or name!='iac-review' else ['160.79.104.0/23']) for name in names}}
-        cases=[('jenkins_agent','peer',peer,None,True),('jenkins_pr_agent','pr',pr,None,True),
-               ('jenkins_agent','peer',peer+['iac-validate'],None,False),('jenkins_agent','peer',['iac-deploy'],None,False),
-               ('jenkins_agent','pr',pr,None,False),('jenkins_pr_agent','peer',peer,None,False),
-               ('jenkins_pr_agent','pr',pr+['iac-apps'],None,False),('jenkins_pr_agent','pr',['iac-validate','iac-review'],None,False),
-               ('jenkins_agent','peer',peer,{'iac-deploy':'any443','iac-apps':['1.1.1.0/24']},False),
-               ('jenkins_pr_agent','pr',pr,{name:'any443' for name in pr},False)]
-        self.assertEqual(defaults['jenkins_agent_profile'],'peer')
-        for group,profile,names,public,ok in cases:
-            inventory=self.base/'inventory.yml'
-            inventory.write_text(yaml.safe_dump({'all':{'children':{group:{'hosts':{'localhost':{'ansible_connection':'local'}}}}}}))
-            path=self.base/'play.yml'
-            path.write_text(yaml.safe_dump([{'name':'Synthetic profile fixture','hosts':'localhost','gather_facts':False,
-                                             'vars':variables(profile,names,public),'tasks':tasks}]))
-            result=subprocess.run(['ansible-playbook','-i',str(inventory),str(path)],env=self.env,text=True,capture_output=True)
-            with self.subTest(group=group,profile=profile,names=names,public=public):
-                self.assertEqual(result.returncode==0,ok,result.stdout+result.stderr)
-
     def test_converged_controller_rerun_skips_consumed_gate_but_changed_bytes_refuse(self):
         # Copy the real role tasks/templates, replacing only filesystem roots,
         # synthetic plugin metadata and the package query in this fixture.

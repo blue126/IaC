@@ -1,6 +1,10 @@
-# PR 验证 LXC（`jenkins-pr-agent`）设计
+# PR 验证 LXC（`jenkins-pr-agent`）设计（已作废）
 
-**状态**：设计草案，待用户批准。本文只是设计，合并本文不授权任何现场改动。pve0、数据中心防火墙、Jenkins controller、Gitea 的每一步写入，都按 `AGENTS.md` 单独授权。
+> **已作废（2026-12-21）**：用户放弃专用 PR 验证 LXC。Gitea 只在局域网，外人开不了 PR，本文照搬了公开仓库的威胁模型。真实风险只有三类：agent 被提示注入、依赖投毒、测试失误；应对办法是让跑验证的身份不持有部署凭据。替代方案写在上位文档 [`2026-12-18-iac-gitea-primary-migration.md`](2026-12-18-iac-gitea-primary-migration.md) 的 D1：CT110 上增加一个无部署凭据的身份 `iac-validate`，PR-A 的 `Jenkinsfile-pr-*` 都在它上面运行；不做两层防火墙、三个身份、Job Restrictions 和 rootless Podman；需要 root 的测试先不放到 Jenkins 上（Q1）。
+>
+> 本文按 #406（`8e9b597`）实现的代码（`terraform/proxmox/jenkins-pr-agent.tf`、`cluster-firewall.tf`、`jenkins-agent` role 的 `pr` profile 和 Podman、`deploy-jenkins-pr-agent.yml`、`ci/agent-jobs.yml` 的七个 PR 入口等）已整体回退；CT121 从未创建，现场没有任何改动。下文只作历史记录，不再执行。
+
+**原状态**：设计草案，待用户批准。本文只是设计，合并本文不授权任何现场改动。pve0、数据中心防火墙、Jenkins controller、Gitea 的每一步写入，都按 `AGENTS.md` 单独授权。
 **日期**：2026-12-19
 **上位文档**：[`2026-12-18-iac-gitea-primary-migration.md`](2026-12-18-iac-gitea-primary-migration.md) §7 P0 第 3 步。本文沿用其中已定的 D1、D2、D9 和 Q1、Q2、Q3、Q12，不重新讨论。
 **相关设计**：[`2026-12-19-gitea-off-ct107.md`](2026-12-19-gitea-off-ct107.md)（P0-0，#379），Gitea 搬进 LXC 119。本文中 Gitea 的地址一律是变量 `gitea_address`，默认值 `192.168.1.119`（搬迁后的新 Gitea）；验证 LXC 若早于搬迁建成，临时覆盖为 `192.168.1.107`。
@@ -413,28 +417,3 @@ podman run --rm --pull=never --name "iac-pr-${BUILD_TAG}" \
 - **O6**：为了把凭据放在最小的容器里，D9 的两个 oink 作业改名为 `oink/proposal/doc-proposal`、`oink/publisher/doc-publisher`，`mirror-check` 归到 `ci/`。是否接受这个改名？
 - **O7**：第一层入站 SSH 的 `admin` 来源：Mac 是否有固定地址（DHCP 保留）；没有的话只能放行整个 LAN 的 22。
 - **O8**：残余风险：PR 代码若在容器内提权到 root，可拿到 Claude token、`oink-bot` token 和三个连接 secret，并经公网 443 外泄；拿不到部署凭据，也碰不到其他内网主机。是否接受？
-
-## 9. 实现记录（2026-12-21，§7 第 2 步的代码部分）
-
-本节记录实现与设计的出入；现场步骤（§7 第 3～8 步）都未执行。
-
-已实现：
-
-- Terraform：`terraform/proxmox/jenkins-pr-agent.tf`（模块、容器级防火墙选项、三个 ipset、规则、`ansible_host`、输出）、`cluster-firewall.tf`，`variables.tf` 新增 `gitea_address`、`pr_agent_admin_sources`、`jenkins_pr_agent_private_networks` 和两个开关；mock provider 测试在 `tests/pr-agent-firewall/`，并入 `validate-terraform.sh`。
-- Ansible：`jenkins-agent` role 的 `jenkins_agent_profile`（`peer` / `pr`）、按身份的 `jenkins_agent_public_egress`、`tasks/podman.yml`、Podman 配置和 prune timer 模板；`group_vars/jenkins_pr_agent.yml`；`playbooks/deploy-jenkins-pr-agent.yml`（含 §5.2 的按身份探针和 Podman 证明）。`peer` 的 nftables 渲染与改动前逐字节相同（`tests/ci/fixtures/jenkins-agent-egress-peer.nft`）。
-- `ci/agent-jobs.yml`：`agent_hosts` 和七个入口（全部 `enabled: false`），契约测试覆盖身份落点、按阶段凭据和 Job Restrictions 正则；`scripts/jenkins/peer-preflight.py` 加 `--target jenkins-pr-agent`。
-- BOM：`pr_agent`（Podman 包名、`debian:12-slim` digest、snapshot 时间戳）；`ci/containers/pr-root/Containerfile`。
-
-与设计的出入：
-
-1. **两个开关代替“Jenkins plan 触及即 fail closed”**：这条检查要写进 `Jenkinsfile`，而 `Jenkinsfile` 正由另一个会话修改，本 PR 不碰。为了合并后下一次 Jenkins plan 不会提议创建 CT121 或开启数据中心防火墙，资源都挂在 `jenkins_pr_agent_enabled`、`cluster_firewall_enabled` 上，默认 `false`；operator 的受限 apply 用 `-var` 打开。**apply 之后要立刻用一个 PR 把对应开关的默认值改成 `true`**，否则下一次 Jenkins plan 会提议删除它们。fail-closed 检查仍是待办。
-2. **Anthropic 入站地址段有三个**：官方文档（`https://platform.claude.com/docs/en/api/ip-addresses`，2026-12-21 查）列出 `160.79.104.0/23`、`153.61.224.0/22`、`2607:6bc0::/48`，比 D1 的例子多一个。
-3. **Podman 配置不放 `~/.config`**：`iac-validate` 能改名自己家目录里的任何条目，root 拥有也挡不住。改为 `/etc/jenkins-pr/{containers,storage}.conf`，由 agent unit 的 `CONTAINERS_CONF`、`CONTAINERS_STORAGE_CONF` 指定（设了这两个变量，Podman 不再读用户自己的配置）。
-4. **限制的是 Podman 二进制，不是 subuid**：没有 subuid 时 Podman 仍会退回单 UID 映射起容器，所以“`iac-review`、`iac-docbot` 起不了容器”靠 `dpkg-statoverride` 把 `/usr/bin/podman` 设为 `root:iac-validate 0750`；它们仍然没有 subuid。
-5. **`iac-validate` 的 agent unit 放宽两项**（drop-in，只对它）：`NoNewPrivileges=false`（`newuidmap`/`newgidmap` 是 setuid）、`RestrictAddressFamilies` 加 `AF_NETLINK`。PR 代码因此能执行容器里已有的 setuid 程序；三个身份都不在 sudo 组，verify 会检查。
-6. **`cgroups = "disabled"`**：agent unit 是 `Delegate=no`、没有 systemd 用户会话，rootless 容器拿不到 cgroup；资源上限由整个 LXC 兜底，与 V5 的说法一致。
-
-新增待决：
-
-- **O9**：`--network=slirp4netns` 需要容器内有 `/dev/net/tun`。非特权 LXC 默认没有，加设备直通（`dev0: /dev/net/tun`）要 `root@pam`，模块也不支持。默认 `--network=none` 不受影响；verify 里 slirp4netns 的两条探针在现场若失败，要么由用户授权给 CT121 加设备直通，要么需要下载的测试改在容器外跑（Q1 的回退）。
-- **O10**：附加镜像库由 root 构建，`iac-validate` 能否读取并按 ID 启动，取决于存储目录的权限；§5.2 已列为证明项，不成立时按该节的回退处理。
