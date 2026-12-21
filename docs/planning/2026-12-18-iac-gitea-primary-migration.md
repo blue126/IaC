@@ -61,6 +61,7 @@ flowchart LR
 
 1. **同一 LXC、UID 0**：AD-10 已写明 nftables 管不住 UID 0。PR 代码若在 CT110 内提权到 root，能碰到 `iac-deploy`、`iac-apps` 运行时绑定的凭据。CT110 是非特权 LXC，`iac-validate` 不在 sudo 组；在上面的威胁模型下接受。
 2. **两个 token 与 PR 代码同一 UID**：PR 代码可以在 `iac-validate` 的家目录留下东西，影响之后的审查或发布阶段，从而读到 token。两者都不是部署凭据：Claude token 泄露最坏是额度被消耗；`oink-bot` 碰不到 `main`（D9）。每个作业结束照 AD-10 证明进程、工作区、临时文件清理；泄露时在 Jenkins、Gitea 上撤销重发。
+   用户 2026-12-21 确认：`CLAUDE_CODE_OAUTH_TOKEN` 和 `oink-bot` token 只在各自的 stage 绑定到 `iac-validate`，接受这一风险。
 3. **公网 443 外泄**：`iac-validate` 上没有部署凭据可外泄。
 
 Gitea 的 status token 不发到任何 agent。Gitea 插件在 controller 上用 Multibranch 的扫描凭据回写 commit status，token 只存在 controller 上 PR 文件夹的凭据里。为此建一个 Gitea 机器人账号 `jenkins-ci`：对 IaC 仓库只有写权限（Gitea 写 commit status 需要仓库写权限），不在 `main` 的推送白名单里。
@@ -74,6 +75,11 @@ PR 作业不拿 `iac-global` 锁，也不写 marker：它不改动任何东西�
 **资源（Q2）**：不建新 LXC。CT110 规格先不变（2 vCPU / 2 GiB / 16 GB）；P1 演练时观察加上 `iac-validate` 后的内存峰值和磁盘用量，不够再单独提出调整。
 
 **生命周期**：`iac-validate` 由现有 `deploy-jenkins-agent.yml`（AD-1 `control-plane`）下发，不新增 Terraform 资源和 playbook。`jenkins-agent` role 的身份断言从字面量 `['iac-apps', 'iac-deploy']` 改为三个身份的字面量列表，仍拒绝第四个；这一步改变 CT110 的 nftables 渲染，和 role 改动一起作为单独的 `control-plane` 变更授权、下发。
+
+分两步接入（2026-12-21，P0 第 3 步实现）：
+
+1. **身份和出站规则**：role 建账号、私有目录、出站规则和 unit drop-in，`iac-validate` 不进任何附加组（包括 marker 组），没有 marker 目录。`jenkins_agent_validate_connect` 默认 `false`：不下发连接 secret，不启用、不启动它的 agent 服务。`tests/ci/jenkins-agent-egress-test.py` 用改动前的渲染作 golden，逐字节证明 `iac-deploy`、`iac-apps` 的规则不变。
+2. **连上 controller**：controller 的 `jenkins_casc_nodes` 加 `iac-validate` 节点，同时改 `jenkins` role、`deploy-jenkins.yml`、watchdog、controller-maintenance、controller-admission 里写死的两个身份；连接 secret 进 IaC Vault，`host_vars/jenkins-agent.yml` 加 `jenkins_agent_validate_secret`，再把 `jenkins_agent_validate_connect` 设为 `true`。这是 controller 变更，按 AD-11 单独授权；它在 PR-A 的入口启用之前完成即可。
 
 ### D2 — PR 流水线的定义来自 `main`，不来自 PR head
 
@@ -313,7 +319,9 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 0. **Gitea 搬出 CT107（Q11）**：用 Terraform 建 Gitea LXC（AD-11 结构种子里的 `terraform/proxmox/gitea.tf`），加 `gitea` 主机组，`deploy-gitea.yml` 改为针对它、成为普通的 `jenkins` 所有的 playbook；迁移 `/var/lib/gitea` 和 `/etc/gitea`；n8n-rental 的 SCM 和 webhook 改指新地址；CT110 和 Jenkins 的出站改指新地址。这一步本身要单独设计和授权。
 1. 把新 Gitea LXC 加进每日整机备份作业（`686d6cc6`，与 CT107 同一作业），核实 PBS 副本确实覆盖它，并在隔离环境演练一次整机恢复（§6.2）。备份作业由 PVE/PBS 管理，不由 Ansible 下发。
 2. 核实 Gitea 版本和 Jenkins 插件没有未修复的安全公告；新插件 pin 进 BOM。
+   2026-12-21 核查完毕，记录见 [`2026-12-21-gitea-migration-p0-advisories.md`](./2026-12-21-gitea-migration-p0-advisories.md)：Gitea 28.5.0 只剩一条无修复版本的中危公告，影响很小；Jenkins 核心 2.568.3 和 CT107 上 10 个插件有已修复的公告，需要单独的 controller 安全升级，建议在 P1 前完成。四个新插件已 pin。
 3. 从 Mac 用 `deploy-jenkins-agent.yml`（`control-plane`）给 CT110 加 `iac-validate`。出站规则先证明：重启后仍加载；`iac-validate` 一个放行（119:3000）、一个拒绝（PVE 8006）；`iac-deploy`、`iac-apps` 的规则与改动前相同。
+   代码在 2026-12-21 完成（D1 生命周期第 1 步），现场下发待授权；连上 controller 是 D1 生命周期第 2 步。
 4. 在 Mac 上安装 `tea`（需用户同意）。
 
 ### PR-A（在 GitHub 上合并，此时 GitHub 仍是权威）

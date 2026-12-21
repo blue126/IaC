@@ -878,19 +878,34 @@ jenkins:
   # entry must load on the 2.541.1 source), so it keeps the versions of that
   # upgrade; plugins upgraded since then (git, credentials, junit, ...) are
   # newer on CT107 and are not back-ported into it.
+  # Gitea migration PR lanes (copyartifact, generic-webhook-trigger, gitea,
+  # remote-file): checked against the Jenkins update-center warnings on
+  # 2026-12-21, see docs/planning/2026-12-21-gitea-migration-p0-advisories.md.
   pipeline_plugins:
     - id: ansicolor
       version: "536.v13fa_b_860c267"
       url: https://updates.jenkins.io/download/plugins/ansicolor/536.v13fa_b_860c267/ansicolor.hpi
       sha256: "695c029c078e91dd423a4f0b98bd4e24a60469826088e7855ad022fc1a134e92"
+    - id: copyartifact
+      version: "805.v9d1393350780"
+      url: https://updates.jenkins.io/download/plugins/copyartifact/805.v9d1393350780/copyartifact.hpi
+      sha256: "6c5f79ab6cab339cfa8ce5b774c758f7b0a44662204142cc4fc670af94232741"
     - id: durable-task
       version: "651.v1f5e074fc83f"
       url: https://updates.jenkins.io/download/plugins/durable-task/651.v1f5e074fc83f/durable-task.hpi
       sha256: "859a62a5cb220d2d17a7a5bf4bfcf8e83c8bd721269be32b62441f65434ddb77"
+    - id: generic-webhook-trigger
+      version: "2.5.2"
+      url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
+      sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
     - id: git
       version: "5.10.1"
       url: https://updates.jenkins.io/download/plugins/git/5.10.1/git.hpi
       sha256: "eb562836855eb8e4155a03154002467051d287ab068b2853cfc1c3b86b669a69"
+    - id: gitea
+      version: "273.vb_78d13f6d9a_d"
+      url: https://updates.jenkins.io/download/plugins/gitea/273.vb_78d13f6d9a_d/gitea.hpi
+      sha256: "6d2b726eb8be0344bd087da28ee5daef2125901f2009277c4facc007062ae285"
     - id: lockable-resources
       version: "1582.v54e3b_a_8eda_3a_"
       url: https://updates.jenkins.io/download/plugins/lockable-resources/1582.v54e3b_a_8eda_3a_/lockable-resources.hpi
@@ -907,6 +922,10 @@ jenkins:
       version: "322.vecffa_99f371c"
       url: https://updates.jenkins.io/download/plugins/pipeline-stage-step/322.vecffa_99f371c/pipeline-stage-step.hpi
       sha256: "e4ed6438ff6073156bc4269d362129b34099a0da7f2abb279b2e39e7dc0a75ca"
+    - id: remote-file
+      version: "1.24"
+      url: https://updates.jenkins.io/download/plugins/remote-file/1.24/remote-file.hpi
+      sha256: "4f7616df417e6bee732a80385509794c9cfabf9c391e09ee71fb174356c8ec30"
     - id: timestamper
       version: "1.30"
       url: https://updates.jenkins.io/download/plugins/timestamper/1.30/timestamper.hpi

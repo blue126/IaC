@@ -12,6 +12,7 @@
       loop:
         - iac-deploy
         - iac-apps
+        - iac-validate
       register: jenkins_agent_gate_units
 
     - name: Require operator maintenance confirmation before updating installed agents
@@ -26,7 +27,8 @@
         | selectattr('status.LoadState', 'defined')
         | selectattr('status.LoadState', 'equalto', 'loaded') | list | length > 0
 
-    - name: Check for in-progress markers of either identity
+    # iac-validate holds no marker (migration design D1).
+    - name: Check for in-progress markers of either marker identity
       ansible.builtin.stat:
         path: "/var/lib/jenkins-agent-markers/{{ item }}/in-progress"
       loop:
@@ -87,6 +89,7 @@
       loop:
         - iac-deploy
         - iac-apps
+        - iac-validate
       register: jenkins_agent_account_ids
       changed_when: false
 
@@ -98,16 +101,16 @@
       loop_control:
         label: "{{ item.item }}"
 
-    - name: Assert both peer identities have distinct Unix IDs
+    - name: Assert the three peer identities have distinct Unix IDs
       ansible.builtin.assert:
         that:
-          - jenkins_agent_account_ids.results | map(attribute='stdout') | unique | length == 2
+          - jenkins_agent_account_ids.results | map(attribute='stdout') | unique | length == 3
 
     - name: Check Jenkins agent private directories
       ansible.builtin.stat:
         path: >-
           /var/lib/jenkins-agent/{{ item.0 }}{{ '/' + item.1 if item.1 else '' }}
-      loop: "{{ ['iac-deploy', 'iac-apps'] | product(['', 'workspace', 'tmp']) | list }}"
+      loop: "{{ ['iac-deploy', 'iac-apps', 'iac-validate'] | product(['', 'workspace', 'tmp']) | list }}"
       loop_control:
         label: "{{ item.0 }}:{{ item.1 | default('home', true) }}"
       register: jenkins_agent_directory_stats
@@ -126,9 +129,9 @@
     - name: Check Jenkins agent service status
       ansible.builtin.systemd:
         name: "jenkins-agent@{{ item }}"
-      loop:
-        - iac-deploy
-        - iac-apps
+      loop: >-
+        {{ ['iac-deploy', 'iac-apps']
+           + (['iac-validate'] if jenkins_agent_validate_connect | default(false) | bool else []) }}
       register: jenkins_agent_service_status
 
     - name: Assert Jenkins agent services are active
@@ -152,6 +155,19 @@
       loop_control:
         label: "{{ item.item }}"
       when: not jenkins_agent_activate | default(false) | bool
+
+    - name: Check the unconnected validation agent
+      ansible.builtin.systemd:
+        name: jenkins-agent@iac-validate
+      register: jenkins_agent_validate_status
+      when: not jenkins_agent_validate_connect | default(false) | bool
+
+    - name: Assert the unconnected validation agent is not running
+      ansible.builtin.assert:
+        that:
+          - jenkins_agent_validate_status.status.ActiveState | default('inactive') == 'inactive'
+          - jenkins_agent_validate_status.status.MainPID | default(0) | int == 0
+      when: not jenkins_agent_validate_connect | default(false) | bool
 
     - name: Check staged Jenkins runtime installation files
       ansible.builtin.stat:
@@ -196,6 +212,18 @@
       loop_control:
         label: "{{ item.item or 'markers' }}"
 
+    - name: Read the validation identity's groups
+      check_mode: false
+      ansible.builtin.command: id -nG iac-validate
+      register: jenkins_agent_validate_groups
+      changed_when: false
+
+    - name: Assert the validation identity has no supplementary group
+      ansible.builtin.assert:
+        that:
+          - jenkins_agent_validate_groups.stdout.split() == ['iac-validate']
+        fail_msg: "iac-validate must not join sudo, docker or the marker group: {{ jenkins_agent_validate_groups.stdout }}"
+
     - name: Check the egress rules are loaded
       check_mode: false
       ansible.builtin.command: nft list table inet jenkins_agent_egress
@@ -226,6 +254,14 @@
         - {user: iac-apps, target: 192.168.1.105/443, allowed: true}
         - {user: iac-deploy, target: 192.168.1.105/443, allowed: false}
         - {user: iac-apps, target: 192.168.1.50/8006, allowed: false}
+        - {user: iac-apps, target: 192.168.1.119/2222, allowed: true}
+        - {user: iac-deploy, target: 192.168.1.106/22, allowed: true}
+        - {user: iac-validate, target: 192.168.1.107/8080, allowed: true}
+        - {user: iac-validate, target: 192.168.1.119/3000, allowed: true}
+        - {user: iac-validate, target: 192.168.1.50/8006, allowed: false}
+        - {user: iac-validate, target: 192.168.1.119/2222, allowed: false}
+        - {user: iac-validate, target: 192.168.1.106/22, allowed: false}
+        - {user: iac-validate, target: 192.168.1.105/443, allowed: false}
       loop_control:
         label: "{{ item.user }} -> {{ item.target }} {{ 'allowed' if item.allowed else 'refused' }}"
       register: jenkins_agent_egress_probes
