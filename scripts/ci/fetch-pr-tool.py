@@ -12,6 +12,7 @@ archives with absolute or parent paths, links, or special files are refused.
 import hashlib
 from pathlib import Path
 import sys
+import shutil
 import tarfile
 import tempfile
 import urllib.request
@@ -60,8 +61,9 @@ def main(argv):
     entry = pin(bom_path, tool)
     destination = Path(destination)
     target = destination / tool
-    if target.exists():
-        refuse(f"{target} already exists")
+    link = destination / "bin" / LINK_NAMES.get(tool, tool)
+    if target.exists() or link.is_symlink() or link.exists():
+        refuse(f"{target} or {link} already exists")
     (destination / "bin").mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination, suffix=".download") as download:
         digest = hashlib.sha256()
@@ -76,12 +78,16 @@ def main(argv):
             members = safe_members(archive)
             target.mkdir()
             options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
-            archive.extractall(target, members=members, **options)
+            try:
+                archive.extractall(target, members=members, **options)
+            except BaseException:
+                # Leave nothing half-unpacked for a retry to trip over.
+                shutil.rmtree(target, ignore_errors=True)
+                raise
     executable = target / entry["binary"]
     if not executable.is_file():
         refuse(f"{tool} archive has no {entry['binary']}")
     executable.chmod(0o755)
-    link = destination / "bin" / LINK_NAMES.get(tool, tool)
     link.symlink_to(executable.resolve())
     print(f"{tool} {entry['version']} -> {link}")
 
