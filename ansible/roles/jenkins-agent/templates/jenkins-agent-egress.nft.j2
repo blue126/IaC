@@ -37,19 +37,7 @@ table inet jenkins_agent_egress {
 {% endfor %}
 		ip daddr @private_v4 reject
 		ip6 daddr @private_v6 reject
-{% if jenkins_agent_public_egress.values() | reject('equalto', 'any443') | list | length == 0 %}
 		tcp dport 443 accept
-{% else %}
-{%   for result in jenkins_agent_provisioned_ids.results | sort(attribute='item.name') %}
-{%     if jenkins_agent_public_egress[result.item.name] == 'any443' %}
-		meta skuid {{ result.stdout | int }} tcp dport 443 accept
-{%     else %}
-{%       for network in jenkins_agent_public_egress[result.item.name] %}
-		meta skuid {{ result.stdout | int }} {{ 'ip6' if ':' in (network | string) else 'ip' }} daddr {{ network }} tcp dport 443 accept
-{%       endfor %}
-{%     endif %}
-{%   endfor %}
-{% endif %}
 		reject
 	}
 }

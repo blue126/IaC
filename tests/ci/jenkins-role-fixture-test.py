@@ -41,9 +41,10 @@ class RoleTests(unittest.TestCase):
         identity=self.bin/'id';identity.write_text('#!/bin/bash\nif [[ "$1" == -u ]]; then [[ "$#" == 1 ]] && echo 0 || echo 1001; else [[ "${2:-iac-deploy}" == "$MALICIOUS_TARGET" ]] && echo "$MALICIOUS_TARGET $MALICIOUS_GROUP" || echo "${2:-iac-deploy}"; fi\n');identity.chmod(0o755)
         for name,body in [('stat','echo 700'),('systemctl','[[ "$*" == *MemoryMax* ]] && echo 1610612736 || echo yes'),('runuser','exit 1')]:
             path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
-        script=(ROOT/'ansible/tests/jenkins-agent/verify-boundaries.sh').read_text()
-        for user in ['iac-deploy','iac-apps']:
-            for group in ['sudo','docker']:
+        # The runner's own Docker socket is not CT110's: point that check at a fixture path.
+        script=(ROOT/'ansible/tests/jenkins-agent/verify-boundaries.sh').read_text().replace('/var/run/docker.sock',str(self.base/'docker.sock'))
+        clean=subprocess.run(['bash','-c',script],env=self.env,capture_output=True);self.assertEqual(clean.returncode,0,clean.stderr)
+        for user,group in [(user,group) for user in ['iac-deploy','iac-apps','iac-validate'] for group in ['sudo','docker']]+[('iac-validate','jenkins-agent-markers')]:
                 env={**self.env,'MALICIOUS_TARGET':user,'MALICIOUS_GROUP':group}
                 with self.subTest(user=user,group=group):
                     result=subprocess.run(['bash','-c',script],env=env,capture_output=True);self.assertNotEqual(result.returncode,0)
@@ -77,12 +78,15 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         for name,body in [('nft','[[ "$*" == "list table inet jenkins_agent_egress" ]] && [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" != *no-egress-table* ]]'),
                           ('runuser','echo "$*" >> "$JENKINS_VERIFY_LOG"; [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *open-egress* ]] && exit 0\n'
                            '[[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *target-down* && "$*" == */192.168.1.119/3000 ]] && exit 1\n'
-                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.119/3000|"iac-apps "*/192.168.1.105/443) exit 0;; *) exit 1;; esac')]:
+                           'case "$2 $*" in "iac-deploy "*/192.168.1.107/8080|"iac-deploy "*/192.168.1.50/8006|"iac-deploy "*/192.168.1.106/22|"iac-apps "*/192.168.1.107/8080|"iac-apps "*/192.168.1.119/3000|"iac-apps "*/192.168.1.119/2222|"iac-apps "*/192.168.1.105/443|"iac-validate "*/192.168.1.107/8080|"iac-validate "*/192.168.1.119/3000) exit 0;; *) exit 1;; esac'),
+                          ('id','[[ "$*" == "-nG iac-validate" ]] && { [[ "$(cat "$JENKINS_VERIFY_FIXTURE")" == *validate-in-marker-group* ]] && echo "iac-validate jenkins-agent-markers" || echo iac-validate; exit 0; }; echo 1001')]:
             path=self.bin/name;path.write_text('#!/bin/bash\n'+body+'\n');path.chmod(0o755)
         staged={name:{'LoadState':'loaded','ActiveState':'inactive','SubState':'dead','MainPID':'0','User':user}
-                for user in users for name in ['jenkins-agent@'+user]}
+                for user in users+['iac-validate'] for name in ['jenkins-agent@'+user]}
         active=copy.deepcopy(staged)
         for user in users:active['jenkins-agent@'+user].update(ActiveState='active',SubState='running',MainPID='1001')
+        # Unconnected by default: a running iac-validate agent fails Verify.
+        validate_running=copy.deepcopy(active);validate_running['jenkins-agent@iac-validate'].update(ActiveState='active',SubState='running',MainPID='1003')
         cases=[('staged',False,staged,files,True),('active',True,active,files,True)]
         unloaded=copy.deepcopy(staged)
         for status in unloaded.values():status.clear();status.update(LoadState='not-found')
@@ -101,6 +105,8 @@ module.exit_json(changed=False,stat=fixture['files'][module.params['path']])
         cases.append(('no-egress-table',False,staged,files,False))
         cases.append(('open-egress',True,active,files,False))
         cases.append(('target-down',True,active,files,False))
+        cases.append(('validate-agent-running',True,validate_running,files,False))
+        cases.append(('validate-in-marker-group',True,active,files,False))
         for name,activated,services,installation,success in cases:
             fixture.write_text(json.dumps({'services':services,'files':installation,'case':name}));log.write_text('')
             result=self.play(tasks,{'jenkins_agent_activate':activated})
@@ -128,15 +134,17 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         pgrep.chmod(0o755)
         absent={'LoadState':'not-found'}
         def active(pid):return {'LoadState':'loaded','ActiveState':'active','MainPID':str(pid)}
-        installed={'jenkins-agent@iac-deploy':active(11),'jenkins-agent@iac-apps':active(12)}
-        accounts={'iac-deploy':['x','1001'],'iac-apps':['x','1002']}
+        installed={'jenkins-agent@iac-deploy':active(11),'jenkins-agent@iac-apps':active(12),'jenkins-agent@iac-validate':{'LoadState':'loaded','ActiveState':'inactive','MainPID':'0'}}
+        accounts={'iac-deploy':['x','1001'],'iac-apps':['x','1002'],'iac-validate':['x','1003']}
         idle={'1001':[11],'1002':[12]}
         cases=[
             ('update-without-confirmation',installed,[],accounts,idle,{},False),
             ('confirmed-update',installed,[],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},True),
             ('busy-agent-process',installed,[],accounts,{'1001':[11,99],'1002':[12]},{'jenkins_agent_maintenance_confirmed':True},False),
             ('busy-agent-marker',installed,['/var/lib/jenkins-agent-markers/iac-apps/in-progress'],accounts,idle,{'jenkins_agent_maintenance_confirmed':True},False),
-            ('first-install',{'jenkins-agent@iac-deploy':absent,'jenkins-agent@iac-apps':absent},[],{},{},{},True),
+            ('busy-validate-identity',installed,[],accounts,{**idle,'1003':[99]},{'jenkins_agent_maintenance_confirmed':True},False),
+            ('confirmed-update-before-validate-exists',{**installed,'jenkins-agent@iac-validate':absent},[],{key:value for key,value in accounts.items() if key!='iac-validate'},idle,{'jenkins_agent_maintenance_confirmed':True},True),
+            ('first-install',{'jenkins-agent@iac-deploy':absent,'jenkins-agent@iac-apps':absent,'jenkins-agent@iac-validate':absent},[],{},{},{},True),
         ]
         for name,units,markers,passwd,processes,variables,success in cases:
             fixture.write_text(json.dumps({'units':units,'markers':markers,'passwd':passwd,'processes':processes}))
@@ -157,42 +165,12 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         for activated,changed,expected in [(False,True,[]),(False,False,[]),(True,False,started),(True,True,started+restarted)]:
             log.write_text('')
             runtime.write_text(yaml.safe_dump([{'name':'Synthetic runtime change','debug':{'msg':'fixture'},'changed_when':changed,'notify':'Restart Jenkins agents'}]))
-            result=self.play([include,start],{'jenkins_agent_activate':activated,'jenkins_agent_instances':[{'name':name} for name in names]},[handler])
+            instances=[{'name':name} for name in names]
+            result=self.play([include,start],{'jenkins_agent_activate':activated,'jenkins_agent_instances':instances+[{'name':'iac-validate'}],'jenkins_agent_connected_instances':instances},[handler])
             with self.subTest(activated=activated,changed=changed):
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 # A staged run never starts or restarts a remoting service.
                 self.assertEqual(log.read_text().splitlines(),expected,result.stdout)
-
-    def test_profile_assertions_keep_ct110_at_two_identities(self):
-        # The real role assertions, run against synthetic inventories: CT110
-        # (peer) never takes a third identity, and the group fixes the profile.
-        source=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
-        tasks=[copy.deepcopy(next(x for x in source if x['name']==name)) for name in
-               ['Validate the agent profile against the inventory group','Validate Jenkins agent configuration']]
-        peer=['iac-deploy','iac-apps'];pr=['iac-validate','iac-review','iac-docbot']
-        defaults=yaml.safe_load((ROOT/'ansible/roles/jenkins-agent/defaults/main.yml').read_text())
-        def variables(profile,names,public=None):
-            return {**{key:defaults[key] for key in ['jenkins_agent_base_dir','jenkins_agent_config_dir','jenkins_agent_jar_path']},
-                    'ci_toolchain_bom':{'jenkins':{'agent_jar':{'sha256':'0'*64}}},'jenkins_agent_controller_url':'http://192.168.1.107:8080',
-                    'jenkins_agent_profile':profile,'jenkins_agent_instances':[{'name':name} for name in names],
-                    'jenkins_agent_egress_targets':{name:[] for name in names},
-                    'jenkins_agent_public_egress':public if public is not None else {name:('any443' if profile=='peer' or name!='iac-review' else ['160.79.104.0/23']) for name in names}}
-        cases=[('jenkins_agent','peer',peer,None,True),('jenkins_pr_agent','pr',pr,None,True),
-               ('jenkins_agent','peer',peer+['iac-validate'],None,False),('jenkins_agent','peer',['iac-deploy'],None,False),
-               ('jenkins_agent','pr',pr,None,False),('jenkins_pr_agent','peer',peer,None,False),
-               ('jenkins_pr_agent','pr',pr+['iac-apps'],None,False),('jenkins_pr_agent','pr',['iac-validate','iac-review'],None,False),
-               ('jenkins_agent','peer',peer,{'iac-deploy':'any443','iac-apps':['1.1.1.0/24']},False),
-               ('jenkins_pr_agent','pr',pr,{name:'any443' for name in pr},False)]
-        self.assertEqual(defaults['jenkins_agent_profile'],'peer')
-        for group,profile,names,public,ok in cases:
-            inventory=self.base/'inventory.yml'
-            inventory.write_text(yaml.safe_dump({'all':{'children':{group:{'hosts':{'localhost':{'ansible_connection':'local'}}}}}}))
-            path=self.base/'play.yml'
-            path.write_text(yaml.safe_dump([{'name':'Synthetic profile fixture','hosts':'localhost','gather_facts':False,
-                                             'vars':variables(profile,names,public),'tasks':tasks}]))
-            result=subprocess.run(['ansible-playbook','-i',str(inventory),str(path)],env=self.env,text=True,capture_output=True)
-            with self.subTest(group=group,profile=profile,names=names,public=public):
-                self.assertEqual(result.returncode==0,ok,result.stdout+result.stderr)
 
     def controller_fixture(self):
         # Copy the real role tasks/templates, replacing only filesystem roots,
@@ -217,7 +195,7 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         plugin=home/'plugins/fixture.jpi';plugin.write_bytes(b'synthetic plugin')
         bom={'jenkins':{'core':{'package_version':'2.568.3'},'controller_executors_bootstrap':2,'managed_plugins':[{'id':'fixture','version':'1','sha256':hashlib.sha256(plugin.read_bytes()).hexdigest()}]}}
         ci=role.parents[2]/'ci';ci.mkdir();(ci/'toolchain-bom.yml').write_text(yaml.safe_dump(bom))
-        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-deploy','iac-apps']],'ci_toolchain_bom':bom}
+        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-deploy','iac-apps','iac-validate']],'ci_toolchain_bom':bom}
         # The gate inputs come from the role defaults, as for a caller that omits them.
         defaults=yaml.safe_load((ROOT/'ansible/roles/jenkins/defaults/main.yml').read_text())
         variables.update({key:defaults[key] for key in ['jenkins_controller_change_authorized','jenkins_controller_change_authorization_id','jenkins_controller_backup_id']})

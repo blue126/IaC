@@ -185,6 +185,10 @@ echo "jenkins_agent_jobs_contract_status=passed"
 # Always run: Jenkinsfile-peer flow contract and lock names in every Jenkinsfile.
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-peer-pipeline-test.py"
 echo "jenkins_peer_pipeline_contract_status=passed"
+# Always run: Gitea migration lane pipelines stay on iac-validate and bind
+# only their stage tokens (ci/jenkins/Jenkinsfile-*).
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-pr-lane-test.py"
+echo "jenkins_pr_lane_contract_status=passed"
 # Always run: how the controller Jenkinsfile lists undeployed changes.
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-changed-files-test.py"
 echo "jenkins_changed_files_status=passed"

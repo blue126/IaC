@@ -84,14 +84,14 @@
     name: "{{ jenkins_agent_marker_group }}"
     system: true
     state: present
-  when: jenkins_agent_profile == 'peer'
 
 - name: Create Jenkins agent accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
-    # PR jobs write no markers (D1): the pr profile has no marker group.
-    groups: "{{ jenkins_agent_marker_group if jenkins_agent_profile == 'peer' else '' }}"
+    # append: false also removes any group not listed here, so the markerless
+    # identity ends up with no supplementary group at all.
+    groups: "{{ [] if item.name in jenkins_agent_markerless_identities else [jenkins_agent_marker_group] }}"
     append: false
     home: "{{ jenkins_agent_base_dir }}/{{ item.name }}"
     shell: /bin/bash
@@ -111,13 +111,11 @@
   changed_when: false
   no_log: true
 
-- name: Assert distinct non-root execution identities
+- name: Assert three distinct non-root execution identities
   ansible.builtin.assert:
     that:
       - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | map('int') | min > 0
-      - >-
-        jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length
-        == (2 if jenkins_agent_profile == 'peer' else 3)
+      - jenkins_agent_provisioned_ids.results | map(attribute='stdout') | unique | length == 3
 
 - name: Read the peer DNS resolver configuration
   ansible.builtin.slurp:
@@ -223,7 +221,7 @@
     owner: root
     group: "{{ item.name }}"
     mode: "0750"
-  loop: "{{ jenkins_agent_instances }}"
+  loop: "{{ jenkins_agent_connected_instances }}"
   loop_control:
     label: "{{ item.name }}"
   no_log: true
@@ -235,7 +233,7 @@
     owner: root
     group: "{{ item.name }}"
     mode: "0440"
-  loop: "{{ jenkins_agent_instances }}"
+  loop: "{{ jenkins_agent_connected_instances }}"
   loop_control:
     label: "{{ item.name }}"
   no_log: true
@@ -250,6 +248,29 @@
     mode: "0644"
   notify: Restart Jenkins agents
 
+- name: Create unit drop-in directories for markerless identities
+  ansible.builtin.file:
+    path: "/etc/systemd/system/jenkins-agent@{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ jenkins_agent_markerless_identities }}"
+
+# The shared unit also grants the identity's marker directory, which a
+# markerless identity does not have; reset the list to its home only.
+- name: Limit markerless identities to their own writable home
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      ReadWritePaths=
+      ReadWritePaths={{ jenkins_agent_base_dir }}/%i
+    dest: "/etc/systemd/system/jenkins-agent@{{ item }}.service.d/markerless.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ jenkins_agent_markerless_identities }}"
+
 - name: Create Jenkins agent marker directory
   ansible.builtin.file:
     path: "{{ jenkins_agent_marker_dir }}"
@@ -257,7 +278,6 @@
     owner: root
     group: "{{ jenkins_agent_marker_group }}"
     mode: "0750"
-  when: jenkins_agent_profile == 'peer'
 
 - name: Create per-identity Jenkins agent marker directories
   ansible.builtin.file:
@@ -266,12 +286,7 @@
     owner: "{{ item.name }}"
     group: "{{ jenkins_agent_marker_group }}"
     mode: "0750"
-  loop: "{{ jenkins_agent_instances }}"
+  loop: "{{ jenkins_agent_instances | rejectattr('name', 'in', jenkins_agent_markerless_identities) | list }}"
   loop_control:
     label: "{{ item.name }}"
   no_log: true
-  when: jenkins_agent_profile == 'peer'
-
-- name: Configure rootless Podman for the PR validation identity
-  ansible.builtin.include_tasks: podman.yml
-  when: jenkins_agent_profile == 'pr'

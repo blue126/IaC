@@ -10,15 +10,26 @@ jenkins_agent_activate: false
 jenkins_agent_offline_kit: /var/lib/jenkins-agent-kit
 jenkins_agent_deploy_secret: ""
 jenkins_agent_apps_secret: ""
+jenkins_agent_validate_secret: ""
 jenkins_agent_instances:
   - name: iac-deploy
     secret: "{{ jenkins_agent_deploy_secret }}"
   - name: iac-apps
     secret: "{{ jenkins_agent_apps_secret }}"
-# `peer` is CT110 (iac-deploy, iac-apps); `pr` is the PR validation LXC
-# (iac-validate, iac-review, iac-docbot). Each profile asserts its own literal
-# identity list in tasks/main.yml, so neither can grow a third or fourth.
-jenkins_agent_profile: peer
+  # Runs pull-request lanes and holds no deployment credential (migration
+  # design D1); takes no AD-4 lock and writes no marker.
+  - name: iac-validate
+    secret: "{{ jenkins_agent_validate_secret }}"
+# iac-validate gets its account, directories and egress rules now, but its
+# agent service is configured and started only once the controller defines
+# its node and Vault holds its connection secret.
+jenkins_agent_validate_connect: false
+jenkins_agent_connected_instances: >-
+  {{ jenkins_agent_instances if jenkins_agent_validate_connect | bool
+     else jenkins_agent_instances | rejectattr('name', 'equalto', 'iac-validate') | list }}
+# Identities outside the marker group: no marker directory, no shared read.
+jenkins_agent_markerless_identities:
+  - iac-validate
 jenkins_agent_marker_dir: /var/lib/jenkins-agent-markers
 jenkins_agent_marker_group: jenkins-agent-markers
 # Private destinations each identity may reach (AD-10). Every other private
@@ -37,17 +48,9 @@ jenkins_agent_egress_targets:
     # n8n.willfan.me resolves to the internal reverse proxy; n8n-rental's
     # Deploy Workflows stage calls the n8n REST API through it.
     - {ip: 192.168.1.105, proto: tcp, port: 443}
-# Public TCP 443 per identity: `any443`, or the list of networks it may reach.
-jenkins_agent_public_egress:
-  iac-deploy: any443
-  iac-apps: any443
+  # Controller connection and Gitea HTTP only; never PVE, SSH or Gitea SSH.
+  iac-validate:
+    - {ip: 192.168.1.107, proto: tcp, port: 8080}
+    - {ip: 192.168.1.119, proto: tcp, port: 3000}
 jenkins_agent_dns_resolvers:
   - 192.168.1.1
-# pr profile only: rootless Podman for iac-validate (design V5).
-jenkins_agent_pr_config_dir: /etc/jenkins-pr
-jenkins_agent_pr_image_store: /var/lib/jenkins-pr-images
-jenkins_agent_pr_cache_dir: /var/cache/iac-validate
-# Container UIDs 32768-65535: the LXC itself maps only 0-65535.
-jenkins_agent_podman_subid_start: 32768
-jenkins_agent_podman_subid_count: 32768
-jenkins_agent_pr_image_tag: "localhost/iac-pr-root:{{ ci_toolchain_bom.pr_agent.root_image.version }}"

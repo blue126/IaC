@@ -88,6 +88,8 @@ pipeline {
                         'terraform/modules/',
                     ]
 
+                    // Add only Strings: a GString never equals the String in
+                    // controlPlane, so contains() and removeAll() would miss it.
                     def playbooks = [] as Set
                     def unmatchedFiles = []
 
@@ -113,7 +115,7 @@ pipeline {
                             if (!['versions', 'provider', 'variables', 'main', 'provisioning', 'pve-cluster'].contains(tfServiceName)) {
                                 def candidate = "deploy-${tfServiceName}.yml"
                                 if (fileExists("ansible/playbooks/${candidate}")) {
-                                    playbooks.add(candidate)
+                                    playbooks.add(candidate.toString())
                                     matched = true
                                 }
                             } else {
@@ -129,7 +131,7 @@ pipeline {
                             if (roleName) {
                                 def candidate = "deploy-${roleName}.yml"
                                 if (fileExists("ansible/playbooks/${candidate}")) {
-                                    playbooks.add(candidate)
+                                    playbooks.add(candidate.toString())
                                     matched = true
                                 }
                             }
@@ -141,7 +143,7 @@ pipeline {
                             def pbName = pbMatcher ? pbMatcher[0][1] : null
                             pbMatcher = null  // Discard Matcher before CPS checkpoint
                             if (pbName && fileExists("ansible/playbooks/${pbName}")) {
-                                playbooks.add(pbName)
+                                playbooks.add(pbName.toString())
                                 matched = true
                             }
                         }
@@ -154,7 +156,7 @@ pipeline {
                             if (hostName) {
                                 def candidate = "deploy-${hostName}.yml"
                                 if (fileExists("ansible/playbooks/${candidate}")) {
-                                    playbooks.add(candidate)
+                                    playbooks.add(candidate.toString())
                                     matched = true
                                 }
                             }
@@ -168,7 +170,7 @@ pipeline {
                     // These run only from the Mac (AD-1 control-plane, AD-16), so
                     // never offer them for approval here: an approval nobody may
                     // give would come back in every later build.
-                    def controlPlane = ['deploy-jenkins.yml', 'deploy-jenkins-agent.yml', 'deploy-jenkins-pr-agent.yml', 'deploy-cloudflared.yml', 'deploy-tfstate-pg.yml']
+                    def controlPlane = ['deploy-jenkins.yml', 'deploy-jenkins-agent.yml', 'deploy-cloudflared.yml', 'deploy-tfstate-pg.yml']
                     def manualPlaybooks = playbooks.findAll { controlPlane.contains(it) }.toList()
                     playbooks.removeAll(controlPlane)
 

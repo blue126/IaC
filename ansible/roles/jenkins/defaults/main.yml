@@ -30,6 +30,14 @@ jenkins_casc_nodes:
     remote_fs: /var/lib/jenkins-agent/iac-apps
     executors: 1
 
+  # Pull-request lane (migration design D1): runs PR heads with no deployment
+  # credential. Its agent on CT110 comes from the jenkins-agent role.
+  - name: iac-validate
+    description: Credential-free pull-request validation executor
+    labels: iac-validate
+    remote_fs: /var/lib/jenkins-agent/iac-validate
+    executors: 1
+
 # Legacy bootstrap Java for the guarded 2.541.1 upgrade source.
 jenkins_java_package: openjdk-17-jdk
 

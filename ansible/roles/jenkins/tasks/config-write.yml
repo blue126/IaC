@@ -18,11 +18,11 @@
     that:
       - jenkins_controller_mode in ['bootstrap', 'normal']
 
-- name: Validate both exclusive peer identities
+- name: Validate the three exclusive agent identities
   ansible.builtin.assert:
     that:
-      - jenkins_casc_nodes | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy']
-      - jenkins_casc_nodes | length == 2
+      - jenkins_casc_nodes | map(attribute='name') | list | sort == ['iac-apps', 'iac-deploy', 'iac-validate']
+      - jenkins_casc_nodes | length == 3
 
 - name: Validate fixed peer executor and directory boundaries
   ansible.builtin.assert:

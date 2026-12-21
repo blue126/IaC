@@ -878,19 +878,34 @@ jenkins:
   # entry must load on the 2.541.1 source), so it keeps the versions of that
   # upgrade; plugins upgraded since then (git, credentials, junit, ...) are
   # newer on CT107 and are not back-ported into it.
+  # Gitea migration PR lanes (copyartifact, generic-webhook-trigger, gitea,
+  # remote-file): checked against the Jenkins update-center warnings on
+  # 2026-12-21, see docs/planning/2026-12-21-gitea-migration-p0-advisories.md.
   pipeline_plugins:
     - id: ansicolor
       version: "536.v13fa_b_860c267"
       url: https://updates.jenkins.io/download/plugins/ansicolor/536.v13fa_b_860c267/ansicolor.hpi
       sha256: "695c029c078e91dd423a4f0b98bd4e24a60469826088e7855ad022fc1a134e92"
+    - id: copyartifact
+      version: "805.v9d1393350780"
+      url: https://updates.jenkins.io/download/plugins/copyartifact/805.v9d1393350780/copyartifact.hpi
+      sha256: "6c5f79ab6cab339cfa8ce5b774c758f7b0a44662204142cc4fc670af94232741"
     - id: durable-task
       version: "651.v1f5e074fc83f"
       url: https://updates.jenkins.io/download/plugins/durable-task/651.v1f5e074fc83f/durable-task.hpi
       sha256: "859a62a5cb220d2d17a7a5bf4bfcf8e83c8bd721269be32b62441f65434ddb77"
+    - id: generic-webhook-trigger
+      version: "2.5.2"
+      url: https://updates.jenkins.io/download/plugins/generic-webhook-trigger/2.5.2/generic-webhook-trigger.hpi
+      sha256: "3a8d7c6b9e6598eedc0ecb7254967a0ad4c00ab5c40e0305477616ccd1deab9a"
     - id: git
       version: "5.10.1"
       url: https://updates.jenkins.io/download/plugins/git/5.10.1/git.hpi
       sha256: "eb562836855eb8e4155a03154002467051d287ab068b2853cfc1c3b86b669a69"
+    - id: gitea
+      version: "273.vb_78d13f6d9a_d"
+      url: https://updates.jenkins.io/download/plugins/gitea/273.vb_78d13f6d9a_d/gitea.hpi
+      sha256: "6d2b726eb8be0344bd087da28ee5daef2125901f2009277c4facc007062ae285"
     - id: lockable-resources
       version: "1582.v54e3b_a_8eda_3a_"
       url: https://updates.jenkins.io/download/plugins/lockable-resources/1582.v54e3b_a_8eda_3a_/lockable-resources.hpi
@@ -907,6 +922,10 @@ jenkins:
       version: "322.vecffa_99f371c"
       url: https://updates.jenkins.io/download/plugins/pipeline-stage-step/322.vecffa_99f371c/pipeline-stage-step.hpi
       sha256: "e4ed6438ff6073156bc4269d362129b34099a0da7f2abb279b2e39e7dc0a75ca"
+    - id: remote-file
+      version: "1.24"
+      url: https://updates.jenkins.io/download/plugins/remote-file/1.24/remote-file.hpi
+      sha256: "4f7616df417e6bee732a80385509794c9cfabf9c391e09ee71fb174356c8ec30"
     - id: timestamper
       version: "1.30"
       url: https://updates.jenkins.io/download/plugins/timestamper/1.30/timestamper.hpi
@@ -924,6 +943,24 @@ jenkins:
       url: https://updates.jenkins.io/download/plugins/workflow-job/1602.v2a_70b_80a_2396/workflow-job.hpi
       sha256: "75cc771d3473b219d8a2629c97e1ec244750f5f8133fdde7a34018115c6fd12a"
 
+  # Record-only pins for the Gitea migration PR lane (docs/planning/2026-12-18-iac-gitea-primary-migration.md,
+  # PR-A) that pipeline_plugins above does not already pin: the Multibranch
+  # dependencies of the Gitea branch source. Not installed on CT107 yet;
+  # installing them is a separately authorised Jenkins change in P1. Latest
+  # releases for core 2.568.3, outside every published advisory range
+  # (update center, 2026-12-21).
+  pr_lane_plugins:
+    - id: branch-api
+      version: "2.1303.v9f3b_95dc329d"
+      url: https://updates.jenkins.io/download/plugins/branch-api/2.1303.v9f3b_95dc329d/branch-api.hpi
+      sha256: "6ecfc3d335cec791008a2d06ca933c6ccc97db1c14a4aee5030affebb97482e0"
+      required_core: "2.504.3"
+    - id: workflow-multibranch
+      version: "842.v3a_b_59b_57b_e6e"
+      url: https://updates.jenkins.io/download/plugins/workflow-multibranch/842.v3a_b_59b_57b_e6e/workflow-multibranch.hpi
+      sha256: "af26afd93b5d730d203d8f58d1e104712ad1a7ddcf6837886d3272b1c0057e46"
+      required_core: "2.555.3"
+
 terraform:
   version: "1.16.0"
   package_version: "1.16.0-1"
@@ -935,13 +972,30 @@ ansible:
   collections:
     community_general: "13.3.0"
 
-# PR validation LXC (jenkins-pr-agent, VMID 121): rootless Podman for the
-# iac-validate identity and the image its root-only tests run in. The image is
-# built at Ansible deploy time from ci/containers/pr-root/Containerfile; a
-# change here or there takes effect only after a redeploy from main.
-pr_agent:
-  podman_packages: [podman, crun, slirp4netns, uidmap]
-  root_image:
-    version: "1"
-    base: docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
-    debian_snapshot: "20261220T000000Z"
+# Tools of the pull-request lane (iac-validate on CT110; migration design D1,
+# D6, D7, G2). The PR pipelines download these exact archives at run time with
+# scripts/ci/fetch-pr-tool.py from the trusted main checkout and refuse a
+# sha256 mismatch; nothing installs them on CT110. `binary` is the executable's
+# path inside the archive.
+pr_lane:
+  tools:
+    gitleaks:
+      version: "8.30.1"
+      url: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+      sha256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      binary: gitleaks
+    claude_code:
+      version: "2.1.352"
+      url: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.352.tgz
+      sha256: "aa6c5fe617c96991641336efaa28c37f302a8cd4ea30b7b2c1fae20c0932b2b6"
+      binary: package/claude
+    go:
+      version: "1.27.3"
+      url: https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
+      sha256: "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+      binary: go/bin/go
+    hugo:
+      version: "0.169.0"
+      url: https://github.com/gohugoio/hugo/releases/download/v0.169.0/hugo_extended_0.169.0_linux-amd64.tar.gz
+      sha256: "c41672a0725d307758a132bc94a962e59760eb33f9ba08c991b81f9881d6fa7d"
+      binary: hugo

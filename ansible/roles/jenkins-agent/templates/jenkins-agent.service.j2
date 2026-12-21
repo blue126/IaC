@@ -32,11 +32,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-{% if jenkins_agent_profile == 'peer' %}
 ReadWritePaths={{ jenkins_agent_base_dir }}/%i {{ jenkins_agent_marker_dir }}/%i
-{% else %}
-ReadWritePaths={{ jenkins_agent_base_dir }}/%i
-{% endif %}
 
 [Install]
 WantedBy=multi-user.target

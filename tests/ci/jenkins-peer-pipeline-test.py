@@ -20,7 +20,7 @@ CONTROLLER = ROOT / "Jenkinsfile"
 jobs_contract = SourceFileLoader("peer_jobs_contract", str(ROOT / "tests/ci/jenkins-agent-jobs-test.py")).load_module()
 
 # AD-1 control-plane playbooks and the AD-16 gateway backend: operator runs from the Mac.
-CONTROL_PLANE_PLAYBOOKS = {"deploy-jenkins.yml", "deploy-jenkins-agent.yml", "deploy-jenkins-pr-agent.yml", "deploy-cloudflared.yml", "deploy-tfstate-pg.yml"}
+CONTROL_PLANE_PLAYBOOKS = {"deploy-jenkins.yml", "deploy-jenkins-agent.yml", "deploy-cloudflared.yml", "deploy-tfstate-pg.yml"}
 LOCK_ARGUMENT = re.compile(r"\s*(?:resource\s*:\s*)?(['\"])iac-global\1\s*[,)]")
 REQUIRED_OPTIONS = [
     "skipDefaultCheckout(true)",
@@ -357,6 +357,9 @@ def controller_problems(text):
     need(control_plane and set(re.findall(r"'([^']+)'", control_plane.group(1))) == CONTROL_PLANE_PLAYBOOKS,
          "the Mac-only playbooks must be the control-plane set")
     need(removal is not None and export is not None and removal < export, "Mac-only playbooks must be removed before the deploy list is set")
+    # A GString candidate never equals a String, so removeAll(controlPlane) would keep it (build #298).
+    adds = re.findall(r"playbooks\.add\(([^)]*\)?)\)", check_text)
+    need(adds and all(arg.endswith(".toString()") for arg in adds), "every playbooks.add() argument must be a String (.toString())")
 
     # Deployment lock: one lock around every stage from plan to deploy, and only when there is something to deploy.
     deploy = stage_body(text, masked, "Deploy")
@@ -647,6 +650,8 @@ class ControllerPipelineTests(unittest.TestCase):
     def test_control_plane_playbooks_are_never_offered(self):
         self.assertRefused("playbooks.removeAll(controlPlane)", "playbooks.size()")
         self.assertRefused("'deploy-jenkins-agent.yml', ", "")
+        self.assertRefused("playbooks.add(candidate.toString())", "playbooks.add(candidate)")
+        self.assertRefused("playbooks.add(pbName.toString())", "playbooks.add(\"${pbName}\")")
 
     def test_deploy_without_the_lock_or_an_approval_limit_is_refused(self):
         self.assertRefused("            options { lock('iac-global') }\n", "")
