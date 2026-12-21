@@ -28,11 +28,12 @@ elif usable "$previous"; then
     base="$previous"
     echo "Comparing with the last successful build: ${base}" >&2
 else
-    base="$(git rev-parse --verify --quiet 'HEAD~1^{commit}')" || {
-        echo "No usable base commit: no successful build and no parent commit." >&2
-        exit 1
-    }
-    echo "WARNING: last successful commit '${previous}' is unusable; comparing with the previous commit only." >&2
+    # No usable last success (first build, discarded history, rewritten main):
+    # treat every tracked file as changed rather than guess a narrower range.
+    # The approvals still show the full scope; CHANGE_BASE narrows it on purpose.
+    echo "WARNING: last successful commit '${previous}' is unusable; treating every file at HEAD as changed." >&2
+    git -c core.quotePath=false ls-tree -r --name-only HEAD | LC_ALL=C sort -u
+    exit 0
 fi
 
 git -c core.quotePath=false log -m --first-parent --no-renames --format= --name-only "${base}..HEAD" | LC_ALL=C sort -u

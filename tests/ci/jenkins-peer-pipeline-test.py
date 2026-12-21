@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static contract for Jenkinsfile-peer, for lock names in every Jenkinsfile,
-and for the change range, deployment lock and saved-plan guard of the
-controller Jenkinsfile.
+and for the change range, deployment lock, disableResume() and saved-plan
+guard of the controller Jenkinsfile.
 
 Reads repository files only. Groovy strings and comments are masked before
 braces are matched, so shell text inside the pipeline cannot open or close a
@@ -323,6 +323,12 @@ def controller_problems(text):
     need(re.search(r"if \(!\(env\.TF_PLAN_SHA256 ==~ /\[0-9a-f\]\{64\}/\)\) \{\s*error", guard_text),
          "a missing plan digest must be refused")
 
+    # A controller restart must end the build rather than resume a pending approval (AD-4).
+    options = first(text, "options {")
+    options_span = block_after(masked, options) if options is not None else None
+    need(options_span and "disableResume()" in text[options_span[0]:options_span[1]],
+         "the pipeline options must set disableResume()")
+
     check = stage_body(text, masked, "Check Changes")
     check_text = text[check[0]:check[1]] if check else ""
     for needle in ["sh 'rm -f terraform/proxmox/tfplan'", "env.TF_PLAN_BUILD = ''", "env.TF_PLAN_SHA256 = ''"]:
@@ -623,6 +629,9 @@ class ControllerPipelineTests(unittest.TestCase):
         self.assertRefused("                beforeOptions true\n", "")
         self.assertRefused("timeout(time: 30, unit: 'MINUTES') {", "script {")
         self.assertRefused("stage('Deploy')", "stage('Other')")
+
+    def test_resumable_pipeline_is_refused(self):
+        self.assertRefused("        disableResume()\n", "")
 
     def test_second_apply_path_is_refused(self):
         self.assertRefused("sh 'ansible-lint --version'", "sh 'terraform apply -auto-approve'")
