@@ -2,10 +2,17 @@
 schema: 1
 cutover_authorized: false
 controller_mode: bootstrap
+# Which agent host carries which identities. CT110 never gains a third; the PR
+# validation LXC 121 (docs/planning/2026-12-19-jenkins-pr-validation-lxc.md)
+# carries the three PR identities, none with deployment credentials.
+agent_hosts:
+  ct110: [iac-deploy, iac-apps]
+  jenkins-pr-agent: [iac-validate, iac-review, iac-docbot]
 # Keep existing online entries pinned until the corresponding new entry has
 # scheduling, credential-scope and cleanup evidence. Local source is staged.
 jobs:
   IaC-Homelab-Pipeline:
+    agent_host: ct110
     node: iac-deploy
     unix_user: iac-deploy
     pipeline: Jenkinsfile-peer
@@ -29,6 +36,7 @@ jobs:
     enabled: false
     evidence: null
   n8n-rental:
+    agent_host: ct110
     node: iac-apps
     unix_user: iac-apps
     repository: private-owner-managed
@@ -47,6 +55,77 @@ jobs:
     # Still owed: cleanup after agent reconnect, lock exclusion with IaC deploys.
     enabled: true
     evidence: 'Gitea 119 cutover (2026-12-19): Jenkins n8n-rental #31 (477c2c3f0c779e307838896629db19852f1710fd) and #32 (cf45efcadfce93009f4f9c3b25b9a38ac79085fc), each triggered by a push to Gitea 119, fetched Source from http://192.168.1.119:3000 with webhook_after == PEER_SHA, then aborted at publish approval (G3); earlier #30 (2026-12-18) published from CT110 as iac-apps with cleanup proven'
+
+  # PR, oink and ci lanes on the PR validation LXC. Pipelines arrive with
+  # PR-A and are read from main (D2); nodes and Job Restrictions arrive with
+  # the controller step. All stay disabled until then.
+  pr/repo-validation:
+    agent_host: jenkins-pr-agent
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline_planned: ci/jenkins/Jenkinsfile-pr-validation
+    credentials_by_stage:
+      validate: []
+    enabled: false
+    evidence: null
+  pr/claude-review:
+    agent_host: jenkins-pr-agent
+    node: iac-review
+    unix_user: iac-review
+    pipeline_planned: ci/jenkins/Jenkinsfile-pr-review
+    credentials_by_stage:
+      review: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  pr/doc-discovery:
+    agent_host: jenkins-pr-agent
+    node: null
+    unix_user: null
+    nodes_by_stage:
+      prepare: iac-validate
+      discover: iac-review
+    pipeline_planned: ci/jenkins/Jenkinsfile-pr-doc-discovery
+    credentials_by_stage:
+      prepare: []
+      discover: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  oink/proposal/doc-proposal:
+    agent_host: jenkins-pr-agent
+    node: iac-review
+    unix_user: iac-review
+    pipeline_planned: ci/jenkins/Jenkinsfile-oink-doc-proposal
+    credentials_by_stage:
+      proposal: [claude-code-oauth-token]
+    enabled: false
+    evidence: null
+  oink/publisher/doc-publisher:
+    agent_host: jenkins-pr-agent
+    node: iac-docbot
+    unix_user: iac-docbot
+    pipeline_planned: ci/jenkins/Jenkinsfile-oink-doc-publisher
+    credentials_by_stage:
+      publish: [oink-bot-gitea-token]
+    enabled: false
+    evidence: null
+  ci/mirror-check:
+    agent_host: jenkins-pr-agent
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline_planned: ci/jenkins/Jenkinsfile-mirror-check
+    credentials_by_stage:
+      check: []
+    enabled: false
+    evidence: null
+  ci/cache-warm:
+    agent_host: jenkins-pr-agent
+    node: iac-validate
+    unix_user: iac-validate
+    pipeline_planned: ci/jenkins/Jenkinsfile-cache-warm
+    credentials_by_stage:
+      warm: []
+    enabled: false
+    evidence: null
 
 # n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
 # clasp deploy path that n8n-rental main no longer uses. The Jenkins job is

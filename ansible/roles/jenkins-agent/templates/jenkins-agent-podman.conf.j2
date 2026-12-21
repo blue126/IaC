@@ -1,0 +1,10 @@
+# Managed by Ansible (jenkins-agent role, pr profile).
+# Rootless Podman for iac-validate only. newuidmap/newgidmap are setuid, so
+# NoNewPrivileges is lifted for this identity; Podman also needs netlink.
+[Service]
+NoNewPrivileges=false
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+Environment=XDG_RUNTIME_DIR=/run/user/{{ jenkins_agent_podman_uid }}
+Environment=CONTAINERS_CONF={{ jenkins_agent_pr_config_dir }}/containers.conf
+Environment=CONTAINERS_STORAGE_CONF={{ jenkins_agent_pr_config_dir }}/storage.conf
+ReadWritePaths=/run/user/{{ jenkins_agent_podman_uid }} {{ jenkins_agent_pr_cache_dir }}
