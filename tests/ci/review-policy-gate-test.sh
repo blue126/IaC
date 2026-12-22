@@ -179,6 +179,11 @@ assert_file_contains "${WORKFLOW}" "Validated verdict has an unknown status"
 assert_file_contains "${WORKFLOW}" "required check of the Protect main ruleset"
 assert_file_lacks "${WORKFLOW}" "not a required check"
 assert_count "${WORKFLOW}" 'uses: anthropics/claude-code-action@' 1
+# --field expands {owner}/{repo}/{branch} placeholders through git, which the
+# renderer job has no checkout for; findings may quote such API paths.
+assert_count "${WORKFLOW}" '--raw-field body="\$\{comment_body\}"' 2
+assert_file_lacks "${WORKFLOW}" '--field body='
+
 assert_count "${WORKFLOW}" '^[[:space:]]+github_token:[[:space:]]+\$\{\{ github\.token \}\}' 1
 assert_file_lacks "${WORKFLOW}" 'agent-project-bootstrap|\.governance-runtime|validate-review-verdict\.sh|evaluate-ai-review-gate\.sh'
 assert_file_lacks "${REPOSITORY_WORKFLOW}" 'agent-project-bootstrap|\.governance-runtime'

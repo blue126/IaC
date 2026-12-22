@@ -217,10 +217,10 @@ jobs:
           )"
           if [[ -n "${comment_id}" ]]; then
             gh api --method PATCH "repos/${REPOSITORY}/issues/comments/${comment_id}" \
-              --field body="${comment_body}" >/dev/null
+              --raw-field body="${comment_body}" >/dev/null
           else
             gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" \
-              --field body="${comment_body}" >/dev/null
+              --raw-field body="${comment_body}" >/dev/null
           fi
 
       - name: Evaluate structured verdict
