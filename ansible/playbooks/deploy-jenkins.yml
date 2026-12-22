@@ -101,6 +101,7 @@
         grep -F '<numExecutors>1</numExecutors>' "{{ item.config }}" >/dev/null
         grep -F '<mode>EXCLUSIVE</mode>' "{{ item.config }}" >/dev/null
         grep -F '<remoteFS>{{ item.remote_fs }}</remoteFS>' "{{ item.config }}" >/dev/null
+        grep -F '<webSocket>true</webSocket>' "{{ item.config }}" >/dev/null
       args:
         executable: /bin/bash
       loop:

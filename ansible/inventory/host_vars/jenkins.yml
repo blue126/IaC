@@ -2,9 +2,10 @@
 proxmox_node: pve0
 proxmox_vmid: 107
 
-# JCasC remains disabled until the first controller restart has an AD-9
-# authorization and a verified backup.
-jenkins_manage_casc: false
+# JCasC manages the controller (nodes, built-in executors, iac-global lock).
+# A run that changes its files or plugins stops at the AD-9 gate in
+# config-write.yml until it gets an authorization id and a verified backup id.
+jenkins_manage_casc: true
 
 cloudflared_configure_tunnel: true
 cloudflared_tunnel_name: jenkins-webhook

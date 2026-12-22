@@ -9,12 +9,18 @@ jenkins:
         numExecutors: {{ node.executors }}
         mode: EXCLUSIVE
         labelString: "{{ node.labels }}"
+        # The CT110 agents start with -webSocket; without it they cannot connect.
         launcher:
           inbound:
+            webSocket: true
             workDirSettings:
               disabled: false
-              failIfWorkDirIsMissing: true
+              failIfWorkDirIsMissing: false
               internalDir: remoting
-              workDirPath: "{{ node.remote_fs }}"
         retentionStrategy: always
 {% endfor %}
+unclassified:
+  # AD-4: the single global lock every mutating job takes.
+  lockableResourcesManager:
+    declaredResources:
+      - name: "iac-global"

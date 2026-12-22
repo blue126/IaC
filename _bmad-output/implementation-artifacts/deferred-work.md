@@ -73,3 +73,6 @@
 - retired: c828e598eb2e
   reason: not_planned
   issue: 407
+- source_plan: `_bmad-output/plan-jenkins-casc-takeover.md`
+  summary: Make config-write.yml stage plugin jars and restart Jenkins in one unit, so a failure after the download cannot leave new jars that load at an unrelated restart.
+  evidence: get_url replaces plugins/<id>.jpi in place and the restart comes only from the Restart Jenkins handler, which does not run when a later task fails (no force_handlers, no block/rescue).

@@ -19,13 +19,13 @@ jenkins_controller_backup_id: ""
 
 jenkins_casc_nodes:
   - name: iac-deploy
-    description: Isolated trusted mutation executor
+    description: CT110 infrastructure changes
     labels: iac-deploy
     remote_fs: /var/lib/jenkins-agent/iac-deploy
     executors: 1
 
   - name: iac-apps
-    description: Isolated private application executor
+    description: CT110 private application releases
     labels: iac-apps
     remote_fs: /var/lib/jenkins-agent/iac-apps
     executors: 1
@@ -33,7 +33,7 @@ jenkins_casc_nodes:
   # Pull-request lane (migration design D1): runs PR heads with no deployment
   # credential. Its agent on CT110 comes from the jenkins-agent role.
   - name: iac-validate
-    description: Credential-free pull-request validation executor
+    description: CT110 credential-free pull-request validation
     labels: iac-validate
     remote_fs: /var/lib/jenkins-agent/iac-validate
     executors: 1

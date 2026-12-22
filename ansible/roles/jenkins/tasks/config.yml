@@ -99,5 +99,10 @@
   loop: "{{ jenkins_controller_convergence_plugins.results }}"
 
 - name: Apply controller configuration only with AD-9 authorization
-  ansible.builtin.include_tasks: config-write.yml
+  # apply carries the tag into the included tasks, so this file can run alone
+  # with --tags jenkins_config (no common/tailscale roles).
+  ansible.builtin.include_tasks:
+    file: config-write.yml
+    apply:
+      tags: [jenkins_config]
   when: not jenkins_controller_configuration_unchanged | bool
