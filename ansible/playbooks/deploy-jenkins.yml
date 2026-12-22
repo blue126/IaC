@@ -133,6 +133,7 @@
     # delivery, so an unsigned or wrongly signed one must return 400. The ping
     # event starts no build.
     - name: Verify that Jenkins rejects unsigned and wrongly signed GitHub deliveries
+      check_mode: false
       ansible.builtin.uri:
         url: http://localhost:8080/github-webhook/
         method: POST
@@ -150,6 +151,33 @@
             X-Hub-Signature-256: "sha256={{ '0' * 64 }}"
       loop_control:
         label: "{{ item.name }}"
+      when: jenkins_manage_casc | bool
+
+    # A credential with the wrong value rejects valid deliveries as well, which
+    # the probes above cannot tell apart. The secret goes over stdin.
+    - name: Verify that Jenkins accepts a correctly signed GitHub delivery
+      check_mode: false
+      no_log: true
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import hashlib, hmac, sys, urllib.error, urllib.request
+            body = b'{"zen": "verify", "hook_id": 1}'
+            digest = hmac.new(sys.stdin.buffer.read(), body, hashlib.sha256).hexdigest()
+            request = urllib.request.Request("http://localhost:8080/github-webhook/", body, {
+                "Content-Type": "application/json", "X-GitHub-Event": "ping",
+                "X-GitHub-Delivery": "deploy-verify", "X-Hub-Signature-256": "sha256=" + digest})
+            try:
+                print(urllib.request.urlopen(request, timeout=30).status)
+            except urllib.error.HTTPError as error:
+                print(error.code)
+        stdin: "{{ vault_jenkins_github_webhook_secret }}"
+        stdin_add_newline: false
+      register: jenkins_signed_delivery
+      changed_when: false
+      failed_when: jenkins_signed_delivery.rc != 0 or jenkins_signed_delivery.stdout != '200'
       when: jenkins_manage_casc | bool
 
     - name: Display deployment info
