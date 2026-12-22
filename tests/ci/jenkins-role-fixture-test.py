@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run extracted role safety paths locally, with synthetic material and paths only."""
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -12,11 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import types
-from importlib.machinery import SourceFileLoader
-from unittest.mock import patch
 import yaml
-from jinja2 import Environment
 
 ROOT=Path(__file__).resolve().parents[2]
 SCRIPTS=ROOT/'scripts/jenkins'
@@ -37,9 +34,9 @@ class RoleTests(unittest.TestCase):
             if isinstance(value,dict):return {key.removeprefix('ansible.builtin.'):normalize(item) for key,item in value.items()}
             return value
         return normalize(yaml.safe_load((ROOT/path).read_text()))
-    def play(self,tasks,variables=None,handlers=None):
+    def play(self,tasks,variables=None,handlers=None,check=False):
         path=self.base/'play.yml';path.write_text(yaml.safe_dump([{'name':'Synthetic role boundary fixture','hosts':'localhost','gather_facts':False,'vars':variables or {},'tasks':tasks,'handlers':handlers or []}]))
-        return subprocess.run(['ansible-playbook','-i','localhost,','-c','local',str(path)],env=self.env,text=True,capture_output=True)
+        return subprocess.run(['ansible-playbook','-i','localhost,','-c','local',str(path)]+(['--check'] if check else []),env=self.env,text=True,capture_output=True)
     def test_actual_verify_shell_and_boundary_script_reject_each_forbidden_group(self):
         identity=self.bin/'id';identity.write_text('#!/bin/bash\nif [[ "$1" == -u ]]; then [[ "$#" == 1 ]] && echo 0 || echo 1001; else [[ "${2:-iac-deploy}" == "$MALICIOUS_TARGET" ]] && echo "$MALICIOUS_TARGET $MALICIOUS_GROUP" || echo "${2:-iac-deploy}"; fi\n');identity.chmod(0o755)
         for name,body in [('stat','echo 700'),('systemctl','[[ "$*" == *MemoryMax* ]] && echo 1610612736 || echo yes'),('runuser','exit 1')]:
@@ -158,64 +155,6 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
             result=self.play(tasks,variables)
             with self.subTest(case=name):self.assertEqual(result.returncode==0,success,result.stdout+result.stderr)
 
-    def test_actual_tls_preflight_accepts_valid_gateway_and_rejects_bad_material(self):
-        ca_key=self.base/'ca.key';ca=self.base/'ca.crt'
-        subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-keyout',str(ca_key),'-out',str(ca),'-subj','/CN=SyntheticCA','-addext','basicConstraints=critical,CA:TRUE'],check=True,capture_output=True)
-        def certificate(name,purpose):
-            key=self.base/(name+'.key');request=self.base/(name+'.csr');cert=self.base/(name+'.crt');extension=self.base/(name+'.ext')
-            extension.write_text('extendedKeyUsage='+purpose+'\n'+('subjectAltName=IP:192.168.1.107\n' if purpose=='serverAuth' else ''))
-            subprocess.run(['openssl','req','-new','-newkey','ed25519','-nodes','-keyout',str(key),'-out',str(request),'-subj','/CN='+name],check=True,capture_output=True)
-            subprocess.run(['openssl','x509','-req','-in',str(request),'-CA',str(ca),'-CAkey',str(ca_key),'-CAcreateserial','-days','1','-out',str(cert),'-extfile',str(extension)],check=True,capture_output=True)
-            return {'ca':ca.read_text(),'certificate':cert.read_text(),'key':key.read_text()}
-        # A client-only certificate stands in for wrong gateway material.
-        value=certificate('synthetic-client','clientAuth')
-        server_value=certificate('controller','serverAuth')
-        # Same rendering the controller-side roles use for validate-materials.py.
-        script=(SCRIPTS/'validate-materials.py').read_text().replace('from control import Refused','class Refused(ValueError): pass')
-        policies=[{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/ca.pem','ca':'/fixture/ca.pem'}]
-        bindings=[{'path':path,'value':content} for path,content in [('/fixture/server.crt',server_value['certificate']),('/fixture/server.key',server_value['key']),('/fixture/ca.pem',server_value['ca'])]]
-        data={'kind':'gateway','policies':policies,'bindings':bindings}
-        self.assertEqual(subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True).returncode,0)
-        for count in [0,2]:
-            with self.subTest(policies=count):
-                self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps({**data,'policies':policies*count}),text=True,capture_output=True).returncode,0)
-        # Other controller service bindings (signing and digest keys) stay allowed.
-        extra=copy.deepcopy(data);extra['bindings'].append({'path':'/etc/jenkins-control/signing.key','value':'synthetic'})
-        self.assertEqual(subprocess.run(['python3','-c',script],input=json.dumps(extra),text=True,capture_output=True).returncode,0)
-        stray=copy.deepcopy(data);stray['bindings'].append({'path':'/etc/jenkins-plan-gateway/retired.pem','value':server_value['ca']})
-        self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps(stray),text=True,capture_output=True).returncode,0)
-        data['bindings'][0]['value']=value['certificate'];data['bindings'][1]['value']=value['key']
-        self.assertNotEqual(subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True).returncode,0)
-
-    def test_gateway_role_uses_server_trust_independently_of_client_peer_ca(self):
-        key=self.base/'server.key';cert=self.base/'server.crt';client_key=self.base/'client-ca.key';client_ca=self.base/'client-ca.crt'
-        for private,public,name in [(key,cert,'server'),(client_key,client_ca,'client')]:
-            subprocess.run(['openssl','req','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN='+name,'-addext','subjectAltName=IP:192.168.1.107','-keyout',str(private),'-out',str(public)],check=True,capture_output=True)
-        bindings=[{'path':path,'value':value} for path,value in [('/fixture/server.crt',cert.read_text()),('/fixture/server.key',key.read_text()),('/fixture/server-ca.pem',cert.read_text()),('/fixture/client-ca.pem',client_ca.read_text())]]
-        variables={'role_path':str(ROOT/'ansible/roles/jenkins-plan-gateway'),'jenkins_admission_policy':{'certificate':'/fixture/server.crt','private_key':'/fixture/server.key','server_ca':'/fixture/server-ca.pem','peer_ca':'/fixture/client-ca.pem'},'jenkins_plan_gateway_secret_files':bindings}
-        task=next(x for x in self.tasks('ansible/roles/jenkins-plan-gateway/tasks/main.yml') if x['name']=='Validate gateway and admission TLS before writing bindings')
-        result=self.play([task],variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        stray=copy.deepcopy(variables);stray['jenkins_plan_gateway_secret_files'].append({'path':'/etc/jenkins-plan-gateway/retired.pem','value':cert.read_text()})
-        result=self.play([task],stray);self.assertNotEqual(result.returncode,0)
-        variables['jenkins_admission_policy']['server_ca']='relative.pem';variables['jenkins_plan_gateway_secret_files'].append({'path':'relative.pem','value':cert.read_text()})
-        result=self.play([task],variables);self.assertNotEqual(result.returncode,0)
-
-    def test_watchdog_validate_branch_checks_key_pair_and_each_binding_path(self):
-        task=next(item for item in self.tasks('ansible/roles/jenkins-watchdog/tasks/main.yml') if item['name']=='Validate recovery identity and binding names before writing secrets')
-        environment=Environment();environment.globals['lookup']=lambda kind,path:Path(path).read_text()
-        script=environment.from_string(task['command']['argv'][2]).render(role_path=str(ROOT/'ansible/roles/jenkins-watchdog'))
-        keys=[]
-        for number in range(2):
-            key=self.base/('ssh-'+str(number))
-            subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True,capture_output=True)
-            keys.append(key)
-        good={'kind':'watchdog','public':keys[0].with_suffix('.pub').read_text().strip(),'private':keys[0].read_text(),'peer_bindings':[{'filename':'peer.pem'}],'controller_bindings':[{'filename':'controller.pem'}]}
-        cases=[good,{**good,'private':keys[1].read_text()}]
-        for field in ['peer_bindings','controller_bindings']:cases.append({**good,field:[{'filename':'../escape'}]})
-        for index,data in enumerate(cases):
-            result=subprocess.run(['python3','-c',script],input=json.dumps(data),text=True,capture_output=True)
-            with self.subTest(index=index):self.assertEqual(result.returncode==0,index==0,result.stderr)
-
     def test_activation_and_existing_runtime_reconciliation_use_real_role_conditions(self):
         source=self.tasks('ansible/roles/jenkins-agent/tasks/main.yml')
         include=copy.deepcopy(next(x for x in source if x['name']=='Apply the complete peer runtime configuration'))
@@ -237,53 +176,79 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
                 # A staged run never starts or restarts a remoting service.
                 self.assertEqual(log.read_text().splitlines(),expected,result.stdout)
 
-    def test_converged_controller_rerun_skips_consumed_gate_but_changed_bytes_refuse(self):
+    def controller_fixture(self):
         # Copy the real role tasks/templates, replacing only filesystem roots,
-        # synthetic plugin metadata and the package query in this fixture.
-        role=self.base/'project/ansible/roles/jenkins';(role/'tasks').mkdir(parents=True);(self.base/'templates').mkdir()
-        for filename in ['jenkins.yaml.j2','jenkins.service.override.conf.j2']:shutil.copyfile(ROOT/'ansible/roles/jenkins/templates'/filename,self.base/'templates'/filename)
-        tasks=self.tasks('ansible/roles/jenkins/tasks/config.yml')
+        # owners, the package query, plugin download and service restart.
+        role=self.base/'project/ansible/roles/jenkins';(role/'tasks').mkdir(parents=True);shutil.copytree(ROOT/'ansible/roles/jenkins/templates',role/'templates');shutil.copytree(ROOT/'ansible/roles/jenkins/templates',self.base/'templates')
         user=pwd.getpwuid(os.getuid()).pw_name;group=grp.getgrgid(os.getgid()).gr_name
-        for task in tasks:
-            if task.get('name')=='Validate desired controller mode and exclusive identities before convergence':
-                task['assert']['that']=[value.replace("'/var/lib/jenkins'",repr(str(self.base/'home'))).replace("'/etc/systemd/system/jenkins.service.d'",repr(str(self.base/'service'))) for value in task['assert']['that']]
-            if 'loop' in task and isinstance(task['loop'],list):
-                for item in task['loop']:
-                    if isinstance(item,dict):
-                        if 'owner' in item:item['owner']=user
-                        if 'group' in item:item['group']=group
-            if task.get('name')=='Require fresh gate when deployed recovery helper bytes differ':task['when']=task['when'].replace("!= 'root'",'!= '+repr(user))
-            if task.get('name')=='Inspect deployed recovery helper bytes without writing':task['stat']['path']=str(self.base/'helpers')+'/{{ item }}'
-            if task.get('name')=='Read installed core before deciding no-op convergence':task['command']['argv']=['/bin/echo','2.568.3']
-        (role/'tasks/config.yml').write_text(yaml.safe_dump(tasks))
-        shutil.copyfile(ROOT/'ansible/roles/jenkins/tasks/config-write.yml',role/'tasks/config-write.yml')
-        home=self.base/'home';(home/'casc').mkdir(parents=True,mode=0o750);(home/'plugins').mkdir()
-        service=self.base/'service';service.mkdir(mode=0o755)
+        home=self.base/'home';service=self.base/'service'
+        roots=[("'/var/lib/jenkins'",repr(str(home))),("'/etc/systemd/system/jenkins.service.d'",repr(str(service)))]
+        for name in ['config.yml','config-write.yml']:
+            tasks=self.tasks('ansible/roles/jenkins/tasks/'+name)
+            for task in tasks:
+                if 'assert' in task:task['assert']['that']=[functools.reduce(lambda value,pair:value.replace(*pair),roots,value) for value in task['assert']['that']]
+                if 'loop' in task and isinstance(task['loop'],list):
+                    for item in task['loop']:
+                        if isinstance(item,dict):item.update({key:{'owner':user,'group':group}[key] for key in ['owner','group'] if key in item})
+                for module in ['file','template']:
+                    if module in task:task[module].update({key:{'owner':user,'group':group}[key] for key in ['owner','group'] if key in task[module]})
+                if 'command' in task and task['command'].get('argv',[None])[0]=='dpkg-query':task['command']['argv']=['/bin/echo','2.568.3']
+                if 'community.general.jenkins_plugin' in task:task.pop('community.general.jenkins_plugin');task.pop('notify',None);task['debug']={'msg':'synthetic plugin already present'}
+            (role/'tasks'/name).write_text(yaml.safe_dump(tasks))
+        (home/'casc').mkdir(parents=True,mode=0o750);(home/'plugins').mkdir();service.mkdir(mode=0o755)
         plugin=home/'plugins/fixture.jpi';plugin.write_bytes(b'synthetic plugin')
         bom={'jenkins':{'core':{'package_version':'2.568.3'},'controller_executors_bootstrap':2,'managed_plugins':[{'id':'fixture','version':'1','sha256':hashlib.sha256(plugin.read_bytes()).hexdigest()}]}}
-        helpers=self.base/'helpers';helpers.mkdir();sources=role.parents[2]/'scripts/jenkins';sources.mkdir(parents=True)
-        for name in ['control.py','controller-maintenance.py']:
-            shutil.copyfile(ROOT/'scripts/jenkins'/name,helpers/name);(helpers/name).chmod(0o500);shutil.copyfile(ROOT/'scripts/jenkins'/name,sources/name)
         ci=role.parents[2]/'ci';ci.mkdir();(ci/'toolchain-bom.yml').write_text(yaml.safe_dump(bom))
-        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-deploy','iac-apps','iac-validate']],'ci_toolchain_bom':bom,'jenkins_controller_change_authorized':False,'jenkins_controller_watchdog_ready':False,'jenkins_controller_restore_tested_backup_ready':False,'jenkins_controller_change_authorization_id':'','jenkins_controller_watchdog_bundle_sha256':'','jenkins_controller_restore_test_evidence_id':''}
-        setup=[]
-        for source,destination,mode in [('jenkins.yaml.j2',home/'casc/jenkins.yaml','0640'),('jenkins.service.override.conf.j2',service/'10-casc.conf','0644')]:setup.append({'name':'Render synthetic existing configuration','template':{'src':source,'dest':str(destination),'mode':mode}})
+        variables={'role_path':str(role),'jenkins_home':str(home),'jenkins_casc_dir':str(home/'casc'),'jenkins_casc_config_path':str(home/'casc/jenkins.yaml'),'jenkins_systemd_override_dir':str(service),'jenkins_controller_mode':'bootstrap','jenkins_casc_nodes':[{'name':name,'description':'fixture','remote_fs':'/var/lib/jenkins-agent/'+name,'executors':1,'labels':name} for name in ['iac-deploy','iac-apps','iac-validate']],'ci_toolchain_bom':bom}
+        # The gate inputs come from the role defaults, as for a caller that omits them.
+        defaults=yaml.safe_load((ROOT/'ansible/roles/jenkins/defaults/main.yml').read_text())
+        variables.update({key:defaults[key] for key in ['jenkins_controller_change_authorized','jenkins_controller_change_authorization_id','jenkins_controller_backup_id']})
+        setup=[{'name':'Render synthetic existing configuration','template':{'src':str(role/'templates'/source),'dest':str(destination),'mode':mode}} for source,destination,mode in [('jenkins.yaml.j2',home/'casc/jenkins.yaml','0640'),('jenkins.service.override.conf.j2',service/'10-casc.conf','0644')]]
         result=self.play(setup,variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        convergence=[{'name':'Run real convergence decision','include_tasks':str(role/'tasks/config.yml')}]
-        for _ in range(2):
-            result=self.play(convergence,variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertIn('Apply controller configuration only with a fresh one-use gate',result.stdout)
-        for target,operation in [(home/'casc/jenkins.yaml','bytes'),(plugin,'bytes'),(home/'casc/jenkins.yaml','mode'),(home/'casc','mode'),(helpers/'controller-maintenance.py','bytes'),(helpers/'control.py','mode')]:
+        return role,home,service,plugin,variables
+
+    def converge(self,role,variables,check=False):
+        return self.play([{'name':'Run real convergence decision','include_tasks':str(role/'tasks/config.yml')}],variables,
+                         handlers=[{'name':'Restart Jenkins','debug':{'msg':'synthetic restart'}}],check=check)
+
+    def task_status(self,result,name):
+        # Default callback: the first host status line after the task banner.
+        after=result.stdout.split('TASK ['+name+']',1)
+        if len(after)<2:return None
+        return next((line.split(':',1)[0] for line in after[1].splitlines() if line.split(':',1)[0] in {'ok','changed','skipping','failed','fatal','included'}),None)
+
+    def test_controller_write_path_needs_ad9_authorization_and_backup_id(self):
+        role,home,service,plugin,variables=self.controller_fixture()
+        include='Apply controller configuration only with AD-9 authorization'
+        # Unchanged controller: the write branch is skipped and needs no gate.
+        result=self.converge(role,variables);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(self.task_status(result,include),'skipping',result.stdout)
+        self.assertIsNone(self.task_status(result,'Validate AD-9 authorization for a controller configuration change'),result.stdout)
+        # Check mode still reads the installed core, so the BOM compare does not fail on an empty result.
+        result=self.converge(role,variables,check=True);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(self.task_status(result,include),'skipping',result.stdout)
+        authorized={'jenkins_controller_change_authorized':True,'jenkins_controller_change_authorization_id':'AD9-2026-12-21','jenkins_controller_backup_id':'jenkins-backup-20261221'}
+        refusals=[{},{'jenkins_controller_change_authorized':True},{**authorized,'jenkins_controller_change_authorized':False}]
+        for key in ['jenkins_controller_change_authorization_id','jenkins_controller_backup_id']:refusals+=[{**authorized,key:''},{**authorized,key:'   '},{**authorized,key:['list']}]
+        drifts=[(home/'casc/jenkins.yaml','bytes'),(home/'casc/jenkins.yaml','mode'),(service/'10-casc.conf','bytes'),(plugin,'bytes'),(home/'casc','mode')]
+        for target,operation in drifts:
             original=target.read_bytes() if target.is_file() else None;mode=target.stat().st_mode&0o777
             if operation=='bytes':target.chmod(mode|0o200);target.write_bytes(original+b'# changed bytes\n');target.chmod(mode)
             else:target.chmod(0o777)
-            result=self.play(convergence,variables)
-            with self.subTest(target=str(target),operation=operation):
-                self.assertNotEqual(result.returncode,0,result.stdout)
-                self.assertIn('Planned Jenkins controller changes require explicit authorization',result.stdout+result.stderr)
+            drifted=(target.read_bytes() if target.is_file() else None,target.stat().st_mode&0o777)
+            for refusal in refusals:
+                result=self.converge(role,{**variables,**refusal})
+                with self.subTest(target=str(target),operation=operation,refusal=refusal):
+                    self.assertNotEqual(result.returncode,0,result.stdout)
+                    self.assertIn('requires an AD-9 change authorization',result.stdout+result.stderr)
+                    self.assertIn('the id of a verified backup taken for this change',' '.join((result.stdout+result.stderr).split()))
+                    self.assertEqual((target.read_bytes() if target.is_file() else None,target.stat().st_mode&0o777),drifted)
             if original is not None:target.chmod(mode|0o200);target.write_bytes(original)
             target.chmod(mode)
-
+        # All three present: the write path runs and rewrites the drifted CasC file.
+        casc=home/'casc/jenkins.yaml';expected=casc.read_bytes();casc.write_bytes(expected+b'# changed bytes\n')
+        result=self.converge(role,{**variables,**authorized});self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(casc.read_bytes(),expected)
 
 class SecurityUpgradeTests(unittest.TestCase):
     """jenkins.security_upgrade: BOM contract, and the real task file's gates run offline."""

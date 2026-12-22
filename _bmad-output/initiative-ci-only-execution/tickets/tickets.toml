@@ -45,3 +45,15 @@ after = []
 hitl = false
 risk = "medium"
 refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "控制器侧去掉 admission、watchdog 和签名恢复门禁"
+description = "删除从未部署的 jenkins-plan-gateway、jenkins-watchdog role 及只为它们存在的脚本和测试；jenkins role 改控制器配置时改为要求 AD-9 授权和备份记录，不再要求 watchdog 和签名恢复证据。只改仓库。"
+verify = "repo-validation 和 Jenkins 契约测试通过；合并前从 Mac 对 CT107 跑 deploy-jenkins.yml --check --diff 不报错。"
+covers = ["R1", "R2"]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
