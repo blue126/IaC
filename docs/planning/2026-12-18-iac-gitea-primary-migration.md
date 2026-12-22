@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart LR
-    Dev[开发者 / agent] -->|tea: 分支 + PR| Gitea[Gitea LXC 119:3000<br/>主仓库、PR、分支保护]
+    Dev[开发者 / agent] -->|gt: 分支 + PR| Gitea[Gitea LXC 119:3000<br/>主仓库、PR、分支保护]
     Gitea -->|PR webhook| MB[Jenkins Multibranch<br/>Gitea 插件]
     MB -->|PR head，不带部署凭据| Val[CT110 iac-validate<br/>无部署凭据]
     Val -->|commit status 由 controller 回写| Gitea
@@ -144,13 +144,14 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - 不让 Jenkins 推 `gh-pages`：那需要在 Jenkins 上放 GitHub 写凭据，徒增一个外部凭据。
 - 其余 workflow 在切换后的第一个 Gitea PR 中删除。否则它们会被镜像过去，`push`、`schedule` 触发的那些会在 GitHub 上继续运行。
 
-### D8 — agent 工作流：`tea` 取代 `gh`
+### D8 — agent 工作流：`gt`（gitea-cli）取代 `gh`
 
 - `origin` 指向 Gitea（SSH `ssh://git@192.168.1.119:2222/homelab/IaC.git`），`github` remote 只读，仅用于核对。
-- PR 操作用 `tea`（`tea pr create`、`tea pr ls`、`tea pr checkout`、`tea pr merge`）；读取 CI 状态用 `tea` 或 Gitea API `GET /repos/{owner}/{repo}/commits/{sha}/status`。
+- PR 操作用 Gitea 官方 CLI `gitea-cli`，命令是 `gt`（`gt pr create`、`gt pr list`、`gt pr checkout`、`gt pr merge`）；读取 CI 状态用 `gt pr checks` 或 Gitea API `GET /repos/{owner}/{repo}/commits/{sha}/status`（也可用 `gt api`）。写操作可先加 `--dry-run` 预演。
+- 原定的 `tea` 上游已归档，Homebrew 已将其废弃（2027-12-12 停用），由 `gitea-cli` 取代；`gt` 要求 Gitea 28 以上。
 - Gitea 的“所有检查成功后自动合并”取代 GitHub auto-merge，适用范围不变（只用于文档、`_bmad-output/`、测试类 PR）。
 - `scripts/sync-deferred-work.py` 改为用 Gitea issue API；`.github/deferred-sync-map.json` 迁到 `ci/deferred-sync-map.json`。切换时 issue 连同编号一起导入 Gitea（Q8），现有 25 条映射只需把 `repository` 改为 Gitea 仓库；若 P1 演练发现编号没有保留，映射作废，由脚本在 Gitea 上重开。
-- 安装 `tea` 是安装软件，要用户单独同意。
+- 安装 `gitea-cli` 是安装软件，要用户单独同意（2026-12-22 已获同意，Mac 上经 Homebrew 安装 2.3.0）。
 
 ### D9 — oink 文档整理迁到 Jenkins（Q12）
 
@@ -187,7 +188,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | CODEOWNERS | Gitea 支持 `.gitea/CODEOWNERS` / `CODEOWNERS` 自动请求审查；单人仓库实际作用很小 | 无 |
 | GitHub issue（延期工作同步） | Gitea issue（D8），随 Q8 一并导入 | 无 |
 | 历史 issue、PR、评论、审查记录 | 切换时用 Gitea 迁移功能全部导入（Q8），编号保留；GitHub 镜像上另有一份只读记录 | 导入的 PR 只是记录、不能合并；评论标为“原作者为某某” |
-| Claude Code 桌面版的 PR 工具（`ccd_pr`：绑定 PR、CI 监控、Auto-fix）、`/ship`、`/steward` | `tea` + Gitea API；`/steward` 在非 GitHub 主机上只能看推送的分支 | G7 |
+| Claude Code 桌面版的 PR 工具（`ccd_pr`：绑定 PR、CI 监控、Auto-fix）、`/ship`、`/steward` | `gt` + Gitea API；`/steward` 在非 GitHub 主机上只能看推送的分支 | G7 |
 | claude.ai 云端会话、Multica 的 GitHub repo 资源 | 只能读 GitHub 镜像，不能推送到内网 Gitea | G8 |
 
 **遗留缺口**：
@@ -199,7 +200,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - **G4 PR 评论**：评论要在 agent 上放一个能写 issue 评论的 Gitea token，违背 D1。暂时只在 Jenkins 构建摘要里提供结论，status 链接过去；Jenkins 只在内网可见。
 - **G5 `@claude`**：没有对应功能。
 - **G6 oink 文档整理流程**：已由 D9 迁到 Jenkins，不再是缺口。
-- **G7 桌面 PR 工具**：Claude Code 桌面版的 PR 绑定、CI 监控和 Auto-fix 只支持 GitHub。迁移后 agent 用 `tea` 和 Gitea API 自己查看状态。
+- **G7 桌面 PR 工具**：Claude Code 桌面版的 PR 绑定、CI 监控和 Auto-fix 只支持 GitHub。迁移后 agent 用 `gt` 和 Gitea API 自己查看状态。
 - **G8 外部访问**：Gitea 只在局域网（netbox 和 jenkins 暂不加入 tailnet）。云端会话和外网的 agent 无法向主仓库推送。
 
 ## 5. 要改的规则、文档和测试
@@ -214,7 +215,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | Version Control | “`origin/main` is authoritative” | `origin` 是 Gitea，`origin/main` 是权威；`github` remote 是只读镜像，不得推送 |
 | External-write boundaries | “Changes to GitHub defaults, Rulesets, …, Actions secrets, Environments …” | 加上 Gitea 分支保护、webhook、push mirror、机器人账号和 token；GitHub 部分保留（镜像规则集、部署密钥、Pages） |
 | Deferred-work 同步 | 同步成 GitHub issue | 同步成 Gitea issue |
-| 新增一条 | — | PR 操作用 `tea`，不用 `gh`；`gh` 只用于读取镜像 |
+| 新增一条 | — | PR 操作用 `gt`（gitea-cli），不用 `gh`；`gh` 只用于读取镜像 |
 
 ### `docs/architecture/ci-only-execution-architecture.md`
 
@@ -324,7 +325,8 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
    2026-12-21 核查完毕，记录见 [`2026-12-21-gitea-migration-p0-advisories.md`](./2026-12-21-gitea-migration-p0-advisories.md)：Gitea 28.5.0 只剩一条无修复版本的中危公告，影响很小；Jenkins 核心 2.568.3 和 CT107 上 10 个插件有已修复的公告，需要单独的 controller 安全升级，建议在 P1 前完成。四个新插件已 pin。
 3. 从 Mac 用 `deploy-jenkins-agent.yml`（`control-plane`）给 CT110 加 `iac-validate`。出站规则先证明：重启后仍加载；`iac-validate` 一个放行（119:3000）、一个拒绝（PVE 8006）；`iac-deploy`、`iac-apps` 的规则与改动前相同。
    已部署并验证（2026-12-21）：重启 CT110 后规则开机加载，`--tags verify` 的出站探测全部符合预期，`iac-deploy`、`iac-apps` 的规则不变（D1 生命周期第 1 步）。连上 controller 是 D1 生命周期第 2 步。
-4. 在 Mac 上安装 `tea`（需用户同意）。
+4. 在 Mac 上安装 `gitea-cli`（命令 `gt`，需用户同意）。
+   2026-12-22 已用 Homebrew 安装 2.3.0；原定的 `tea` 已被上游归档，改用其官方替代品（D8）。`gt auth login` 留到 Gitea 上建好 IaC 仓库后再做。
 
 ### PR-A（在 GitHub 上合并，此时 GitHub 仍是权威）
 
