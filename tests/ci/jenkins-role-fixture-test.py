@@ -196,6 +196,7 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
                 if 'get_url' in task:task.pop('get_url');task.pop('notify',None);task['debug']={'msg':'synthetic plugin already present'}
             (role/'tasks'/name).write_text(yaml.safe_dump(tasks))
         (home/'casc').mkdir(parents=True,mode=0o750);(home/'plugins').mkdir();service.mkdir(mode=0o755)
+        (home/'credentials.xml').write_text('<id>github-webhook-secret</id>\n')
         plugin=home/'plugins/fixture.jpi';plugin.write_bytes(b'synthetic plugin')
         bom={'jenkins':{'core':{'package_version':'2.568.3'},'controller_executors_bootstrap':2,'managed_plugins':[{'id':'fixture','version':'1','sha256':hashlib.sha256(plugin.read_bytes()).hexdigest()}]}}
         ci=role.parents[2]/'ci';ci.mkdir();(ci/'toolchain-bom.yml').write_text(yaml.safe_dump(bom))
@@ -247,6 +248,11 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
             target.chmod(mode)
         # All three present: the write path runs and rewrites the drifted CasC file.
         casc=home/'casc/jenkins.yaml';expected=casc.read_bytes();casc.write_bytes(expected+b'# changed bytes\n')
+        # Without the webhook credential GitHub deliveries would all be rejected, so nothing is written.
+        credentials=home/'credentials.xml';present=credentials.read_text();credentials.write_text('<id>other</id>\n')
+        result=self.converge(role,{**variables,**authorized});self.assertNotEqual(result.returncode,0,result.stdout)
+        self.assertIn('Create the global secret text credential github-webhook-secret',' '.join((result.stdout+result.stderr).split()))
+        self.assertEqual(casc.read_bytes(),expected+b'# changed bytes\n');credentials.write_text(present)
         result=self.converge(role,{**variables,**authorized});self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(casc.read_bytes(),expected)
 
@@ -263,6 +269,8 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         template=(ROOT/'ansible/roles/jenkins/templates/jenkins.yaml.j2').read_text()
         self.assertIn('webSocket: true',template);self.assertIn('- name: "iac-global"',template)
         self.assertNotIn('credentials:',template)
+        # AD-13: without hookSecretConfigs the GitHub plugin accepts every delivery.
+        self.assertRegex(template,r'hookSecretConfigs:\n\s+- credentialsId: "github-webhook-secret"\n\s+signatureAlgorithm: "SHA256"\n')
         # JCasC rejects DumbSlave 'description' and Jenkins then fails to start.
         self.assertIn('nodeDescription:',template);self.assertNotRegex(template,r'(?m)^\s+description:')
         bom=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins']['managed_plugins']

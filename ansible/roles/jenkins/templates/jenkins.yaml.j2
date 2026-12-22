@@ -24,3 +24,10 @@ unclassified:
   lockableResourcesManager:
     declaredResources:
       - name: "iac-global"
+  # AD-13: reject GitHub deliveries without a valid HMAC-SHA256 signature. The
+  # credential is a global secret text created by hand (JCasC carries no
+  # credentials); while it is missing, the plugin rejects every delivery.
+  gitHubPluginConfig:
+    hookSecretConfigs:
+      - credentialsId: "github-webhook-secret"
+        signatureAlgorithm: "SHA256"

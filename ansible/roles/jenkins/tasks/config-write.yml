@@ -56,6 +56,25 @@
       Installed Jenkins core does not match the BOM; upgrade and restore testing
       must be handled as a separate controller lifecycle change.
 
+# jenkins.yaml.j2 refers to this credential, and the GitHub plugin rejects every
+# delivery, valid ones included, while it is missing. It is created by hand
+# from vault_jenkins_github_webhook_secret, because JCasC carries no credentials.
+- name: Look for the GitHub webhook credential
+  check_mode: false
+  ansible.builtin.command:
+    argv: [grep, -cF, '<id>github-webhook-secret</id>', "{{ jenkins_home }}/credentials.xml"]
+  register: jenkins_webhook_credential
+  changed_when: false
+  failed_when: false
+
+- name: Require the GitHub webhook credential before writing
+  ansible.builtin.assert:
+    that:
+      - jenkins_webhook_credential.rc == 0
+    fail_msg: >-
+      Create the global secret text credential github-webhook-secret in Jenkins
+      first (value: vault_jenkins_github_webhook_secret).
+
 - name: Install BOM-pinned Jenkins plugins
   # Exact files from the update center, checked against the BOM. The Jenkins
   # API route (community.general.jenkins_plugin) needs credentials the
