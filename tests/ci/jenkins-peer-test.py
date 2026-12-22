@@ -163,6 +163,23 @@ class ControllerAndPreflightTests(unittest.TestCase):
             self.assertEqual([call.args[1]['mode'] for call in transport.call_args_list],['status'])
             self.assertTrue((Path(directory)/'maintenance-diagnostic.json').exists())
 
+    def test_kit_manifest_skips_only_rotated_npm_logs(self):
+        def owned(path):
+            path.lstat();return path
+        with tempfile.TemporaryDirectory() as directory, patch.object(toolchain,'private_file',side_effect=owned):
+            kit=Path(directory);(kit/'npm-cache/_cacache').mkdir(parents=True);(kit/'npm-cache/_logs').mkdir()
+            (kit/'node.tar.xz').write_bytes(b'node');(kit/'npm-cache/_cacache/index').write_bytes(b'cache')
+            files={'node.tar.xz':control.sha_file(kit/'node.tar.xz'),'npm-cache/_cacache/index':control.sha_file(kit/'npm-cache/_cacache/index'),
+                   'npm-cache/_logs/2026-12-19T07_45_40_935Z-debug-0.log':'0'*64}
+            toolchain.verify_kit(kit,{'files':files})
+            for name in ['node.tar.xz','npm-cache/_cacache/index']:
+                with self.subTest(name=name),self.assertRaises(control.Refused):
+                    toolchain.verify_kit(kit,{'files':{**files,name:'0'*64}})
+            for name in ['npm-cache/_logs/nested/x.log','npm-cache/_logs/payload.sh','../npm-cache/_logs/x.log']:
+                with self.subTest(name=name),self.assertRaises((control.Refused,FileNotFoundError)):
+                    toolchain.verify_kit(kit,{'files':{**files,name:'0'*64}})
+        self.assertIn("'--logs-dir', logs",(ROOT/'scripts/jenkins/toolchain.py').read_text())
+
     def test_complete_toolchain_hashes(self):
         lock=json.loads((ROOT/'ci/agent-toolchain.lock.json').read_text())
         toolchain.validate_lock(lock)

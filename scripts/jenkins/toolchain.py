@@ -84,6 +84,23 @@ def unpack_provider(source,target,name,version):
         (target/binaries[0]).chmod(0o555)
 
 
+# npm debug logs that kits built before the builder dropped them still list;
+# npm rotates them away, and they are never executed.
+NPM_LOG_PREFIX = ('npm-cache', '_logs')
+
+
+def verify_kit(kit, manifest):
+    # Every staged file is checked before executing any installer.
+    for name, expected in manifest['files'].items():
+        candidate = Path(name)
+        if candidate.is_absolute() or '..' in candidate.parts:
+            raise Refused('offline kit checksum mismatch')
+        if candidate.parts[:2] == NPM_LOG_PREFIX and len(candidate.parts) == 3 and candidate.suffix == '.log':
+            continue
+        if sha_file(private_file(kit/candidate)) != expected:
+            raise Refused('offline kit checksum mismatch')
+
+
 def install(lock_path, kit, bom_path):
     if os.geteuid() != 0:
         raise Refused('root and explicit Ansible installation authorization required')
@@ -91,12 +108,7 @@ def install(lock_path, kit, bom_path):
     validate_lock(lock)
     kit = Path(kit)
     private_file(kit/'manifest.json')
-    manifest = json.loads((kit/'manifest.json').read_text())
-    # Every staged file is checked before executing any installer.
-    for name, expected in manifest['files'].items():
-        candidate = Path(name)
-        if candidate.is_absolute() or '..' in candidate.parts or sha_file(private_file(kit/candidate)) != expected:
-            raise Refused('offline kit checksum mismatch')
+    verify_kit(kit, json.loads((kit/'manifest.json').read_text()))
     for artifact in lock['archives']:
         if sha_file(kit/artifact['filename']) != artifact['sha256']:
             raise Refused('BOM archive mismatch')
@@ -156,7 +168,9 @@ def install(lock_path, kit, bom_path):
     npm.mkdir(exist_ok=True)
     (npm/'package-lock.json').write_text(json.dumps(lock['npm_lock']))
     (npm/'package.json').write_text(json.dumps({'name':lock['npm_lock']['name'], 'version':'1.0.0', 'private':True, 'dependencies':{'@google/clasp':'2.4.2'}}))
-    subprocess.run([str(PREFIX/'bin/npm'), 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(kit/'npm-cache'), '--prefix', str(npm)], check=True, env={'PATH':str(PREFIX/'bin')+':/usr/bin:/bin','HOME':str(PREFIX)})
+    # npm writes its debug logs outside the kit so the kit stays as built.
+    with tempfile.TemporaryDirectory(prefix='npm-logs-') as logs:
+        subprocess.run([str(PREFIX/'bin/npm'), 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(kit/'npm-cache'), '--logs-dir', logs, '--prefix', str(npm)], check=True, env={'PATH':str(PREFIX/'bin')+':/usr/bin:/bin','HOME':str(PREFIX)})
     (PREFIX/'bin/clasp').unlink(missing_ok=True)
     (PREFIX/'bin/clasp').symlink_to(npm/'node_modules/.bin/clasp')
     mirror=PREFIX/'providers'
