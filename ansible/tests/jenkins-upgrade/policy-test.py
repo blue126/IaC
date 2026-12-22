@@ -129,8 +129,11 @@ for item in lock:
 require([item["version"] for item in jenkins["core"]["upgrade_path"]]
         == ["2.541.3", "2.555.3", "2.568.3"],
         "Core phases are not the approved ordered path")
-require(jenkins["core"]["version"] == "2.568.3"
-        and jenkins["core"]["package_version"] == "2.568.3",
+# The LTS path ends at 2.568.3; the current Core is reached from there by the
+# separate security upgrade (jenkins.security_upgrade).
+require(jenkins["security_upgrade"]["source_core"]["package_version"] == "2.568.3"
+        and jenkins["core"]["package_version"]
+        == jenkins["security_upgrade"]["target_core"]["package_version"],
         "canonical Core does not describe the final state")
 expected_core_sha256 = {
     "2.541.3": "38836b389b3a953e16ba2d2df07802c8a351be8b97129d54bc4086ade64b2c42",

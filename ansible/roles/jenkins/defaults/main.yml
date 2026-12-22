@@ -66,6 +66,17 @@ jenkins_upgrade_expected_source_plugins:
   script-security: "1385.v7d2d9ec4d909"
   workflow-cps: "4255.vd9c37f80fd8a_"
 
+# Controller security upgrade (ci/toolchain-bom.yml jenkins.security_upgrade,
+# ansible/playbooks/upgrade-jenkins-security.yml). Inert until the operator
+# supplies the authorization and the verified JENKINS_HOME archive taken with
+# Jenkins stopped (AD-11); the archive path and SHA-256 are checked on the
+# controller before anything changes.
+jenkins_security_upgrade_authorized: false
+jenkins_security_upgrade_authorization_id: ""
+jenkins_security_upgrade_backup_path: ""
+jenkins_security_upgrade_backup_sha256: ""
+jenkins_security_upgrade_dir: /var/lib/jenkins-security-upgrade
+
 # Terraform package to install, pinned by the CI toolchain BOM so the
 # controller and the peer agent run the same version.
 jenkins_terraform_package_version: "{{ (lookup('ansible.builtin.file', role_path ~ '/../../../ci/toolchain-bom.yml') | from_yaml).terraform.package_version }}"

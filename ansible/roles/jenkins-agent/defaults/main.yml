@@ -22,7 +22,8 @@ jenkins_agent_instances:
     secret: "{{ jenkins_agent_validate_secret }}"
 # iac-validate gets its account, directories and egress rules now, but its
 # agent service is configured and started only once the controller defines
-# its node and Vault holds its connection secret.
+# its node and Vault holds its connection secret; CT110 turns it on in
+# host_vars, so an inventory without that stays unconnected.
 jenkins_agent_validate_connect: false
 jenkins_agent_connected_instances: >-
   {{ jenkins_agent_instances if jenkins_agent_validate_connect | bool
