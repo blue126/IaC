@@ -93,15 +93,17 @@ jobs:
           printf 'conclusion=%s\n' "${CLAUDE_CONCLUSION}" >> "${GITHUB_OUTPUT}"
           printf 'verdict=%s\n' "${compact_verdict}" >> "${GITHUB_OUTPUT}"
 
-  review-policy-gate:
+  review-verdict:
     if: ${{ always() && github.event.pull_request.draft == false }}
     needs: claude-review
-    name: review-policy-gate
+    name: review-verdict
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      status: ${{ steps.evaluate-verdict.outputs.status }}
     steps:
       - name: Validate structured verdict
         env:
@@ -192,6 +194,16 @@ jobs:
                   ]
                 + ["</ul>"]
               end
+            + if .status == "human_required" then
+                [
+                  "",
+                  "### Human override",
+                  "",
+                  "This HEAD needs a human decision. To let it merge, approve the pending `review-override` deployment in this workflow run on GitHub (Review deployments → Approve). A new commit needs a new approval."
+                ]
+              else
+                []
+              end
             | join("\n")
           ' "${verdict_file}")"
 
@@ -205,38 +217,110 @@ jobs:
           )"
           if [[ -n "${comment_id}" ]]; then
             gh api --method PATCH "repos/${REPOSITORY}/issues/comments/${comment_id}" \
-              --field body="${comment_body}" >/dev/null
+              --raw-field body="${comment_body}" >/dev/null
           else
             gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" \
-              --field body="${comment_body}" >/dev/null
+              --raw-field body="${comment_body}" >/dev/null
           fi
 
       - name: Evaluate structured verdict
+        id: evaluate-verdict
         env:
           STRUCTURED_OUTPUT: ${{ needs.claude-review.outputs.verdict }}
         run: |
           status="$(jq -er '.status' <<< "${STRUCTURED_OUTPUT}")"
           case "${status}" in
-            pass) exit 0 ;;
+            pass | human_required)
+              # human_required continues to the human-override job.
+              printf 'status=%s\n' "${status}" >> "${GITHUB_OUTPUT}"
+              ;;
             needs_fix) exit 10 ;;
-            human_required) exit 11 ;;
             *)
               echo "Validated verdict has an unknown status: ${status}" >&2
               exit 1
               ;;
           esac
 
-      - name: Record shadow status
+  human-override:
+    # Runs only for human_required. The review-override environment requires
+    # a human reviewer to approve this run on github.com before the job starts.
+    needs: review-verdict
+    if: ${{ needs.review-verdict.outputs.status == 'human_required' }}
+    name: human-override
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: review-override
+    permissions:
+      actions: read
+    steps:
+      - name: Confirm human approval of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Fail closed if the environment lost its required reviewers and the
+          # job started without anyone approving it.
+          approvers="$(
+            gh api "repos/${REPOSITORY}/actions/runs/${RUN_ID}/approvals" \
+              --jq '.[]
+                | select(.state == "approved")
+                | select(any(.environments[]; .name == "review-override"))
+                | .user.login'
+          )"
+          [[ -n "${approvers}" ]] || {
+            echo "No approval of the review-override environment was recorded for this run" >&2
+            exit 1
+          }
+          printf 'Approved by: %s\n' "${approvers//$'\n'/, }"
+
+  review-policy-gate:
+    if: ${{ always() && github.event.pull_request.draft == false }}
+    needs: [review-verdict, human-override]
+    name: review-policy-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Apply review policy
+        env:
+          OVERRIDE_RESULT: ${{ needs.human-override.result }}
+          VERDICT_RESULT: ${{ needs.review-verdict.result }}
+          VERDICT_STATUS: ${{ needs.review-verdict.outputs.status }}
+        run: |
+          [[ "${VERDICT_RESULT}" == "success" ]] || {
+            echo "Review verdict did not pass: ${VERDICT_RESULT}" >&2
+            exit 1
+          }
+          case "${VERDICT_STATUS}" in
+            pass) exit 0 ;;
+            human_required)
+              [[ "${OVERRIDE_RESULT}" == "success" ]] || {
+                echo "human_required needs an approved review-override deployment: ${OVERRIDE_RESULT}" >&2
+                exit 11
+              }
+              ;;
+            *)
+              echo "Review verdict has no usable status: ${VERDICT_STATUS}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Record gate status
         if: always()
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REVIEW_RESULT: ${{ needs.claude-review.result }}
+          OVERRIDE_RESULT: ${{ needs.human-override.result }}
+          VERDICT_RESULT: ${{ needs.review-verdict.result }}
+          VERDICT_STATUS: ${{ needs.review-verdict.outputs.status }}
         run: |
           {
-            echo "## Review policy gate (shadow)"
+            echo "## Review policy gate"
             echo
             echo "- Head: \`${HEAD_SHA}\`"
-            echo "- Claude review job: \`${REVIEW_RESULT}\`"
+            echo "- Review verdict job: \`${VERDICT_RESULT}\`"
+            echo "- Verdict status: \`${VERDICT_STATUS:-none}\`"
+            echo "- Human override: \`${OVERRIDE_RESULT}\`"
             echo "- Gate job: \`${{ job.status }}\`"
-            echo "- Enforcement: \`shadow\` (not a required check)"
+            echo "- Enforcement: required check of the Protect main ruleset"
           } >> "${GITHUB_STEP_SUMMARY}"

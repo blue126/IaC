@@ -120,15 +120,46 @@ flowchart LR
 
 PR job/check 名固定为 `repo-validation`。同一 PR 出现新 commit 时会取消旧运行，并针对新的 head SHA 重新验证。
 
-### `review-policy-gate` shadow
+### `review-policy-gate`
 
 Phase 2B 将 Phase 2A 的两个自动 AI workflow 收敛为单一 `Claude Review` workflow。`claude-review` 对每个 Ready PR HEAD 只调用一次 SHA-pinned Claude Code Action，并产生顶层字段仅为 `status` 与 `findings` 的有界 structured verdict；`review-policy-gate` job 在本仓库以 `jq` 校验该 JSON，再由确定性 renderer 生成当前 HEAD 的人类可读评论并执行 policy 判定。评论不是 gate 输入，也不会触发第二次模型调用。GitHub event 是 repository、PR number 与 HEAD SHA 的唯一身份来源，模型不回显这些事实。
 
 workflow 监听 `opened`、`synchronize`、`ready_for_review` 与 `reopened`，所有 job 仅在 PR 非 Draft 时运行：直接创建 Ready PR 时在 `opened` 首次审查；Draft PR 在 `ready_for_review` 首次审查；Ready 后的新 commit 通过 `synchronize` 复审。同一 PR 的新事件会取消旧 run。Fork PR 在模型步骤前明确失败，不获得模型凭据。
 
-模型只能读取 checkout 和执行受限的本地 Git 命令；Claude Action 显式接收当前 job 的只读 `github.token`，不申请 OIDC、GitHub write tool 或可持久化 checkout 凭据。`review-policy-gate` 不 checkout 或执行 PR head 代码，也不持有 Claude 凭据或 OIDC；它仅为确定性 renderer 获得 `pull-requests: write` 来创建或更新 PR 评论。它先验证上游 job/conclusion，再以仓库自有 `jq` 检查 verdict 的完整 schema、finding 边界、相对路径、唯一 fingerprint 与 status/finding 语义；验证完成后才发布带完整 HEAD marker 的评论并执行 policy 判定。仓库、PR 编号与完整 HEAD SHA 从 GitHub event 取得，不从 verdict 读取或验证。上游失败、空输出、GitHub redaction、畸形 JSON、额外字段、非法路径、重复 fingerprint、语义矛盾、`needs_fix` 与 `human_required` 都 fail closed。
+模型只能读取 checkout 和执行受限的本地 Git 命令；Claude Action 显式接收当前 job 的只读 `github.token`，不申请 OIDC、GitHub write tool 或可持久化 checkout 凭据。verdict 之后分三个 job：
 
-本仓库不 checkout 或执行外部 governance runtime；Claude Code Action 和 checkout 均固定到完整 commit SHA。本地 `jq` validator 与 shell exit branch 保留在 workflow 中，并由 repository contract fixtures 覆盖。该阶段仍是观察模式：`review-policy-gate` 尚未加入 Ruleset required checks，不配置 Fixer、自动合并或 GitHub 设置，也不改变 Jenkins。Dedicated Fixer App 已延后，不作为后续 required checks 或 auto-merge 的前置条件；阻断 finding 当前由人工或交互式 agent 修复，新 HEAD 会自动重新进入完整流程。
+| Job | 作用 | 权限 |
+|-----|------|------|
+| `review-verdict` | 先验证上游 job/conclusion，再以仓库自有 `jq` 检查 verdict 的完整 schema、finding 边界、相对路径、唯一 fingerprint 与 status/finding 语义；验证完成后发布带完整 HEAD marker 的评论，并判定 status：`pass`、`human_required` 输出 status 后成功，`needs_fix` 失败 | `contents: read`、`pull-requests: write`（仅供 renderer 写评论） |
+| `human-override` | 仅在 status 为 `human_required` 时运行，绑定 Environment `review-override`；该 Environment 要求人工审批，job 在有人批准前停在等待状态。启动后再查本次 run 的审批记录，确认存在对 `review-override` 的 `approved`，否则失败 | `actions: read` |
+| `review-policy-gate` | Ruleset 的必需检查。只看前两个 job 的结果：`pass` 通过；`human_required` 仅当 `human-override` 成功时通过；其余情况（`needs_fix`、上游失败、缺 status、override 被拒绝/跳过/取消）一律失败 | 无 |
+
+这几个 job 都不 checkout 或执行 PR head 代码，也不持有 Claude 凭据或 OIDC。仓库、PR 编号与完整 HEAD SHA 从 GitHub event 取得，不从 verdict 读取或验证。上游失败、空输出、GitHub redaction、畸形 JSON、额外字段、非法路径、重复 fingerprint、语义矛盾与 `needs_fix` 都 fail closed；`human_required` 在人工批准前保持阻断。
+
+本仓库不 checkout 或执行外部 governance runtime；Claude Code Action 和 checkout 均固定到完整 commit SHA。本地 `jq` validator、policy 判定与审批确认都保留在 workflow 中，并由 `tests/ci/review-policy-gate-test.sh` 的 contract fixtures 覆盖。Ruleset `Protect main` 把 `review-policy-gate` 与 `repo-validation` 列为严格必需检查，没有 bypass actor。不配置 Fixer 或自动合并，也不改变 Jenkins。Dedicated Fixer App 已延后；阻断 finding 当前由人工或交互式 agent 修复，新 HEAD 会自动重新进入完整流程。
+
+#### `human_required` 的人工放行
+
+模型在无法可靠完成审查时给出 `human_required`，例如 PR 只改了加密的 Vault 文件，CI 中没有 Vault 密码，无法核实内容。这类结论不代表有可修的问题，因此允许人工放行；`needs_fix` 不在此列，必须修复后由新 HEAD 重新审查。
+
+放行方式是 GitHub 网页上的 Environment 部署审批：
+
+1. 审查评论中 Status 为 `human_required`，并附有 “Human override” 说明；PR 上 `review-policy-gate` 显示为等待中。
+2. 维护者打开该 PR 对应的 `Claude Review` workflow run，点击 “Review deployments”，勾选 `review-override`，填写理由后 Approve。点 Reject 则 `review-policy-gate` 失败。
+3. `human-override` 确认审批记录后成功，`review-policy-gate` 随之通过。
+
+审批属于这一次 workflow run，run 只针对事件中的 head SHA，因此放行天然绑定当前 HEAD。推送新 commit 时，`concurrency` 取消旧 run（包括等待审批中的 run），新 HEAD 重新审查；若仍为 `human_required`，需要重新审批。重跑同一 run 的 `human-override` 也会再次进入审批。
+
+Environment `review-override` 的设置（仓库 Settings → Environments，属于仓库设置变更，需单独授权后由维护者在网页上完成）：
+
+- Required reviewers：`blue126`。
+- Prevent self-review：关闭。PR 由 `blue126` 账号推送，开启后无人能批准。
+- Deployment branches and tags：No restriction（PR 的 ref 不是受保护分支）。
+- 不配置 Environment secrets 或 variables。
+
+如果 Environment 被删除，GitHub 会在下次引用时自动重建一个没有审批人的同名 Environment；此时 `human-override` 会立即启动，但查不到审批记录而失败，仍然 fail closed。
+
+已知限制：GitHub 的部署审批也可以用 API 完成（`POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`）。agent 目前使用 `blue126` 的 gh 登录（classic `repo` 范围），技术上能代为审批，所以“必须由人在网页上点击”目前靠约定，不靠权限。要把它变成硬约束，需要把 agent 的 gh 登录换成不含 Deployments 与 Administration 写权限的 fine-grained PAT。另外，`pull_request` 事件运行的是 PR head 上的 workflow，修改本 workflow 的 PR 可以改变门禁本身，这类 PR 应由人逐行审阅。
 
 ### Phase 2A rollout evidence
 
