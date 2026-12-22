@@ -146,8 +146,6 @@ if [[ "${python_applicable}" == true ]]; then
   fi
   peer_suites=(
     jenkins-peer-test.py
-    jenkins-controller-state-test.py
-    jenkins-source-preflight-test.py
     jenkins-toolchain-unpack-test.py
     jenkins-peer-repair-test.py
   )

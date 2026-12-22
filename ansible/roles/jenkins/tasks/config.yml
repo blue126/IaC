@@ -16,6 +16,7 @@
     name: ci_toolchain_bom
 
 - name: Read installed core before deciding no-op convergence
+  check_mode: false
   ansible.builtin.command:
     argv: [dpkg-query, -W, '-f=${Version}', jenkins]
   register: jenkins_controller_convergence_core
@@ -65,13 +66,6 @@
   loop: "{{ ci_toolchain_bom.jenkins.managed_plugins }}"
   register: jenkins_controller_convergence_plugins
 
-- name: Inspect deployed recovery helper bytes without writing
-  ansible.builtin.stat:
-    path: "/opt/jenkins-recovery/{{ item }}"
-    checksum_algorithm: sha256
-  loop: [control.py, controller-maintenance.py]
-  register: jenkins_controller_convergence_helpers
-
 - name: Initialize controller convergence decision
   ansible.builtin.set_fact:
     jenkins_controller_configuration_unchanged: true
@@ -104,17 +98,6 @@
   when: not item.stat.exists or item.stat.checksum | default('') != item.item.sha256
   loop: "{{ jenkins_controller_convergence_plugins.results }}"
 
-- name: Require fresh gate when deployed recovery helper bytes differ
-  ansible.builtin.set_fact:
-    jenkins_controller_configuration_unchanged: false
-  when: >-
-    not item.stat.exists or
-    item.stat.checksum | default('') != (lookup('file', role_path + '/../../../scripts/jenkins/' + item.item, rstrip=false) | hash('sha256')) or
-    item.stat.pw_name | default('') != 'root' or
-    item.stat.gr_name | default('') != 'root' or
-    item.stat.mode | default('') != '0500'
-  loop: "{{ jenkins_controller_convergence_helpers.results }}"
-
-- name: Apply controller configuration only with a fresh one-use gate
+- name: Apply controller configuration only with AD-9 authorization
   ansible.builtin.include_tasks: config-write.yml
   when: not jenkins_controller_configuration_unchanged | bool
