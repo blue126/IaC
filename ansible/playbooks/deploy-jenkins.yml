@@ -157,6 +157,7 @@
     # the probes above cannot tell apart. The secret goes over stdin.
     - name: Verify that Jenkins accepts a correctly signed GitHub delivery
       check_mode: false
+      no_log: true
       ansible.builtin.command:
         argv:
           - python3
