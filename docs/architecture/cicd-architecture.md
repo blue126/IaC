@@ -629,7 +629,7 @@ ansible/inventory/
 2. GitHub 发送 `push` 事件到 `https://jenkins.willfan.me/github-webhook/`
 3. 请求到达 Cloudflare Edge，经由加密隧道转发到 Jenkins 本地 `cloudflared` 守护进程
 4. `cloudflared` 将请求转发给 Jenkins `localhost:8080`
-5. Jenkins 按 job 配置匹配仓库和分支，然后触发 Pipeline。目前 GitHub webhook 没有设置 secret，Jenkins 不校验请求签名；目标规则见 [CI-only 架构](./ci-only-execution-architecture.md) 的 AD-13
+5. Jenkins 按 job 配置匹配仓库和分支，然后触发 Pipeline。GitHub webhook 带 secret，Jenkins 用全局凭据 `github-webhook-secret` 校验 HMAC-SHA256 签名，未签名或签名错误的请求返回 400；规则见 [CI-only 架构](./ci-only-execution-architecture.md) 的 AD-13。secret 以 Vault 的 `vault_jenkins_github_webhook_secret` 为准，轮换时同时改 GitHub webhook 和 Jenkins 凭据
 
 ### 触发条件
 

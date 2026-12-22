@@ -263,6 +263,8 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         template=(ROOT/'ansible/roles/jenkins/templates/jenkins.yaml.j2').read_text()
         self.assertIn('webSocket: true',template);self.assertIn('- name: "iac-global"',template)
         self.assertNotIn('credentials:',template)
+        # AD-13: without hookSecretConfigs the GitHub plugin accepts every delivery.
+        self.assertRegex(template,r'hookSecretConfigs:\n\s+- credentialsId: "github-webhook-secret"\n\s+signatureAlgorithm: "SHA256"\n')
         # JCasC rejects DumbSlave 'description' and Jenkins then fails to start.
         self.assertIn('nodeDescription:',template);self.assertNotRegex(template,r'(?m)^\s+description:')
         bom=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins']['managed_plugins']
