@@ -88,6 +88,8 @@ python3 tests/ci/jenkins-inventory-scope-test.py --terraform <terraform-1.14.4> 
 
 2026-12-16：`jenkins-inventory-scope-test.py`、`jenkins-runner-boundary-test.py`、`jenkins-proc-root-test.py` 随 CT110 runner 链删除，上面的命令和表格只作历史记录；`jenkins-peer-test.py`、`jenkins-peer-repair-test.py`、`jenkins-role-fixture-test.py` 只删了 runner 链的用例。
 
+2026-12-21：控制器侧的 admission（`jenkins-plan-gateway`）、watchdog（`jenkins-watchdog`）、`controller-maintenance.py`、`validate-materials.py`、`peer-preflight.py` 及 `jenkins-controller-state-test.py`、`jenkins-source-preflight-test.py` 一并删除（story 5）；`jenkins` role 改控制器配置时改为要求 AD-9 授权编号和备份编号。上面的表格只作历史记录。
+
 原始验证日志仍在任务 Sandbox 的 `/tmp/jenkins-peer-final-*.log` 等任务路径中，属于临时证据，可能随 Sandbox 清理消失；本记录保留版本、结果、覆盖与复现入口，不复制完整日志或巨量源码清单。临时二进制/mirror 不存在时，在已有安装授权范围内重新准备材料；不得用真实凭据或生产写入代替夹具。
 
 2026-11-02 七套回归在指定 Sandbox 共通过 103 项（12、27、5、4、4、42、9）；当前完整原生投影 init/validate 通过，仅既有 CT120 弃用警告。

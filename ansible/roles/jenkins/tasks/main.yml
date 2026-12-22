@@ -1,5 +1,5 @@
 ---
-# Existing controllers are changed only through config.yml's signed lifecycle gate.
+# Existing controllers are changed only through config.yml's AD-9 authorization gate.
 - name: Inspect the legacy controller bootstrap target
   ansible.builtin.stat:
     path: "{{ jenkins_home }}/config.xml"
