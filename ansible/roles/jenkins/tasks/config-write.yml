@@ -57,17 +57,21 @@
       must be handled as a separate controller lifecycle change.
 
 - name: Install BOM-pinned Jenkins plugins
-  community.general.jenkins_plugin:
-    name: "{{ item.id }}"
-    version: "{{ item.version }}"
-    state: present
-    with_dependencies: true
-    jenkins_home: "{{ jenkins_home }}"
+  # Exact files from the update center, checked against the BOM. The Jenkins
+  # API route (community.general.jenkins_plugin) needs credentials the
+  # controller does not grant anonymously, and its dependency resolution is
+  # not pinned. get_url skips a file whose checksum already matches.
+  ansible.builtin.get_url:
+    url: "https://updates.jenkins.io/download/plugins/{{ item.id }}/{{ item.version }}/{{ item.id }}.hpi"
+    dest: "{{ jenkins_home }}/plugins/{{ item.id }}.jpi"
+    checksum: "sha256:{{ item.sha256 }}"
     owner: jenkins
     group: jenkins
+    mode: "0644"
   loop: "{{ ci_toolchain_bom.jenkins.managed_plugins }}"
   loop_control:
     label: "{{ item.id }}:{{ item.version }}"
+  register: jenkins_managed_plugin_downloads
   notify: Restart Jenkins
 
 - name: Read managed Jenkins plugin checksums
@@ -88,6 +92,12 @@
   loop: "{{ jenkins_managed_plugin_files.results }}"
   loop_control:
     label: "{{ item.item.id }}"
+  # A dry run downloads nothing, so only the files it would replace are
+  # exempt; any other drift still fails the dry run.
+  when: >-
+    not (ansible_check_mode and item.item.id in
+    (jenkins_managed_plugin_downloads.results | selectattr('changed') |
+    map(attribute='item.id') | list))
 
 - name: Create Jenkins JCasC configuration directory
   ansible.builtin.file:

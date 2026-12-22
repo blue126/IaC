@@ -193,7 +193,7 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
                 for module in ['file','template']:
                     if module in task:task[module].update({key:{'owner':user,'group':group}[key] for key in ['owner','group'] if key in task[module]})
                 if 'command' in task and task['command'].get('argv',[None])[0]=='dpkg-query':task['command']['argv']=['/bin/echo','2.568.3']
-                if 'community.general.jenkins_plugin' in task:task.pop('community.general.jenkins_plugin');task.pop('notify',None);task['debug']={'msg':'synthetic plugin already present'}
+                if 'get_url' in task:task.pop('get_url');task.pop('notify',None);task['debug']={'msg':'synthetic plugin already present'}
             (role/'tasks'/name).write_text(yaml.safe_dump(tasks))
         (home/'casc').mkdir(parents=True,mode=0o750);(home/'plugins').mkdir();service.mkdir(mode=0o755)
         plugin=home/'plugins/fixture.jpi';plugin.write_bytes(b'synthetic plugin')
@@ -249,6 +249,20 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         casc=home/'casc/jenkins.yaml';expected=casc.read_bytes();casc.write_bytes(expected+b'# changed bytes\n')
         result=self.converge(role,{**variables,**authorized});self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(casc.read_bytes(),expected)
+
+    def test_managed_plugins_install_from_pinned_checked_files(self):
+        tasks=yaml.safe_load((ROOT/'ansible/roles/jenkins/tasks/config-write.yml').read_text())
+        install=next(task for task in tasks if task['name']=='Install BOM-pinned Jenkins plugins')
+        self.assertNotIn('community.general.jenkins_plugin',install)
+        self.assertEqual(install['ansible.builtin.get_url'],{
+            'url':'https://updates.jenkins.io/download/plugins/{{ item.id }}/{{ item.version }}/{{ item.id }}.hpi',
+            'dest':'{{ jenkins_home }}/plugins/{{ item.id }}.jpi','checksum':'sha256:{{ item.sha256 }}',
+            'owner':'jenkins','group':'jenkins','mode':'0644'})
+        self.assertEqual(install['loop'],'{{ ci_toolchain_bom.jenkins.managed_plugins }}')
+        # The CT110 agents start with -webSocket; a node without it cannot connect.
+        template=(ROOT/'ansible/roles/jenkins/templates/jenkins.yaml.j2').read_text()
+        self.assertIn('webSocket: true',template);self.assertIn('- name: "iac-global"',template)
+        self.assertNotIn('credentials:',template)
 
 class SecurityUpgradeTests(unittest.TestCase):
     """jenkins.security_upgrade: BOM contract, and the real task file's gates run offline."""

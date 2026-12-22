@@ -871,8 +871,9 @@ jenkins:
     # 2117 is affected by SECURITY-4429 (2026-11-25, fixed after 2147). 2158 is
     # the newest release whose dependencies the pins above still satisfy;
     # 2159 and later need core 2.580.1 and newer versions of all of them.
-    # Not installed on CT107: nothing applies managed_plugins until the
-    # jenkins_manage_casc gate is opened.
+    # config-write.yml installs managed_plugins when an AD-9-authorized run
+    # with jenkins_manage_casc (open for CT107 in host_vars/jenkins.yml) finds
+    # them missing or different.
     - id: configuration-as-code
       version: "2158.v19094c26f825"
       required_core: "2.541.1"
