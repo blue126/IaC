@@ -54,8 +54,9 @@ jenkins:
         deb [signed-by=/etc/apt/keyrings/adoptium.asc]
         https://packages.adoptium.net/artifactory/deb bookworm main
   controller_executors_bootstrap: 2
+  # agent.jar served by the 2.580.3 controller (/jnlpJars/agent.jar).
   agent_jar:
-    sha256: "4ae5bbd00b0f79f4453d20fbb6b70dcac4d0a9a4d21d85b18b2c72dd9d117aae"
+    sha256: "d6df8b07c115c192cbf5ded0b31c2f5cdce1ab8fd68f5a5ff68fa1e216bc9c7a"
   plugin_upgrade:
     canonical_lock_sha256: "2b5440ede8e3bc5a75ab57e88ececd5a16c5dddba743600fb31d1565569011b6"
     reconcile_ids:
