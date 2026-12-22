@@ -32,8 +32,7 @@ def main():
     for directory in ['providers','collections','wheels','npm-cache','npm-tarballs']:(destination/directory).mkdir(mode=0o700)
     for artifact in lock['archives']:fetch(artifact['url'],destination/artifact['filename'],artifact['sha256'])
     java=bom['jenkins']['java']['upgrade']
-    core=next(entry for entry in bom['jenkins']['core']['upgrade_path'] if entry['version']==bom['jenkins']['core']['version'])
-    for artifact in [java,*java['package_dependencies'],core]:
+    for artifact in [java,*java['package_dependencies']]:
         url=artifact.get('package_url',artifact.get('url'));expected=artifact.get('package_sha256',artifact.get('sha256'))
         fetch(url,destination/Path(urllib.parse.urlsplit(url).path).name,expected)
     requirements=destination/'requirements.lock'

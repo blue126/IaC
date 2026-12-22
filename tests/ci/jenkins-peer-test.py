@@ -88,6 +88,15 @@ class ToolchainTests(unittest.TestCase):
                     toolchain.verify_kit(kit,{'files':{**files,name:'0'*64}})
         self.assertIn("'--logs-dir', logs",(ROOT/'scripts/jenkins/toolchain.py').read_text())
 
+    def test_agent_toolchain_carries_no_controller_package(self):
+        # The agent never runs the controller; its kit and install must not
+        # follow the controller core version.
+        for name in ['toolchain.py','prepare-toolchain.py']:
+            with self.subTest(name=name):
+                text=(ROOT/'scripts/jenkins'/name).read_text()
+                self.assertNotIn("['core']['upgrade_path']",text)
+                self.assertNotIn("PREFIX/'controller'",text)
+
     def test_complete_toolchain_hashes(self):
         lock=json.loads((ROOT/'ci/agent-toolchain.lock.json').read_text())
         toolchain.validate_lock(lock)

@@ -119,8 +119,6 @@ def install(lock_path, kit, bom_path):
         raise Refused('BOM Ansible differs from dependency lock')
     java = bom['jenkins']['java']['upgrade']
     debs = [java] + java['package_dependencies']
-    core=next(item for item in bom['jenkins']['core']['upgrade_path'] if item['version']==bom['jenkins']['core']['version'])
-    if sha_file(kit/Path(core['url']).name)!=core['sha256']:raise Refused('BOM controller runtime package mismatch')
     for deb in debs:
         filename = Path(deb.get('package_url', deb.get('url', ''))).name
         if sha_file(kit/filename) != deb.get('package_sha256', deb.get('sha256')):
@@ -139,7 +137,6 @@ def install(lock_path, kit, bom_path):
         return False
     PREFIX.mkdir(mode=0o755, exist_ok=True)
     (PREFIX/'bin').mkdir(exist_ok=True)
-    subprocess.run(['dpkg-deb','-x',str(kit/Path(core['url']).name),str(PREFIX/'controller')],check=True)
     subprocess.run(['dpkg', '-i', *[str(kit/Path(d.get('package_url', d.get('url', ''))).name) for d in reversed(debs)]], check=True)
     for artifact in lock['archives']:
         source = kit/artifact['filename']
