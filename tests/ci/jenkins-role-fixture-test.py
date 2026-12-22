@@ -263,6 +263,10 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         template=(ROOT/'ansible/roles/jenkins/templates/jenkins.yaml.j2').read_text()
         self.assertIn('webSocket: true',template);self.assertIn('- name: "iac-global"',template)
         self.assertNotIn('credentials:',template)
+        # JCasC rejects DumbSlave 'description' and Jenkins then fails to start.
+        self.assertIn('nodeDescription:',template);self.assertNotRegex(template,r'(?m)^\s+description:')
+        bom=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins']['managed_plugins']
+        self.assertIn('nimbus-jose-jwt-api',[item['id'] for item in bom],'configuration-as-code 2158 needs nimbus-jose-jwt-api')
 
 class SecurityUpgradeTests(unittest.TestCase):
     """jenkins.security_upgrade: BOM contract, and the real task file's gates run offline."""

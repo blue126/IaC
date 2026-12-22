@@ -868,6 +868,12 @@ jenkins:
       version: "2.5-149.v72471e9c6371"
       required_core: "2.479.3"
       sha256: "80edbeec15b9afbca18d000cf367d9e26456aa83100dcdd09ee0ed6a4b98a9c2"
+    # Required by configuration-as-code 2158 (its Plugin-Dependencies);
+    # missing it, the plugin fails to load. No published advisory.
+    - id: nimbus-jose-jwt-api
+      version: "10.10-12.vd4e6d651b_7f7"
+      required_core: "2.479.3"
+      sha256: "4facac360901d984a1776dbd06731757e629bfa760b6eacde043d76ea4df9d74"
     # 2117 is affected by SECURITY-4429 (2026-11-25, fixed after 2147). 2158 is
     # the newest release whose dependencies the pins above still satisfy;
     # 2159 and later need core 2.580.1 and newer versions of all of them.

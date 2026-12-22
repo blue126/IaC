@@ -4,7 +4,7 @@ jenkins:
 {% for node in jenkins_casc_nodes %}
     - permanent:
         name: "{{ node.name }}"
-        description: "{{ node.description }}"
+        nodeDescription: "{{ node.description }}"
         remoteFS: "{{ node.remote_fs }}"
         numExecutors: {{ node.executors }}
         mode: EXCLUSIVE
