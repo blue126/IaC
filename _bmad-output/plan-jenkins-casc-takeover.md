@@ -36,6 +36,14 @@ context: []
 
 Oneshot: about 60 changed lines in the jenkins role, its host_vars, the deploy playbook's Verify play, the role fixture test and one planning note.
 
+Live rollout 2026-12-22 (AD9-2026-12-22-jcasc-takeover-pr427, backup pbs:backup/ct/107/2026-12-22T10:59:20Z), three runs:
+
+1. configuration-as-code 2158 failed to load: it needs nimbus-jose-jwt-api, which the BOM did not pin. Jenkins stayed up without JCasC. Pinned 10.10-12.vd4e6d651b_7f7 (update-center sha256 matches, no advisory, no dependencies of its own).
+2. With the plugin loaded, JCasC refused `description` on `permanent` (DumbSlave) and Jenkins failed to start (about 1.5 minutes down). The attribute is `nodeDescription`.
+3. Jenkins fully up at 11:06:09 UTC, no SEVERE; nodes unchanged (descriptions, webSocket true, failIfWorkDirIsMissing false); iac-global declared; CASC_STRICT_SECRET_RESOLUTION=true in the process environment; the three CT110 agents reconnected at 11:06:12. A check-mode rerun skips the write path.
+
+Pre-existing, not changed here: github-plugin-configuration.xml has no hook secret (unchanged since 2026-03-03), so unsigned and wrongly signed ping deliveries return 200, not the 400 the architecture requires.
+
 ## Verification
 
 **Commands:**
