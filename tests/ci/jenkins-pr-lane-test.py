@@ -156,6 +156,18 @@ def lane_problems(name, job, text, bom_text):
         body = text[span[0]:span[1]] if span else ""
         need(not re.search(r"\binput\b|\bstage\s*\(", mask(body)), "a binding must not span an input or a nested stage")
 
+    # Reading `scm` once, before the pipeline block, records the revision the
+    # Gitea plugin reports the final status for; it must never be checked out.
+    head = masked[:masked.find("\npipeline {")]
+    recorded = len(re.findall(r"(?m)^def pullRequestScm = scm$", head))
+    need(recorded == (1 if name.startswith("pr/") else 0) == len(re.findall(r"\bscm\b", masked)),
+         "pr/ jobs read scm exactly once, before the pipeline block; other lane jobs never do")
+    need(len(re.findall(r"\bpullRequestScm\b", masked)) == recorded, "the recorded scm must not be used")
+
+    # Only the venv's own path finds PyYAML; the bin/python3 link does not.
+    need(text.count("fetch-pr-tool.py") == text.count("/opt/jenkins-toolchain/python/bin/python3 trusted/scripts/ci/fetch-pr-tool.py") > 0,
+         "fetch-pr-tool.py must run with the toolchain venv's Python")
+
     # Every step and job-type plugin is pinned.
     found += [f"{name}: {problem}" for problem in plugin_problems(name, text, bom_text)]
     return found
@@ -213,6 +225,15 @@ class LanePipelineTests(unittest.TestCase):
     def test_default_or_explicit_checkout_fails(self):
         self.assertTrue(self.refused("pr/claude-review", "skipDefaultCheckout(true)", "skipDefaultCheckout(false)"))
         self.assertTrue(self.refused("pr/repo-validation", "laneSources(repositoryUrl, true)", "checkout scm"))
+
+    def test_missing_or_used_revision_record_fails(self):
+        for name in ["pr/repo-validation", "pr/claude-review", "pr/doc-discovery"]:
+            with self.subTest(name=name):
+                self.assertTrue(self.refused(name, "def pullRequestScm = scm\n", ""))
+        self.assertTrue(self.refused("pr/repo-validation", "laneSources(repositoryUrl, true)", "echo pullRequestScm.toString()"))
+
+    def test_tool_fetch_through_the_bin_link_fails(self):
+        self.assertTrue(self.refused("pr/repo-validation", "/opt/jenkins-toolchain/python/bin/python3 trusted", "python3 trusted"))
 
     def test_deployment_or_scan_credential_fails(self):
         # Built piecewise so secret scanners do not read an ID ending in "password" as a value.

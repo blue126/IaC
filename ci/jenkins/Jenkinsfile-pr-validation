@@ -99,9 +99,11 @@ void laneHeadUnchanged(String repositoryUrl) {
 }
 
 // Download a tool pinned in pr_lane.tools of the trusted BOM into $RUN_ROOT/tools.
+// The toolchain venv is called by its own path: only there does Python find PyYAML,
+// not through the /opt/jenkins-toolchain/bin/python3 link.
 void laneTool(String tool) {
     withEnv(["LANE_TOOL=${tool}"]) {
-        sh 'python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
+        sh '/opt/jenkins-toolchain/python/bin/python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
     }
 }
 
@@ -196,6 +198,11 @@ String laneCleanupProof() {
     '''
 }
 // --- end iac-validate lane helpers ---
+
+// Reading `scm` records the pull-request revision on this build. The Remote
+// Jenkinsfile Provider does not record it, and without it the Gitea plugin
+// leaves the commit status at "pending". Nothing is checked out here.
+def pullRequestScm = scm
 
 pipeline {
     agent { label 'iac-validate' }

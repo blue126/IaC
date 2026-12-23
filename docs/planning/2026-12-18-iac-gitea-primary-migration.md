@@ -347,6 +347,14 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 4. 确认 PR 作业只落在 `iac-validate`、从不落在 `iac-deploy`、`iac-apps`；确认 `iac-validate` 的构建环境里没有任何部署凭据；记录 CT110 的内存峰值和磁盘用量（Q2）。
 5. 确认 status 的 context 名，写进 Gitea 分支保护的配置草稿。
 
+演练记录（2026-12-23）：
+
+- 第 1 步通过。导入约 12 分钟；39 个 issue、395 个 PR 的编号、状态、正文、标签和是否合并都与 GitHub 相同，538 条普通评论和 27 条代码评审评论数量相同，43 个分支和标签的 SHA 相同。差异只有两处，都来自 Gitea 的显示方式：草稿 PR 的标题多了 `WIP:` 前缀，评论数把评审总结也算在内。
+- 第 2 步：文件夹、两个项目和两个凭据已建好。`pr/repo-validation` 对 PR #193 的第一次构建只落在 `iac-validate`，结束后的清理证明通过，但暴露出两个问题：
+  - `fetch-pr-tool.py` 找不到 PyYAML：经 `/opt/jenkins-toolchain/bin/python3` 这个链接启动时，Python 认不出工具链的 venv。改为直接调用 `/opt/jenkins-toolchain/python/bin/python3`。
+  - status 停在 `pending`：Remote Jenkinsfile Provider 1.24 不在构建上记录 PR 的 revision，Gitea 插件因此不回写最终结果。`pr/` 的 pipeline 在开头读一次 `scm`，由 workflow-multibranch 补上记录；不检出，也不把 status token 交给 agent。
+- 第 5 步的 context 名：插件写的是 `pr/repo-validation/pipeline/pr-main`，即“项目全名 + `/pipeline/pr-` + 目标分支”。
+
 ### P2 切换窗口
 
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
