@@ -98,9 +98,11 @@ void laneHeadUnchanged(String repositoryUrl) {
 }
 
 // Download a tool pinned in pr_lane.tools of the trusted BOM into $RUN_ROOT/tools.
+// The toolchain venv is called by its own path: only there does Python find PyYAML,
+// not through the /opt/jenkins-toolchain/bin/python3 link.
 void laneTool(String tool) {
     withEnv(["LANE_TOOL=${tool}"]) {
-        sh 'python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
+        sh '/opt/jenkins-toolchain/python/bin/python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
     }
 }
 

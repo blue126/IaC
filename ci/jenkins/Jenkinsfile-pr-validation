@@ -99,9 +99,11 @@ void laneHeadUnchanged(String repositoryUrl) {
 }
 
 // Download a tool pinned in pr_lane.tools of the trusted BOM into $RUN_ROOT/tools.
+// The toolchain venv is called by its own path: only there does Python find PyYAML,
+// not through the /opt/jenkins-toolchain/bin/python3 link.
 void laneTool(String tool) {
     withEnv(["LANE_TOOL=${tool}"]) {
-        sh 'python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
+        sh '/opt/jenkins-toolchain/python/bin/python3 trusted/scripts/ci/fetch-pr-tool.py trusted/ci/toolchain-bom.yml "$LANE_TOOL" "$RUN_ROOT/tools"'
     }
 }
 
@@ -197,6 +199,11 @@ String laneCleanupProof() {
 }
 // --- end iac-validate lane helpers ---
 
+// Reading `scm` records the pull-request revision on this build. The Remote
+// Jenkinsfile Provider does not record it, and without it the Gitea plugin
+// leaves the commit status at "pending". Nothing is checked out here.
+def pullRequestScm = scm
+
 pipeline {
     agent { label 'iac-validate' }
     options {
@@ -243,7 +250,11 @@ pipeline {
                                 "$RUN_ROOT/venv/bin/pip" install --disable-pip-version-check -q -r src/requirements.txt
                             '''
                         }
-                        withEnv(["PATH=${env.RUN_ROOT}/venv/bin:${env.RUN_ROOT}/tools/bin:/opt/jenkins-toolchain/bin:/usr/bin:/bin"]) {
+                        withEnv([
+                            "PATH=${env.RUN_ROOT}/venv/bin:${env.RUN_ROOT}/tools/bin:/opt/jenkins-toolchain/bin:/usr/bin:/bin",
+                            // validate-test-suites.sh otherwise looks for the checkout's own .venv.
+                            "TEST_SUITES_VENV_BIN=${env.RUN_ROOT}/venv/bin",
+                        ]) {
                             stage('Contract tests') {
                                 sh 'cd src && tests/ci/repo-validation-test.sh'
                                 sh 'cd src && tests/ci/review-policy-gate-test.sh'

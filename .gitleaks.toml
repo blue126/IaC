@@ -6,3 +6,60 @@ title = "IaC gitleaks configuration"
 
 [extend]
 useDefault = true
+
+# Reviewed false positives (2026-12-23). `gitleaks dir` scans the whole tree, so
+# without these every pull request fails. Each entry needs rule, path and value to
+# match, so any other value in the same file is still reported.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Public plugin checksums and versions; the plugin names end in -api"
+condition = "AND"
+paths = ['''(^|/)ansible/tests/jenkins-upgrade/policy-test\.py$''']
+regexes = ['''^[0-9a-f]{64}$''', '''^[0-9.]+-[0-9]+\.v[0-9a-z_]+$''']
+
+[[rules.allowlists]]
+description = "Fingerprint of the public Adoptium package signing key"
+condition = "AND"
+paths = ['''(^|/)ci/toolchain-bom\.yml$''']
+regexes = ['''^3B04D753C9050D9A5D343F39843C48A565F8F04B$''']
+
+[[rules.allowlists]]
+description = "Default sample token of netbox-docker, quoted in documentation"
+condition = "AND"
+paths = ['''(^|/)docs/(learningnotes|troubleshooting)/[^/]+\.md$''']
+regexes = ['''^0123456789abcdef0123456789abcdef01234567$''']
+
+[[rules.allowlists]]
+description = "Made-up token secret in an example; not a valid UUID, so never a Proxmox secret"
+condition = "AND"
+paths = ['''(^|/)docs/troubleshooting/terraform-issues\.md$''']
+regexes = ['''^8f5a6b9c-1234-5678-90ab-cdef1234567890$''']
+
+[[rules.allowlists]]
+description = "Hindsight worker name"
+condition = "AND"
+paths = ['''(^|/)docs/architecture/hindsight-memory-architecture\.md$''']
+regexes = ['''^hindsight-pve1$''']
+
+[[rules.allowlists]]
+description = "Prose listing kinds of secrets"
+condition = "AND"
+paths = ['''(^|/)docs/reference/doc-accuracy-contract/security-boundary\.md$''']
+regexes = ['''^API/integration$''']
+
+[[rules.allowlists]]
+description = "Credential ID, not a value, in the lane contract test"
+condition = "AND"
+paths = ['''(^|/)tests/ci/jenkins-pr-lane-test\.py$''']
+regexes = ['''^ct106-publish-ssh$''']
+
+[[rules]]
+id = "curl-auth-header"
+
+[[rules.allowlists]]
+description = "Elided header in a curl example"
+condition = "AND"
+paths = ['''(^|/)docs/guides/terraform-proxmox-complete-guide\.md$''']
+regexes = ['''^PVEAPIToken=\.\.\.$''']

@@ -15,6 +15,8 @@ import tempfile
 import unittest
 import yaml
 
+# The fixtures expect 0644/0755 material; the iac-validate agent runs with umask 0077.
+os.umask(0o022)
 ROOT=Path(__file__).resolve().parents[2]
 SCRIPTS=ROOT/'scripts/jenkins'
 sys.path.insert(0,str(SCRIPTS))
