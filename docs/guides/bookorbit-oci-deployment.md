@@ -1,6 +1,6 @@
 # OCI BookOrbit 部署
 
-BookOrbit v3.3.0 部署在现有 `ubuntu@159.13.46.201`，公网入口为
+BookOrbit v3.13.0 部署在现有 `ubuntu@159.13.46.201`，公网入口为
 `https://bookorbit.willfan.me`。应用只绑定 `127.0.0.1:3000`，PostgreSQL 不发布端口。
 两个容器及所有持久化数据由 `/opt/bookorbit/docker-compose.yml` 管理。
 
@@ -11,22 +11,31 @@ BookOrbit v3.3.0 部署在现有 `ubuntu@159.13.46.201`，公网入口为
 
 | 容器 | 固定镜像 |
 | --- | --- |
-| `bookorbit-app` | `ghcr.io/bookorbit/bookorbit:3.3.0@sha256:4c2a1b957a3c8aeb9f59bb27a7d8efb18fa42c758afed3dcfc62620c5bcd1831` |
+| `bookorbit-app` | `ghcr.io/bookorbit/bookorbit:3.13.0@sha256:35efa51e56a50dc37df2d864da497395f3900cf8dd747ce8d8dc12e721b3d898` |
 | `bookorbit-db` | `pgvector/pgvector:pg18@sha256:2358fcba361ed2233a5ed81b5fe4ca779ccb304120ce531a3bf51c0ed7e2bc11` |
 
 镜像清单的 ARM64 可用性已经过规格阶段确认。应用保留上游的只读根文件系统、`/tmp` tmpfs、
 `no-new-privileges`、capability 限制及由入口脚本降权至 `PUID/PGID` 的行为。
 角色不会覆盖容器的 `user`，否则入口脚本可能无法准备数据目录。
 
-实现依据：[v3.3.0 Compose](https://github.com/bookorbit/bookorbit/blob/v3.3.0/docker-compose.yml)、
-[环境变量](https://github.com/bookorbit/bookorbit/blob/v3.3.0/.env.example)、
-[容器入口](https://github.com/bookorbit/bookorbit/blob/v3.3.0/server/entrypoint.sh)、
-[健康接口](https://github.com/bookorbit/bookorbit/blob/v3.3.0/server/src/modules/health/health.controller.ts)、
-[首次设置令牌校验](https://github.com/bookorbit/bookorbit/blob/v3.3.0/server/src/modules/auth/auth.service.ts)。
+实现依据：[v3.13.0 Compose](https://github.com/bookorbit/bookorbit/blob/v3.13.0/docker-compose.yml)、
+[环境变量](https://github.com/bookorbit/bookorbit/blob/v3.13.0/.env.example)、
+[容器入口](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/entrypoint.sh)、
+[健康接口](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/health/health.controller.ts)、
+[首次设置令牌校验](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/auth/auth.service.ts)。
 
 PostgreSQL 使用官方 PG18 布局：挂载 `/var/lib/postgresql`，实际 `PGDATA` 为 `/var/lib/postgresql/18/docker`。
 该调整依据 [PostgreSQL 18 Dockerfile](https://github.com/docker-library/postgres/blob/master/18/trixie/Dockerfile)
 与 [官方入口脚本](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh)，避免旧的嵌套 bind 引入匿名父卷。
+
+## 从 3.3.0 升级到 3.13.0 的约束
+
+- 应用启动时自动执行 81 个数据库迁移，不可逆。其中 `0132_drop_podcasts` 删除全部播客表，上游已移除播客功能。
+  回退必须同时恢复升级前的数据库、应用数据和旧镜像，不能只换回旧镜像。
+- 部署前先按“持久化与备份”取得可读的备份，并用数据库副本在无外网的隔离网络中演练迁移。
+- PostgreSQL 保持当前 Bookworm 镜像 digest。上游新 Compose 使用 `pg18-trixie`，直接切换会改变文本排序规则；
+  需要切换时先按 [排序规则说明](https://github.com/bookorbit/bookorbit/blob/v3.13.0/docs/POSTGRES_COLLATION.md) 单独处理。
+- `PODCAST_ENCRYPTION_KEY` 在新版本中不再使用，暂时保留在 role 和 Vault 中，供回退到 3.3.0 时使用。
 
 ## DNS 与生产执行记录
 
