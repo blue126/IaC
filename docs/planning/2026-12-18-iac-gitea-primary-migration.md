@@ -348,6 +348,16 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 4. 确认 PR 作业只落在 `iac-validate`、从不落在 `iac-deploy`、`iac-apps`；确认 `iac-validate` 的构建环境里没有任何部署凭据；记录 CT110 的内存峰值和磁盘用量（Q2）。
 5. 确认 status 的 context 名，写进 Gitea 分支保护的配置草稿。
 
+演练记录（2026-12-23）：
+
+- 第 1 步通过。导入约 12 分钟；39 个 issue、395 个 PR 的编号、状态、正文、标签和是否合并都与 GitHub 相同，538 条普通评论和 27 条代码评审评论数量相同，43 个分支和标签的 SHA 相同。差异只有两处，都来自 Gitea 的显示方式：草稿 PR 的标题多了 `WIP:` 前缀，评论数把评审总结也算在内。
+- 第 2 步：文件夹、两个项目和两个凭据已建好。`pr/repo-validation` 对 PR #193 的第一次构建只落在 `iac-validate`，结束后的清理证明通过，但暴露出两个问题：
+  - `fetch-pr-tool.py` 找不到 PyYAML：经 `/opt/jenkins-toolchain/bin/python3` 这个链接启动时，Python 认不出工具链的 venv。改为直接调用 `/opt/jenkins-toolchain/python/bin/python3`。
+  - status 停在 `pending`：Remote Jenkinsfile Provider 1.24 不在构建上记录 PR 的 revision，Gitea 插件因此不回写最终结果。`pr/` 的 pipeline 在开头读一次 `scm`，由 workflow-multibranch 补上记录；不检出，也不把 status token 交给 agent。
+- 第二次构建证实上面两处修复有效（工具能下载，status 回写为 `failure`），随后停在 `gitleaks dir`：`main` 的旧内容里有 24 处误报，会让每个 PR 都失败。24 处已逐条核对，其中 13 处是名字以 `-api` 结尾的 Jenkins 插件的公开校验值和版本号，校验值与官方更新中心一致。`.gitleaks.toml` 为它们加了豁免，规则、文件和值必须同时匹配；全仓库扫描保留。
+- 第三次构建（约 9 分钟）走到 Hugo 检查：gitleaks、合同测试、Terraform、Ansible 和文档脚本测试都通过，最后因 PR #193 分支太旧而失败。它自带的脚本要求 Hugo 0.165.0 和 Go 1.25.0，而工具按 `main` 的 BOM 下载，是 0.169.0 和 1.27.3。流水线检查的是 PR head 本身，不是与 `main` 合并后的结果，所以落后的分支要先更新。完整通过的构建留待第 3 步重放最近合并的 PR 时确认。
+- 第 5 步的 context 名：插件写的是 `pr/repo-validation/pipeline/pr-main`，即“项目全名 + `/pipeline/pr-` + 目标分支”。
+
 ### P2 切换窗口
 
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
