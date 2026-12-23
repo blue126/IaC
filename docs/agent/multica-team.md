@@ -1,6 +1,6 @@
 # Multica：BMAD Team 配置
 
-版本：r8-pal-candidate-multica-team.4（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.4）。更新：2026-10-22。只创建一支 Squad，复用五个 BMAD 业务 persona 与一个轻量 Coordinator。
+版本：r8-pal-candidate-multica-team.6（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.6）。更新：2026-11-15。只创建一支 Squad，复用五个 BMAD 业务 persona 与一个轻量 Coordinator。
 
 此文件是 Profile/Squad 的配置源与操作说明，不是 Multica 自动导入 schema。它必须被实际写入 Profile Instructions/Squad Instructions，或由这些字段明确引用；单纯放进 `docs/` 不会自动建队。
 
@@ -32,12 +32,12 @@ docs/agent/multica-team.md                   本文件：Profile / Squad / 模�
 
 1. 确认目标项目已有可用的 BMAD 安装，核对实际 Skill 与 customization 字段。没有安装时单独执行获准的 BMAD 安装任务，不把本包当安装器。
 2. 在独立任务分支把文件逐项比较、合并到同名路径，保留项目既有约束。每个 TOML 覆盖只作用于自己的 Skill；安装版本不兼容时先适配，不能覆盖原生安装文件。
-3. 在 Multica 创建或复用六个 Profile，按 T1 选择实际机器的 Codex runtime、模型和 Thinking；将 T4 的共同前缀与角色原文写入 Instructions。复用同一工作区团队时只同步指令，不复制六个新 Agent。
+3. 在 Multica 创建或复用六个 Profile，按 T1 选择实际机器的 runtime、模型和 Thinking（默认 Codex）；将 T4 的共同前缀与角色原文写入 Instructions。复用同一工作区团队时只同步指令，不复制六个新 Agent。
 4. 创建或复用 BMAD Team，核对 Leader、五个成员、T5 Role 与 Instructions。项目路径放在 Project Resources；普通 Git 项目可用 GitHub repo + ref，本地未提交资料需要匹配 daemon 的 local_directory 或明确的输入传递方式。
 5. Issue 设置 Project 和 BMAD Team；Chat 则先选择 Agent，并通过 + → Project context 关联项目。对"继续旧需求"先验证能找到旧记录、选择实际 Skill、恢复模式并提出下一问。
 6. 将已批准的文件更新通过项目既有 Git 流程交付，并确认后续 Run 获取的版本包含它们。只把 ZIP 解压到人工目录，不保证远端 checkout 能读到。
 
-**审核专项另行接入**：要执行跨模型评审，按包 1 的 `docs/agent/bmad-cross-model-review.md` 完成PAL runtime 配置（X2）、配置预检（X6）和实机冒烟（X7）。安装文件、保存 Profile、完成普通规划都不代表该审核通道已经可用。独立 QA 按测试权限和环境执行。
+**审核专项另行接入**：要执行跨模型评审，按包 1 的 `docs/agent/bmad-cross-model-review.md` 完成 PAL runtime 配置（X2）、配置预检（X6）和实机冒烟（X7）。只有实际 Git checkout 和审核差异可用时才运行 reviewer 探测；无 Git checkout 时不探测、不调用 reviewer，并报告审核未执行。安装文件、保存 Profile、完成普通规划都不代表该审核通道已经可用。独立 QA 按测试权限和环境执行。
 
 迁移到另一项目时，重新确认资源、BMAD 版本/路径、已有文档及该项目授权；旧项目的绝对路径不作为模板复制。模型仍采用 T1 的明确默认目标，目标 runtime 不支持时明确处理，不静默替换。
 
@@ -45,7 +45,7 @@ docs/agent/multica-team.md                   本文件：Profile / Squad / 模�
 
 ## T1. 成员、具体模型、推理档位与权限
 
-以下是本项目已确定的**默认配置目标**，不留空继承 CLI 全局默认。六个 Multica Profile 均绑定 Codex runtime；PAL reviewer 是内部审核调用，不是第七个 Profile。
+以下是本项目已确定的**默认配置目标**，不留空继承 CLI 全局默认。六个 Multica Profile 默认绑定 Codex runtime；每个 Profile 实际使用哪个 runtime 由用户决定，Codex 只是默认值。PAL reviewer 是内部审核调用，不是第七个 Profile。
 
 | 执行身份 | Runtime／调用方式 | 具体模型 ID | 推理档位 | 配置位置 |
 |---|---|---|---|---|
@@ -55,7 +55,7 @@ docs/agent/multica-team.md                   本文件：Profile / Squad / 模�
 | Winston · Architect | Codex | `gpt-6-astra` | `high` | 同上 |
 | Sally · UX Designer | Codex | `gpt-5.6-sol` | `high` | 同上 |
 | Amelia · Developer（包括 QA 任务） | Codex | `gpt-5.6-terra` | `medium` | 同上；QA 不另建 Profile |
-| 内部 reviewer（每个有效 layer／lens） | PAL clink → 探测通过的 CLI | 优先异于宿主；模型见 client JSON | 按 provider 配置 | reviewer-selection.json + reviewer-probe.json |
+| 内部 reviewer（每个有效 layer／lens） | 有 Git checkout 和审核差异后：PAL clink → 探测通过的 CLI | 优先异于宿主；模型见 client JSON | 按 provider 配置 | reviewer-selection.json + reviewer-probe.json |
 
 五个 BMAD persona 仍对应 Mary=`bmad-agent-analyst`、John=`bmad-agent-pm`、Winston=`bmad-agent-architect`、Sally=`bmad-agent-ux-designer`、Amelia=`bmad-agent-dev`；Coordinator 只做调度。创建后将 Amelia 的 Concurrency 设为 6，其余五个设为 1。一个 Amelia Profile 可运行多个独立子 Issue，每项有自己的任务上下文与隔离工作目录。实际并发还受机器总容量限制；有 6 个槽位不代表必须同时启动 6 项。[O8] 创建页的 Speed 显式选 Standard，Thinking 不留在 Follow CLI config。这些是本项目默认设置，不是模型能力排名。
 
@@ -78,7 +78,7 @@ OpenAI 的 `medium`／`high` 写入 Profile 的 **Thinking level**，不是在 I
 | Instructions | 粘贴 T4 的共同前缀和该角色的完整段落。 |
 | Conversation starters | 首次创建保留内建默认值；不把工作流或授权写成自动发送的建议。 |
 | Skills | 项目 BMAD 不在此绑定。其他已评审的通用 Workspace Skill 可按需保留；不要为 BMAD 使用 Copy from runtime、local folder、ZIP、URL 或手工创建第二份 Workspace 副本。 |
-| Runtime | 选择目标项目所在机器的 Codex runtime，并确认它在线。不要因为内部 Claude 审核而把六个 Profile 改为 Claude runtime。 |
+| Runtime | 选择目标项目所在机器的 runtime，并确认它在线；本项目默认 Codex。用户可把 Profile 改绑到其他已在线 runtime，改绑后按该 runtime 支持的模型与项目目录重新配置，不因内部审核调用自动切换。 |
 | Model | 从可见的模型选项中点击 T1 对应项，而不是留空使用 provider default。 |
 | Thinking | 从选项中显式点击 Medium 或 High；不得保留 Thinking · Follow CLI config。 |
 | Speed | 点击 Standard；不要在首次联调选择 Fast。 |
@@ -101,7 +101,7 @@ OpenAI 的 `medium`／`high` 写入 Profile 的 **Thinking level**，不是在 I
 
 Coordinator 的完整执行指令及能力索引直接放在 T4 的 Profile 段落中。它启动在空 workdir 时仍能按项目资源定位资料，不依赖先读到本文件才知道怎么开始。先定位材料，再选择工作流；项目目录已经给出时不重复询问。
 
-项目级 BMAD 默认采用所用 runtime 支持的项目目录：本包六个 Codex Profile 使用 .agents/skills；Claude 的项目适配器通常在 .claude/skills。它们不自动注册为 Workspace Skills。不要为获得 Multica 的斜杠菜单重复导入一套 BMAD；派工写完整 Skill ID。
+项目级 BMAD 默认采用所用 runtime 支持的项目目录：本包默认的六个 Codex Profile 使用 .agents/skills；Profile 改绑到 Claude runtime 时，项目适配器通常在 .claude/skills。它们不自动注册为 Workspace Skills。不要为获得 Multica 的斜杠菜单重复导入一套 BMAD；派工写完整 Skill ID。
 
 本项目仅保留 bmad 导航入口；按其 SKILL.md 扫描宿主启用的技能根目录，并读取已安装模块的知识文档。普通帮助不读取旧 CSV、不运行配置解析器，也不触发安装或升级。目录清单、宿主 active Skill 清单、工作流是否真正执行是三种证据，不互相冒充。
 
@@ -284,7 +284,7 @@ python3 --version
 uv --version
 ```
 
-期望结果：Multica 登录有效，所选 Codex runtime 在线且已认证；BMAD 所需 Python/uv 可用。基础规划不依赖 Claude 登录。缺工具时报告具体缺口，不自动安装或升级。[O4][O5]
+期望结果：Multica 登录有效，所选 runtime（默认 Codex）在线且已认证；BMAD 所需 Python/uv 可用。基础规划不依赖 Claude 登录。缺工具时报告具体缺口，不自动安装或升级。[O4][O5]
 
 **步骤 2：把文件更新到项目。** 切换到获准的 Agent 分支/checkout；若有不明来源的修改，不清理或覆盖。逐个比较包内文件与项目中的同名文件（`diff -u` 或 IDE 的 Compare Files），先备份/保留当前 Git diff，再把批准的差异合并进原文件。首次安装可在人工确认内容后直接复制；已有自定义条款时不要用整包覆盖。保持 T0 列出的相对路径不变。
 

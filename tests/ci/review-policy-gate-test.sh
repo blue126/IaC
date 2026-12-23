@@ -222,12 +222,12 @@ grep -Fq 'status: ${{ steps.evaluate-verdict.outputs.status }}' <<< "${verdict_j
   fail "review-verdict must export the evaluated status"
 }
 
-# human-override: only human_required, behind the review-override environment.
+# human-override: only human_required and needs_fix, behind the review-override environment.
 grep -Fxq '    environment: review-override' <<< "${override_job}" || {
   fail "human-override must run in the review-override environment"
 }
-grep -Fxq "    if: \${{ needs.review-verdict.outputs.status == 'human_required' }}" <<< "${override_job}" || {
-  fail "human-override must run only for human_required verdicts"
+grep -Fxq "    if: \${{ needs.review-verdict.outputs.status == 'human_required' || needs.review-verdict.outputs.status == 'needs_fix' }}" <<< "${override_job}" || {
+  fail "human-override must run only for human_required and needs_fix verdicts"
 }
 grep -Fxq '    needs: review-verdict' <<< "${override_job}" || fail "human-override must depend on review-verdict"
 if grep -Eq 'always\(\)|CLAUDE_CODE_OAUTH_TOKEN|secrets\.|:[[:space:]]*write' <<< "${override_job}"; then
@@ -283,21 +283,17 @@ grep -Fxq 'status=pass' "${FIXTURE_DIR}/github-output" || fail "pass verdict mus
 run_validator "${pass_with_advisory_verdict}" >/dev/null || fail "pass verdict with an advisory must validate"
 run_evaluator "${pass_with_advisory_verdict}" >/dev/null || fail "pass verdict with an advisory must exit 0"
 run_validator "${needs_fix_verdict}" >/dev/null || fail "valid needs_fix verdict must validate"
-set +e
-run_evaluator "${needs_fix_verdict}" >/dev/null 2>&1
-status=$?
-set -e
-[[ ${status} -eq 10 ]] || fail "needs_fix verdict must exit 10, got ${status}"
-if grep -q 'status=' "${FIXTURE_DIR}/github-output"; then
-  fail "needs_fix verdict must not export a status"
-fi
+run_evaluator "${needs_fix_verdict}" >/dev/null || fail "needs_fix verdict must continue to human-override"
+grep -Fxq 'status=needs_fix' "${FIXTURE_DIR}/github-output" || {
+  fail "needs_fix verdict must export status=needs_fix"
+}
 run_validator "${human_required_verdict}" >/dev/null || fail "valid human_required verdict must validate"
 run_evaluator "${human_required_verdict}" >/dev/null || fail "human_required verdict must continue to human-override"
 grep -Fxq 'status=human_required' "${FIXTURE_DIR}/github-output" || {
   fail "human_required verdict must export status=human_required"
 }
 
-# Final gate decision: only pass, or human_required with an approved override.
+# Final gate decision: only pass, or human_required/needs_fix with an approved override.
 for expectation in \
   'success|pass|skipped|0' \
   'success|human_required|success|0' \
@@ -309,7 +305,11 @@ for expectation in \
   'skipped||skipped|1' \
   'cancelled||skipped|1' \
   'success||skipped|1' \
-  'success|needs_fix|skipped|1'; do
+  'success|needs_fix|success|0' \
+  'success|needs_fix|skipped|11' \
+  'success|needs_fix|failure|11' \
+  'success|needs_fix|cancelled|11' \
+  'failure|needs_fix|success|1'; do
   IFS='|' read -r verdict_result verdict_status override_result expected <<< "${expectation}"
   actual="$(run_policy "${verdict_result}" "${verdict_status}" "${override_result}")"
   [[ "${actual}" -eq "${expected}" ]] || {
@@ -476,8 +476,15 @@ PATH="${mock_bin}:${PATH}" MOCK_LOG="${mock_log}" MOCK_COMMENT_ID="" \
   RUNNER_TEMP="${FIXTURE_DIR}" REPOSITORY="blue126/IaC" PULL_REQUEST="27" \
   HEAD_SHA="0123456789abcdef0123456789abcdef01234567" \
   STRUCTURED_OUTPUT="$(<"${needs_fix_verdict}")" bash "${renderer_script}"
+grep -Fq 'review-override' "${mock_log}" || fail "needs_fix comment must explain the false-positive override"
+grep -Fq 'false positive' "${mock_log}" || fail "needs_fix override must be limited to verified false positives"
+: > "${mock_log}"
+PATH="${mock_bin}:${PATH}" MOCK_LOG="${mock_log}" MOCK_COMMENT_ID="" \
+  RUNNER_TEMP="${FIXTURE_DIR}" REPOSITORY="blue126/IaC" PULL_REQUEST="27" \
+  HEAD_SHA="0123456789abcdef0123456789abcdef01234567" \
+  STRUCTURED_OUTPUT="$(<"${pass_verdict}")" bash "${renderer_script}"
 if grep -Fq 'review-override' "${mock_log}"; then
-  fail "needs_fix comment must not offer a human override"
+  fail "pass comment must not offer a human override"
 fi
 
 # The approval check filters the run's review history with the step's jq.
