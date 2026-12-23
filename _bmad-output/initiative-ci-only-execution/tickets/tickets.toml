@@ -57,3 +57,40 @@ after = [2]
 hitl = false
 risk = "medium"
 refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "peer 流水线使用 pg state"
+description = "Jenkinsfile-peer 在 pg 上核对写入方后做 plan 和 apply，用只读角色取 inventory 快照，并拒绝涉及 CT107、CT110 的 plan。只改仓库，job 保持禁用。"
+verify = "repo-validation 和 Jenkins 契约测试通过；对临时 pg 数据库的测试证明写入方不符、lineage 不符、serial 倒退时都在绑定凭据前拒绝。"
+covers = ["R3", "R6", "R7"]
+after = [2, 3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "peer 流水线按改动选择部署范围"
+description = "Jenkinsfile-peer 按随仓库版本化的执行清单选择 playbook，上次没有验证通过的范围会再次选中。只改仓库，job 保持禁用。"
+verify = "repo-validation 和 Jenkins 契约测试通过；清单漏掉任一 playbook 时 CI 失败，缺少上次验证位置时流水线拒绝运行。"
+covers = ["R7"]
+after = [6]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "proxmox 的部署由 CT110 执行"
+description = "在一个维护窗口里放行 CT110 出站、把 proxmox state 迁到 pg、启用 peer 作业并停用 CT107 上的旧作业。Gitea 切换（迁移设计 P2）验收通过后才能开始。"
+verify = "一次真实推送由 CT110 完成 plan、两次审批、apply、部署和 verify；state 在 tfstate_proxmox 里，CT107 上的旧作业已停用。"
+covers = ["R1", "R4", "R6", "R10"]
+after = [6, 8]
+hitl = true
+risk = "high"
+refine = true
+unknown = "移交时一次放行现有全部部署目标的 SSH，还是分批放行、未放行的先从 Mac 部署？"

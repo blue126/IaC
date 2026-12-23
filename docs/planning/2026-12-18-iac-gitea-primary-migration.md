@@ -19,6 +19,7 @@ flowchart LR
     GH -->|mirror push 触发| Pages[GitHub Pages 发布]
 ```
 
+- 图中是最终形态，分两步到达（用户 2026-12-23 同意）：P2 只切换主仓库和 PR 检查，主线部署仍由 CT107 上的 `Jenkinsfile` 执行；P3 再把部署移交给 CT110 的 `iac-deploy`。
 - Gitea 是唯一可写的主仓库。PR、分支保护和必需检查都在 Gitea 上。Gitea 先从 CT107 搬到自己的 LXC，作为切换前提（Q11、§7 P0）。Gitea 已于 2026-12-19 搬到 LXC 119（[搬迁设计](./2026-12-19-gitea-off-ct107.md)）；本文中的 Gitea 地址一律是 `192.168.1.119:3000`（HTTP）和 `:2222`（SSH），`192.168.1.107` 只指 CT107 上的 Jenkins。
 - GitHub `blue126/IaC` 改为只读 push mirror，用作异地备份和 CT107 重建的起点，可以继续发布 Pages。
 - Jenkins 通过 Gitea push webhook 和 Generic Webhook Trigger 触发，读取 `$.after`（作业变量 `webhook_after`）。
@@ -105,7 +106,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - `IaC-Homelab-Pipeline`（以及切换前的 controller 主线作业）的 SCM 改为 Gitea 上 IaC 仓库的匿名 HTTP 只读地址（`http://192.168.1.119:3000/homelab/IaC.git`，组织见 Q4），不绑定 SCM 凭据，与 n8n-rental 相同。
 - 触发器从 `GitHubPushTrigger` 换成 Generic Webhook Trigger：变量 `webhook_after` = `$.after`，过滤 `$.ref` 必须等于 `refs/heads/main`，令牌用 `tokenCredentialId`（全局凭据）。Gitea webhook 填 `http://192.168.1.107:8080/generic-webhook-trigger/invoke`（Gitea 已不与 Jenkins 同机，不能再用 loopback），令牌放在 Authorization 头里。Gitea 的 `[webhook] ALLOWED_HOST_LIST` 要允许 private（role 现为 `loopback, private`）。
 - webhook 不再经过公网：Cloudflare Tunnel 的 `/github-webhook/` 规则、GitHub webhook 及其 secret 都退役；`cloudflared` 在 CT107 上没有其他入口时一并停用。AD-13 由“签名校验 + 单一路径”改成“内网 + 令牌”，验收探针改为：不带令牌和带错误令牌的 POST 都不触发构建。
-- 手动“Build Now”没有 `webhook_after`，一律拒绝。漏掉的推送靠在 Gitea 里重新投递 webhook 补跑。
+- P3 启用 `Jenkinsfile-peer` 后，手动“Build Now”没有 `webhook_after`，一律拒绝。P2 期间的 `Jenkinsfile` 不检查 `webhook_after`，仍可手动构建（`CHANGE_BASE` 参数需要它）。漏掉的推送靠在 Gitea 里重新投递 webhook 补跑。
 
 ### D4 — `Jenkinsfile-peer` 的两个已知缺陷，在迁移时修掉
 
@@ -228,7 +229,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | AD-3 | 改写：Gitea `main` 是唯一可写来源；GitHub 是 push mirror，只供异地备份、DR 起点和 Pages，从不作为执行来源；镜像方向和完整性规则见 D5；`/srv/iac` 例外改为跟随 Gitea（Q9） |
 | AD-6 | “A build whose running pipeline differs from the pipeline file at that head stops”保留，证明方法改为 webhook 推送 SHA 等于解析到的 head（D4）；手动构建被拒 |
 | AD-9 | DR 起点改为 GitHub 镜像（§6），加镜像反向恢复的记录要求 |
-| AD-10 | 2026-12-21 已在 AD-10 写入计划中的 `iac-validate`。PR-B 时改为现状：CT110 运行三个身份，`iac-validate` 运行 PR head、不持有部署凭据、不拿锁、不写 marker；“公网外泄是接受的风险”的理由对部署身份仍是“只运行 `main`”，对 `iac-validate` 是“没有部署凭据”；需要 root 的测试不在 Jenkins 上跑。`iac-deploy` 的出站加上 119:3000（Gitea LXC）。CT110 仍不装 Docker/Podman |
+| AD-10 | 2026-12-21 已在 AD-10 写入计划中的 `iac-validate`。PR-B 时改为现状：CT110 运行三个身份，`iac-validate` 运行 PR head、不持有部署凭据、不拿锁、不写 marker；“公网外泄是接受的风险”的理由对部署身份仍是“只运行 `main`”，对 `iac-validate` 是“没有部署凭据”；需要 root 的测试不在 Jenkins 上跑。`iac-deploy` 的出站加上 119:3000（Gitea LXC），这一项移到 P3。CT110 仍不装 Docker/Podman |
 | AD-11 | Gitea 已搬到自己的 LXC（切换前提），CT107 整机恢复的禁令按原条件解除；改为：Gitea LXC 整机恢复后，放开写入前先执行 §6.3 第 5 步的镜像对账 |
 | AD-13 | 改写为内网 Gitea webhook + Generic Webhook Trigger 令牌；Cloudflare Tunnel 入口退役 |
 | Consistency Conventions | `Pipeline lanes`：`pr` 在 CT110 的 `iac-validate` 上；`Git remotes`：`origin` 是 Gitea |
@@ -256,7 +257,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | `ci/agent-jobs.yml` | 新增 `pr/repo-validation`、`pr/claude-review`、`pr/doc-discovery`、`oink/doc-proposal`、`oink/doc-publisher`、`mirror-check` 六个入口，节点和 `unix_user` 都是 `iac-validate`；`credentials_by_stage` 依次为空、`[claude-code-oauth-token]`、`[claude-code-oauth-token]`（只在 discover 阶段）、`[claude-code-oauth-token]`、`[oink-bot-gitea-token]`、空 |
 | `ci/toolchain-bom.yml` | 新增 Gitea 插件、Generic Webhook Trigger、Remote Jenkinsfile Provider、Copy Artifact、gitleaks、Claude Code CLI、CT110 上 `iac-validate` 用的 Go/Hugo；切换完成后删 `github`、`github-api`、`github-branch-source` |
 | `ansible/roles/jenkins/defaults/main.yml` | `jenkins_casc_nodes` 加一个节点 `iac-validate` |
-| `ansible/roles/jenkins-agent/defaults/main.yml`、`tasks/` | `iac-deploy` 出站加 `{ip: 192.168.1.119, proto: tcp, port: 3000}`；`jenkins_agent_instances` 加 `iac-validate`（连接 secret 走 IaC Vault），出站只到 107:8080 和 119:3000；身份断言改为三个身份的字面量列表；`iac-validate` 不进 marker 组（D1） |
+| `ansible/roles/jenkins-agent/defaults/main.yml`、`tasks/` | `iac-deploy` 出站加 `{ip: 192.168.1.119, proto: tcp, port: 3000}`（移到 P3）；`jenkins_agent_instances` 加 `iac-validate`（连接 secret 走 IaC Vault），出站只到 107:8080 和 119:3000；身份断言改为三个身份的字面量列表；`iac-validate` 不进 marker 组（D1） |
 | `ansible/inventory/host_vars/jenkins.yml` | 删 `cloudflared` 的 `/github-webhook/` 入口 |
 | `tests/ci/jenkins-agent-jobs-test.py` | `PEER_IDENTITIES` 改为 `{iac-deploy, iac-apps, iac-validate}`，仍拒绝第四个身份；断言 PR、oink、`mirror-check` 入口只落在 `iac-validate`，部署入口不落在它上面；`iac-validate` 入口的 `credentials_by_stage` 只允许 `claude-code-oauth-token` 和 `oink-bot-gitea-token`，任何部署凭据都失败 |
 | `tests/ci/jenkins-agent-egress-test.py` | `(deploy, 119, 3000, "reject")` 改为 `accept`；`(deploy, 119, 2222, "reject")` 保留；新增 `iac-validate` 的矩阵：107:8080、119:3000、公网 443 放行；119:2222、106:22、PVE 8006、105:443、其余内网拒绝 |
@@ -351,18 +352,26 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
 2. **建立 Gitea 主仓库**：用 Gitea 的迁移功能从 GitHub 导入 IaC（git 连同 issue、PR、标签、里程碑和评论，Q8；用一次性的只读 GitHub token，导入后删除）；核对 `main` 和全部标签的 SHA 与 GitHub 相同。
-3. **Gitea 保护**：建组织 `homelab`（Q4），`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。
+3. **Gitea 保护**：建组织 `homelab`（Q4），`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。关闭仓库的 Gitea Actions：没有 runner，它会读取 `.github/workflows/`，在 PR 上留下永远 pending 的检查。
 4. **镜像**：配置 push mirror，在 GitHub 上加部署密钥，规则集改为只有部署密钥能写（D5），撤掉第 1 步的冻结；手动同步一次，`mirror-check` 通过。
-5. **Jenkins 改指向**：`pr/` 两个项目从 `IaC-staging` 改指向 IaC；主线作业的 SCM 改为 Gitea、触发器改为 Generic Webhook Trigger；去掉 `GitHubPushTrigger`；在 GitHub 上删除 Jenkins webhook；Cloudflare Tunnel 去掉 `/github-webhook/`。Jenkins 配置改动按 AD-11 走：quiet-down、已验证备份、修改、验证、恢复。
+5. **Jenkins 改指向**：`pr/` 两个项目从 `IaC-staging` 改指向 IaC；主线作业仍运行 CT107 上的 `Jenkinsfile`，只把 SCM 改为 Gitea、触发器改为 Generic Webhook Trigger；去掉 `GitHubPushTrigger`；在 GitHub 上删除 Jenkins webhook；Cloudflare Tunnel 去掉 `/github-webhook/`。Jenkins 配置改动按 AD-11 走：quiet-down、已验证备份、修改、验证、恢复。
 6. **PR-B（第一个 Gitea PR）**：§5 的规则、文档、测试改动，删除 GitHub workflow，`docs-pages.yml` 去掉 `pull_request`。它要通过 Jenkins 的两个必需检查才能合并。
 7. **验收**：
-   - PR-B 合并后，主线连续两次真实推送各触发一次构建，`webhook_after` 等于构建解析到的 SHA；
+   - PR-B 合并后，主线连续两次真实推送各触发一次构建，构建检出的 SHA 等于推送的 SHA；
    - 一次失败构建之后的推送仍能触发；
-   - 手动 Build Now 被拒；
    - 不带令牌的 webhook POST 不触发构建；
    - GitHub 镜像在 10 分钟内跟上，Pages 更新；
    - 本人用管理员账号直接推 GitHub 被拒。
 8. 删除 `IaC-staging`；从 BOM 和 Jenkins 卸载 GitHub 插件。
+
+### P3 部署移交给 CT110（P2 验收之后，单独授权）
+
+P2 不依赖这一步；反过来，`Jenkinsfile-peer` 只接受 Gitea webhook，并从 `homelab/IaC` 取源码，所以要等 P2 完成。每份 state 只能有一个写入方（AD-4），所以迁移 state、启用 peer 作业和停用 CT107 上的旧作业在同一个窗口完成。
+
+票据在 `_bmad-output/initiative-ci-only-execution/tickets/`：
+
+1. `story-peer-pg-state.md` 和 `story-peer-deploy-scope-selection.md`：补齐流水线，只改仓库，可以和 P1、P2 并行准备。
+2. `story-proxmox-deploy-handoff-to-ct110.md`：移交窗口。验收包括手动 Build Now 被拒，以及 `webhook_after` 等于构建解析到的 SHA。
 
 ### 回滚
 
@@ -373,14 +382,14 @@ Git SHA 两边一致，回滚不丢代码，只是 Gitea 上的 PR 讨论留在 
   1. 冻结 Gitea `main`；
   2. 确认 GitHub `main` 等于 Gitea `main`；
   3. 关 push mirror、删部署密钥、恢复 GitHub 原规则集；
-  4. Jenkins 作业的 SCM 和触发器改回 GitHub。现行主线是 controller 上的 `Jenkinsfile`，不依赖 `webhook_after`，照常工作；`Jenkinsfile-peer` 仍是 `enabled: false`，它的漂移检查在 GitHub 触发下拿不到推送 SHA、会拒绝，所以 peer 入口要等重新迁移后才能启用；
+  4. Jenkins 作业的 SCM 和触发器改回 GitHub。现行主线是 controller 上的 `Jenkinsfile`，不依赖 `webhook_after`，照常工作；P3 之前 `Jenkinsfile-peer` 仍是 `enabled: false`，它的漂移检查在 GitHub 触发下拿不到推送 SHA、会拒绝，所以 peer 入口要等重新迁移后才能启用；
   5. 在 GitHub 上用 PR revert PR-B，恢复 workflow 和旧规则文本。这个 PR 要过 GitHub 的必需检查，而 workflow 要等 revert 合并后才回来，所以需要临时放宽规则集（单独授权）。
 
 ## 8. CT110 出站改动
 
 | 身份 | 目的地 | 现在 | 改为 | 原因 |
 | --- | --- | --- | --- | --- |
-| `iac-deploy` | 192.168.1.119 tcp 3000 | 拒绝（测试有断言） | 放行 | `Jenkinsfile-peer` 改为从 Gitea 匿名 HTTP 取源码 |
+| `iac-deploy` | 192.168.1.119 tcp 3000 | 拒绝（测试有断言） | P3 放行 | `Jenkinsfile-peer` 改为从 Gitea 匿名 HTTP 取源码 |
 | `iac-deploy` | 192.168.1.119 tcp 2222 | 拒绝 | 不变 | 只用 HTTP 读，不用 SSH |
 | `iac-apps` | 192.168.1.119 tcp 3000、2222 | 放行 | 不变 | — |
 | `iac-validate`（新） | 107:8080、119:3000 | — | 放行 | agent 连接、拉 PR head |
