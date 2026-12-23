@@ -201,6 +201,13 @@ jobs:
                   "",
                   "This HEAD needs a human decision. To let it merge, approve the pending `review-override` deployment in this workflow run on GitHub (Review deployments → Approve). A new commit needs a new approval."
                 ]
+              elif .status == "needs_fix" then
+                [
+                  "",
+                  "### Human override",
+                  "",
+                  "Fix the blocking findings and push a new commit. Only if a maintainer has verified that every blocking finding is a false positive, approve the pending `review-override` deployment in this workflow run on GitHub (Review deployments → Approve) and record the reason. A new commit needs a new approval."
+                ]
               else
                 []
               end
@@ -230,11 +237,11 @@ jobs:
         run: |
           status="$(jq -er '.status' <<< "${STRUCTURED_OUTPUT}")"
           case "${status}" in
-            pass | human_required)
-              # human_required continues to the human-override job.
+            pass | human_required | needs_fix)
+              # human_required and needs_fix continue to the human-override job;
+              # review-policy-gate blocks both until a maintainer approves.
               printf 'status=%s\n' "${status}" >> "${GITHUB_OUTPUT}"
               ;;
-            needs_fix) exit 10 ;;
             *)
               echo "Validated verdict has an unknown status: ${status}" >&2
               exit 1
@@ -242,10 +249,11 @@ jobs:
           esac
 
   human-override:
-    # Runs only for human_required. The review-override environment requires
-    # a human reviewer to approve this run on github.com before the job starts.
+    # Runs only for human_required and needs_fix (a maintainer-verified false
+    # positive). The review-override environment requires a human reviewer to
+    # approve this run on github.com before the job starts.
     needs: review-verdict
-    if: ${{ needs.review-verdict.outputs.status == 'human_required' }}
+    if: ${{ needs.review-verdict.outputs.status == 'human_required' || needs.review-verdict.outputs.status == 'needs_fix' }}
     name: human-override
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -294,9 +302,9 @@ jobs:
           }
           case "${VERDICT_STATUS}" in
             pass) exit 0 ;;
-            human_required)
+            human_required | needs_fix)
               [[ "${OVERRIDE_RESULT}" == "success" ]] || {
-                echo "human_required needs an approved review-override deployment: ${OVERRIDE_RESULT}" >&2
+                echo "${VERDICT_STATUS} needs an approved review-override deployment: ${OVERRIDE_RESULT}" >&2
                 exit 11
               }
               ;;

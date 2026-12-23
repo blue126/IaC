@@ -1,6 +1,6 @@
 # BMAD × Multica 执行合同
 
-版本：r8-pal-candidate-multica-team.4（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.4）。更新：2026-10-22。适用团队：唯一的 `BMAD Team`。
+版本：r8-pal-candidate-multica-team.5（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.5）。更新：2026-11-07。适用团队：唯一的 `BMAD Team`。
 
 这是**在 Multica 上运行 BMAD 的执行政策**：授权、派工、交接、Issue 状态与失败处理。它不是第二套 BMAD 方法论；工作流顺序以本地原生导航及已启动工作流为准。
 
@@ -109,7 +109,7 @@ Coordinator 将子项结果与未决项放回原生步骤并对照父目标；�
 
 规则本身在 `docs/agent/bmad-cross-model-review.md` 和 `docs/agent/bmad-review-routing.md`。本节只说它在 Multica 上怎么落地。
 
-实现使用已批准的 OpenAI 模型；指定审核层/lens 由 PAL clink 启动探测通过的 CLI 执行，优先选和宿主不同的 provider。reviewer 只出报告，宿主保留原工作流的汇总与分诊。拒绝有效 findings 需证据；产品/架构分歧升级，不由轻量 Coordinator 裁决。
+实现默认使用已批准的 OpenAI 模型；每个 Profile 使用哪个 runtime 由用户决定，Codex 只是默认值。指定审核层/lens 由 PAL clink 启动探测通过的 CLI 执行，优先选和宿主不同的 provider。核心文档 X2 把 Claude Code 列为可用 Run 宿主，描述的是审核服务能在哪些 Run 根目录启动，不限定 Profile 的 runtime 选择。reviewer 只出报告，宿主保留原工作流的汇总与分诊。拒绝有效 findings 需证据；产品/架构分歧升级，不由轻量 Coordinator 裁决。
 
 PAL MCP 必须出现在实际执行 Run 的 runtime 中；其 working_dir 与角色目录必须绑定该 Run，不能使用全局固定工作树。旧环境变量不再是新通道前提；按核心文档 X2 分阶段迁移，不影响未迁移项目。
 

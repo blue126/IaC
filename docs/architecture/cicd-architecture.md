@@ -130,25 +130,27 @@ workflow 监听 `opened`、`synchronize`、`ready_for_review` 与 `reopened`，�
 
 | Job | 作用 | 权限 |
 |-----|------|------|
-| `review-verdict` | 先验证上游 job/conclusion，再以仓库自有 `jq` 检查 verdict 的完整 schema、finding 边界、相对路径、唯一 fingerprint 与 status/finding 语义；验证完成后发布带完整 HEAD marker 的评论，并判定 status：`pass`、`human_required` 输出 status 后成功，`needs_fix` 失败 | `contents: read`、`pull-requests: write`（仅供 renderer 写评论） |
-| `human-override` | 仅在 status 为 `human_required` 时运行，绑定 Environment `review-override`；该 Environment 要求人工审批，job 在有人批准前停在等待状态。启动后再查本次 run 的审批记录，确认存在对 `review-override` 的 `approved`，否则失败 | `actions: read` |
-| `review-policy-gate` | Ruleset 的必需检查。只看前两个 job 的结果：`pass` 通过；`human_required` 仅当 `human-override` 成功时通过；其余情况（`needs_fix`、上游失败、缺 status、override 被拒绝/跳过/取消）一律失败 | 无 |
+| `review-verdict` | 先验证上游 job/conclusion，再以仓库自有 `jq` 检查 verdict 的完整 schema、finding 边界、相对路径、唯一 fingerprint 与 status/finding 语义；验证完成后发布带完整 HEAD marker 的评论，并判定 status：`pass`、`human_required`、`needs_fix` 输出 status 后成功 | `contents: read`、`pull-requests: write`（仅供 renderer 写评论） |
+| `human-override` | 仅在 status 为 `human_required` 或 `needs_fix` 时运行，绑定 Environment `review-override`；该 Environment 要求人工审批，job 在有人批准前停在等待状态。启动后再查本次 run 的审批记录，确认存在对 `review-override` 的 `approved`，否则失败 | `actions: read` |
+| `review-policy-gate` | Ruleset 的必需检查。只看前两个 job 的结果：`pass` 通过；`human_required` 与 `needs_fix` 仅当 `human-override` 成功时通过；其余情况（上游失败、缺 status、override 被拒绝/跳过/取消）一律失败 | 无 |
 
-这几个 job 都不 checkout 或执行 PR head 代码，也不持有 Claude 凭据或 OIDC。仓库、PR 编号与完整 HEAD SHA 从 GitHub event 取得，不从 verdict 读取或验证。上游失败、空输出、GitHub redaction、畸形 JSON、额外字段、非法路径、重复 fingerprint、语义矛盾与 `needs_fix` 都 fail closed；`human_required` 在人工批准前保持阻断。
+这几个 job 都不 checkout 或执行 PR head 代码，也不持有 Claude 凭据或 OIDC。仓库、PR 编号与完整 HEAD SHA 从 GitHub event 取得，不从 verdict 读取或验证。上游失败、空输出、GitHub redaction、畸形 JSON、额外字段、非法路径、重复 fingerprint、语义矛盾都 fail closed；`human_required` 与 `needs_fix` 在人工批准前保持阻断。
 
 本仓库不 checkout 或执行外部 governance runtime；Claude Code Action 和 checkout 均固定到完整 commit SHA。本地 `jq` validator、policy 判定与审批确认都保留在 workflow 中，并由 `tests/ci/review-policy-gate-test.sh` 的 contract fixtures 覆盖。Ruleset `Protect main` 把 `review-policy-gate` 与 `repo-validation` 列为严格必需检查，没有 bypass actor。不配置 Fixer 或自动合并，也不改变 Jenkins。Dedicated Fixer App 已延后；阻断 finding 当前由人工或交互式 agent 修复，新 HEAD 会自动重新进入完整流程。
 
-#### `human_required` 的人工放行
+#### 人工放行（`human_required` 与误报的 `needs_fix`）
 
-模型在无法可靠完成审查时给出 `human_required`，例如 PR 只改了加密的 Vault 文件，CI 中没有 Vault 密码，无法核实内容。这类结论不代表有可修的问题，因此允许人工放行；`needs_fix` 不在此列，必须修复后由新 HEAD 重新审查。
+模型在无法可靠完成审查时给出 `human_required`，例如 PR 只改了加密的 Vault 文件，CI 中没有 Vault 密码，无法核实内容。这类结论不代表有可修的问题，因此允许人工放行。
+
+`needs_fix` 默认应修复后由新 HEAD 重新审查。只有维护者核实**全部** blocking finding 都是误报时才放行，并在 Approve 理由里写明每条 finding 为何是误报；例如 IaC #431 中，审核器把上游 bootstrap 刻意不同的文件版本头判为不一致。没有这条通道时，误报只能靠迁就审核器改代码或反复重跑。
 
 放行方式是 GitHub 网页上的 Environment 部署审批：
 
-1. 审查评论中 Status 为 `human_required`，并附有 “Human override” 说明；PR 上 `review-policy-gate` 显示为等待中。
+1. 审查评论中 Status 为 `human_required` 或 `needs_fix`，并附有 “Human override” 说明；PR 上 `review-policy-gate` 显示为等待中。
 2. 维护者打开该 PR 对应的 `Claude Review` workflow run，点击 “Review deployments”，勾选 `review-override`，填写理由后 Approve。点 Reject 则 `review-policy-gate` 失败。
 3. `human-override` 确认审批记录后成功，`review-policy-gate` 随之通过。
 
-审批属于这一次 workflow run，run 只针对事件中的 head SHA，因此放行天然绑定当前 HEAD。推送新 commit 时，`concurrency` 取消旧 run（包括等待审批中的 run），新 HEAD 重新审查；若仍为 `human_required`，需要重新审批。重跑同一 run 的 `human-override` 也会再次进入审批。
+审批属于这一次 workflow run，run 只针对事件中的 head SHA，因此放行天然绑定当前 HEAD。推送新 commit 时，`concurrency` 取消旧 run（包括等待审批中的 run），新 HEAD 重新审查；若仍为 `human_required` 或 `needs_fix`，需要重新审批。重跑同一 run 的 `human-override` 也会再次进入审批。
 
 Environment `review-override` 的设置（仓库 Settings → Environments，属于仓库设置变更，需单独授权后由维护者在网页上完成）：
 
