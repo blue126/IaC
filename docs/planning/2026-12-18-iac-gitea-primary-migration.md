@@ -1,6 +1,6 @@
 # IaC 主仓库迁到 Gitea、CI/CD 全部迁到 Jenkins：迁移设计
 
-**状态**：设计草案，待用户批准。本文只是设计。合并本文不授权任何现场改动；Jenkins、Gitea、CT107、CT110、GitHub 仓库设置和规则集的每一步，都要按 `AGENTS.md` 单独授权。
+**状态**：设计已批准（用户，2026-12-23）。批准设计不授权任何现场改动；Jenkins、Gitea、CT107、CT110、GitHub 仓库设置和规则集的每一步，都要按 `AGENTS.md` 单独授权。
 **日期**：2026-12-18
 **2026-12-18 更新**：用户已对 Q1、Q3、Q6、Q11 作出决定，见 §9；正文已按决定修改。
 **2026-12-21 更新**：用户放弃专用 PR 验证 LXC（VMID 121），改为精简方案：PR 作业在 CT110 上一个不持有部署凭据的身份 `iac-validate` 下运行，需要 root 的测试先不放到 Jenkins 上。D1、D9、Q1、Q2、Q12 和相关各节已按此改写；原 LXC 设计 [`2026-12-19-jenkins-pr-validation-lxc.md`](2026-12-19-jenkins-pr-validation-lxc.md) 作废。
@@ -333,6 +333,13 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 只加对现行系统无效的代码：`ci/jenkins/Jenkinsfile-pr-*`（全部跑在 CT110 的 `iac-validate` 上，D1）、`ci/jenkins/Jenkinsfile-oink-*`、`Jenkinsfile-mirror-check`、抽出的 `scripts/ci/review-verdict.sh`、`Jenkinsfile-peer` 的 D4 修复（该作业仍是 `enabled: false`，Backend 阶段本来就会拒绝）、`ci/agent-jobs.yml` 新入口（`enabled: false`）、BOM、角色默认值和测试。GitHub Actions 照常验证它。
 
 ### P1 演练（不碰 IaC 仓库）
+
+开始前的核对（2026-12-23）：
+
+- CT110 没有 `jq`，两个 `pr/` 作业都要用；由 `jenkins-agent` role 安装。CT107 没有 `remote-file` 插件，读不了 `main` 上的 Jenkinsfile；列入 BOM 的 `managed_plugins`，由 `jenkins` role 安装。Jenkins 里登记的 Gitea 地址仍是搬迁前的 `192.168.1.107:3000`，改由 JCasC 管理，指向 119。三项都要各自授权部署后才生效。
+- 已在 Gitea 建组织 `homelab`（公开，作业要匿名拉取）和 Bot 用户 `jenkins-ci`（没有密码，不能登录网页）。它的 token 权限为 repository 读写、user 和 organization 只读，存在 IaC Vault 的 `vault_jenkins_gitea_ci_token`，之后手工放进 Jenkins `pr/` 文件夹的凭据。对仓库的写权限等 `IaC-staging` 建好后再给。
+- Q3 的条款核对：Claude Code 官方文档写明 `CLAUDE_CODE_OAUTH_TOKEN` 用于 CI 和脚本，没有点名自托管 CI；消费者条款禁止自动化访问，但官方明确允许的除外。本人订阅跑本人仓库按此使用。token 有效期一年；`claude -p --bare` 不读它，升级锁定的 CLI 版本时要留意。
+- `oink-bot` 不在 P1 演练范围内（`Jenkinsfile-oink-doc-publisher` 只接受 `homelab/IaC`），P2 之前再建。
 
 1. 在 Gitea 上建一个临时仓库 `IaC-staging`，用迁移功能从 GitHub 导入（带 issue、PR、标签、里程碑和评论），核实 issue 和 PR 编号与 GitHub 相同（Q8）。
 2. 在 Jenkins 上建 `pr/` 文件夹和两个 Multibranch 项目，指向 `IaC-staging`。

@@ -291,6 +291,12 @@ class LanePipelineTests(unittest.TestCase):
         repeated = set(lane_plugin_pins(self.bom)) & set(peer_contract.bom_pins(self.bom))
         self.assertEqual(repeated, set())
 
+    def test_agent_role_installs_jq(self):
+        # Both pr/ lanes call jq; CT110 had none on 2026-12-23.
+        runtime = (ROOT / "ansible/roles/jenkins-agent/tasks/runtime.yml").read_text()
+        packages = re.search(r"ansible\.builtin\.apt:\n(?:    #.*\n)*    name:\n\s+\[([^\]]+)\]", runtime).group(1)
+        self.assertIn("jq", [name.strip() for name in packages.split(",")])
+
     def test_lane_tools_are_pinned(self):
         for tool in ["gitleaks", "claude_code", "go", "hugo"]:
             block = re.search(r"\n    " + tool + r":\n((?:      .*\n)+)", self.bom)

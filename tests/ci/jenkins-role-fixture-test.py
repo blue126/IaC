@@ -271,10 +271,14 @@ with open(os.environ['JENKINS_GATE_FIXTURE']) as source: fixture=json.load(sourc
         self.assertNotIn('credentials:',template)
         # AD-13: without hookSecretConfigs the GitHub plugin accepts every delivery.
         self.assertRegex(template,r'hookSecretConfigs:\n\s+- credentialsId: "github-webhook-secret"\n\s+signatureAlgorithm: "SHA256"\n')
+        # The controller's own Gitea entry still named CT107, which Gitea left on 2026-12-19.
+        self.assertRegex(template,r'serverUrl: "http://192\.168\.1\.119:3000"\n\s+manageHooks: false\n')
         # JCasC rejects DumbSlave 'description' and Jenkins then fails to start.
         self.assertIn('nodeDescription:',template);self.assertNotRegex(template,r'(?m)^\s+description:')
-        bom=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins']['managed_plugins']
+        jenkins=yaml.safe_load((ROOT/'ci/toolchain-bom.yml').read_text())['jenkins'];bom=jenkins['managed_plugins']
         self.assertIn('nimbus-jose-jwt-api',[item['id'] for item in bom],'configuration-as-code 2158 needs nimbus-jose-jwt-api')
+        managed,recorded=(next(item for item in section if item['id']=='remote-file') for section in (bom,jenkins['pipeline_plugins']))
+        self.assertEqual((managed['version'],managed['sha256']),(recorded['version'],recorded['sha256']))
 
 class SecurityUpgradeTests(unittest.TestCase):
     """jenkins.security_upgrade: BOM contract, and the real task file's gates run offline."""
