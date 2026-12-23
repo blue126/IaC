@@ -1,5 +1,5 @@
 # BMAD 跨模型审核：PAL 调用层
-版本：r8-pal-candidate-cross-model-review.3；2026-11-15。发布候选，完整工作流验收范围见部署记录。
+版本：r8-pal-candidate-cross-model-review.4（本文件最后变更时的包 release；当前包 release 以 manifests/cross-model-review.json 为准）；2026-12-23。发布候选，完整工作流验收范围见部署记录。
 
 ## X1. 范围与保证
 PAL clink 替代旧 CR-1 的 Python 提取、Claude 子进程管理和自定义回执协议。

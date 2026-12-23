@@ -1,12 +1,12 @@
 # BMAD 选择性跨模型审核路由
-版本：r8-pal-candidate-cross-model-review.3；2026-11-15。只替换执行通道，不改 Coordinator 派工。调用协议见 docs/agent/bmad-cross-model-review.md。
+版本：r8-pal-candidate-cross-model-review.4（本文件最后变更时的包 release；当前包 release 以 manifests/cross-model-review.json 为准）；2026-12-23。只替换执行通道，不改 Coordinator 派工。调用协议见 docs/agent/bmad-cross-model-review.md。
 
 ## R0. 选择表
 | 原生入口 | 路由 |
 |---|---|
 | Architecture rubric walker / 架构一致性 adversarial | PAL 探测通过的 reviewer provider，分别使用 architecture-rubric / architecture-consistency |
 | Architecture 技术现实和版本核验 | 保留原生联网研究 |
-| Build review_layers / oneshot_review_layers | 默认原生；仅明确要求跨模型审核时走 PAL 对应角色 |
+| Build 原生审核层（6.x：review_layers / oneshot_review_layers；7：thorough_lenses / quick_lenses） | 默认原生；仅明确要求跨模型审核时走 PAL 对应角色 |
 | Build Auto 原生启用层（含 quick） | PAL 同名角色（quick 层用 `quick`，不用 `default`）；不新增层 |
 | Code Review 原生启用层 | PAL 同名角色；acceptance-auditor 仍仅满足原生条件才调用 |
 | bmad-review 已选 lenses | PAL 同名角色；保留 applies_to、when、after |
@@ -23,7 +23,9 @@ Build 未明确要求跨模型审核时仍执行其原生审核，不把“未�
 
 ## R2. 定制入口
 六份 TOML 仅使用公开 activation hook / persistent_facts 接入 PAL 调用政策；
-原生 review_layers、oneshot_review_layers、lenses、finalize_reviewers 从实际安装版本读取，不复制旧方法。
+原生审核层名称随 BMAD 版本变化：6.x 为 review_layers、oneshot_review_layers，7 为 thorough_lenses、quick_lenses；bmad-review 的 lenses 与 facilitate 的 finalize_reviewers 也一样，均从实际安装版本读取，不复制旧方法。
+
+较新的 BMAD 7（上游 bmad-code-org/BMAD-METHOD #3264，2026-11-24）已移除独立的 bmad-architecture 工作流，架构改由 Winston（bmad-agent-architect）经 bmad-facilitate 完成，rubric walker 与 finalize_reviewers 在 facilitate 中。在这类项目里 _bmad/custom/bmad-architecture.toml 不生效，本包尚未为 bmad-facilitate 设计 PAL 路由：架构审核按原生执行，不得报告为跨模型审核。
 这些是提示词驱动的路由，不是机器强制派发。必须通过实际 Run 观察 clink 调用。
 不要同时保留旧 CR-1 .user.toml：数组追加可能导致新旧协议同时执行。X6 检测残留。
 
