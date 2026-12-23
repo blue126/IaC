@@ -353,6 +353,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 - 第 2 步：文件夹、两个项目和两个凭据已建好。`pr/repo-validation` 对 PR #193 的第一次构建只落在 `iac-validate`，结束后的清理证明通过，但暴露出两个问题：
   - `fetch-pr-tool.py` 找不到 PyYAML：经 `/opt/jenkins-toolchain/bin/python3` 这个链接启动时，Python 认不出工具链的 venv。改为直接调用 `/opt/jenkins-toolchain/python/bin/python3`。
   - status 停在 `pending`：Remote Jenkinsfile Provider 1.24 不在构建上记录 PR 的 revision，Gitea 插件因此不回写最终结果。`pr/` 的 pipeline 在开头读一次 `scm`，由 workflow-multibranch 补上记录；不检出，也不把 status token 交给 agent。
+- 第二次构建证实上面两处修复有效（工具能下载，status 回写为 `failure`），随后停在 `gitleaks dir`：`main` 的旧内容里有 24 处误报，会让每个 PR 都失败。24 处已逐条核对，其中 13 处是名字以 `-api` 结尾的 Jenkins 插件的公开校验值和版本号，校验值与官方更新中心一致。`.gitleaks.toml` 为它们加了豁免，规则、文件和值必须同时匹配；全仓库扫描保留。
 - 第 5 步的 context 名：插件写的是 `pr/repo-validation/pipeline/pr-main`，即“项目全名 + `/pipeline/pr-` + 目标分支”。
 
 ### P2 切换窗口
