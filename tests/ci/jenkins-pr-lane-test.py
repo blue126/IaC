@@ -289,6 +289,9 @@ class LanePipelineTests(unittest.TestCase):
         self.assertLess(text.find("gitleaks\" git"), text.find("classify-pr.sh"))
         self.assertTrue("--config trusted/.gitleaks.toml" in text)
 
+    def test_validation_points_the_test_suites_at_the_lane_venv(self):
+        self.assertIn('"TEST_SUITES_VENV_BIN=${env.RUN_ROOT}/venv/bin"', code(self.texts["pr/repo-validation"]))
+
     def test_review_never_executes_the_pull_request(self):
         text = code(self.texts["pr/claude-review"])
         self.assertFalse("src/scripts" in text)
@@ -312,11 +315,11 @@ class LanePipelineTests(unittest.TestCase):
         repeated = set(lane_plugin_pins(self.bom)) & set(peer_contract.bom_pins(self.bom))
         self.assertEqual(repeated, set())
 
-    def test_agent_role_installs_jq(self):
-        # Both pr/ lanes call jq; CT110 had none on 2026-12-23.
+    def test_agent_role_installs_lane_tools(self):
+        # Both pr/ lanes call jq, and the jenkins role tests call unzip; CT110 had neither.
         runtime = (ROOT / "ansible/roles/jenkins-agent/tasks/runtime.yml").read_text()
         packages = re.search(r"ansible\.builtin\.apt:\n(?:    #.*\n)*    name:\n\s+\[([^\]]+)\]", runtime).group(1)
-        self.assertIn("jq", [name.strip() for name in packages.split(",")])
+        self.assertLessEqual({"jq", "unzip"}, {name.strip() for name in packages.split(",")})
 
     def test_lane_tools_are_pinned(self):
         for tool in ["gitleaks", "claude_code", "go", "hugo"]:

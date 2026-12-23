@@ -250,7 +250,11 @@ pipeline {
                                 "$RUN_ROOT/venv/bin/pip" install --disable-pip-version-check -q -r src/requirements.txt
                             '''
                         }
-                        withEnv(["PATH=${env.RUN_ROOT}/venv/bin:${env.RUN_ROOT}/tools/bin:/opt/jenkins-toolchain/bin:/usr/bin:/bin"]) {
+                        withEnv([
+                            "PATH=${env.RUN_ROOT}/venv/bin:${env.RUN_ROOT}/tools/bin:/opt/jenkins-toolchain/bin:/usr/bin:/bin",
+                            // validate-test-suites.sh otherwise looks for the checkout's own .venv.
+                            "TEST_SUITES_VENV_BIN=${env.RUN_ROOT}/venv/bin",
+                        ]) {
                             stage('Contract tests') {
                                 sh 'cd src && tests/ci/repo-validation-test.sh'
                                 sh 'cd src && tests/ci/review-policy-gate-test.sh'
