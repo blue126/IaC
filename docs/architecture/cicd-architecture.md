@@ -19,7 +19,7 @@
 | PR 检查 | GitHub Actions | Jenkins `pr/` 项目，在 CT110 的 `iac-validate` 上运行 |
 | 密钥扫描 | GitGuardian（GitHub App） | gitleaks（合并前）+ GitGuardian（扫描镜像） |
 | 部署触发 | GitHub webhook，经 Cloudflare Tunnel | Gitea webhook，只走内网 |
-| 部署执行 | Jenkins controller（CT107） | CT110 的 `iac-deploy`（`Jenkinsfile-peer`） |
+| 部署执行 | Jenkins controller（CT107） | 先不变；之后单独移交给 CT110 的 `iac-deploy`（`Jenkinsfile-peer`） |
 | GitHub 的角色 | 主仓库、CI、Pages | 只读镜像、异地备份、Pages |
 
 相关文档：
@@ -47,6 +47,8 @@ flowchart LR
 ```
 
 ### 切换后的架构
+
+分两步到达：先切换主仓库和 PR 检查，部署仍由 CT107 执行；验收后，再把部署移交给 CT110。下图是最终形态。
 
 ```mermaid
 flowchart LR
@@ -540,7 +542,8 @@ env.RESULT = items.toList().unique().join(',')
 | 临时仓库导入并核对 | 完成 |
 | `pr/repo-validation` 在临时仓库试跑 | 进行中，还没有一次完整通过 |
 | `pr/claude-review` 试跑、违规 PR 测试 | 未开始 |
-| 正式切换（主仓库、webhook、镜像、部署迁到 CT110） | 未开始 |
+| 切换主仓库、webhook 和镜像 | 未开始 |
+| 部署移交给 CT110 | 未开始，在主仓库切换之后 |
 
 切换前还要完成：重放已合并的 PR，确认结论与 GitHub 一致；故意违规的 PR 让两项检查都失败；确认回写结果的提交就是实际检查的提交；记录 CT110 的资源用量；为 `oink/*` 作业单独配置凭据，它们用不到 `pr/` 文件夹里的凭据。
 
@@ -548,7 +551,7 @@ env.RESULT = items.toList().unique().join(',')
 
 - 它只部署 `terraform/proxmox` 和 `deploy-n8n.yml`，没有按改动选择 playbook 的功能。
 - `terraform/proxmox` 的 state 要先从 CT107 本地迁到共享的 PostgreSQL backend，否则它会拒绝运行。
-- `iac-deploy` 的出站规则要放行 Gitea `3000`（拉取代码）、PostgreSQL（读写 state），以及每台部署目标的 SSH；目前只放行了 CT106。
+- `iac-deploy` 的出站规则要放行 Gitea `3000`（拉取代码）、PostgreSQL（读写 state；数据库一侧也要允许 CT110 连接），以及每台部署目标的 SSH；目前只放行了 CT106。
 - `scripts/refresh-terraform-state.sh` 只会从 CT107 读取 Proxmox 的 state，要改成从 PostgreSQL 读取。否则 Apply 成功后，会在刷新 inventory 时失败。
 - `terraform/proxmox` 的主机保护检查和 `ci/tfstate-writers.yml` 的写入方登记要同时更新。
 - 它只接受 Gitea webhook 触发，不能手动点 Build Now；批准限时 60 分钟，且只有 `iac-approvers` 能批准。
