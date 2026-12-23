@@ -884,6 +884,12 @@ jenkins:
       version: "2158.v19094c26f825"
       required_core: "2.541.1"
       sha256: "216be19a6f9705131adcf06c5b748915c4025ccf6d130ae28bbbf3a0bcb0d038"
+    # The Multibranch projects under pr/ load their Jenkinsfile from main with
+    # it (Gitea migration design D2). Same artifact as in pipeline_plugins.
+    - id: remote-file
+      version: "1.24"
+      required_core: "2.361.4"
+      sha256: "4f7616df417e6bee732a80385509794c9cfabf9c391e09ee71fb174356c8ec30"
   # Record-only pins for the plugins Jenkinsfile-peer uses that plugin_upgrade.lock
   # does not already pin; nothing deploys this section. Versions are what CT107
   # runs (read on 2026-12-16); lockable-resources was installed on 2026-12-17

@@ -31,3 +31,10 @@ unclassified:
     hookSecretConfigs:
       - credentialsId: "github-webhook-secret"
         signatureAlgorithm: "SHA256"
+  # Gitea instance of the pull-request lanes (Gitea migration design D2). The
+  # scan and status credential belongs to the pr/ folder, not to the server.
+  giteaServers:
+    servers:
+      - displayName: "homelab-gitea"
+        serverUrl: "http://192.168.1.119:3000"
+        manageHooks: false
