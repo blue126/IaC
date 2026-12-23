@@ -8,8 +8,8 @@
 #
 # validate also requires REVIEW_RESULT=success and REVIEW_CONCLUSION=success,
 # as the review-verdict job of .github/workflows/claude-review.yml does. On
-# GitHub, human_required goes on to a human-approved review-override
-# environment; this script has no override and exits 11 for it.
+# GitHub, human_required and needs_fix go on to a human-approved review-override
+# environment; this script has no override and exits 11 / 10 for them.
 # The jq filter is the one inlined in that workflow; tests/ci/review-policy-gate-test.sh
 # runs both on the same fixtures until the workflow is removed (migration PR-B).
 
