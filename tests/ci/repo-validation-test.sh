@@ -504,6 +504,16 @@ if MOCK_CLASSIFICATION="${python_classification}" \
   "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
   fail "PR lane contract failure must propagate through repository validation"
 fi
+grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/gitea-address-consistency-test.py" "${MOCK_LOG}" || \
+  fail "validator did not execute gitea-address-consistency-test.py"
+if MOCK_CLASSIFICATION="${python_classification}" \
+  CLASSIFIER_BIN="${MOCK_BIN}/classifier" \
+  PYTHON_BIN="${MOCK_BIN}/python3" \
+  MOCK_FAIL_MATCH="gitea-address-consistency-test.py" \
+  GITHUB_OUTPUT="" \
+  "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
+  fail "Gitea address contract failure must propagate through repository validation"
+fi
 
 grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/jenkins-agent-egress-test.py" "${MOCK_LOG}" || \
   fail "validator did not execute jenkins-agent-egress-test.py"
