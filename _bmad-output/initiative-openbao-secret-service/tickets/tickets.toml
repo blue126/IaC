@@ -4,14 +4,14 @@
 id = 1
 slug = "epic-openbao-server"
 title = "生产 OpenBao 实例上线并能无人值守重启"
-description = "pve0 上由 IaC 建成的 OpenBao 2.7.4 生产实例在规范 URL 上用有效证书服务（LAN 与 tailnet 均可解析和访问），日常重启后经 vTPM 自动解封（R11 的日常重启部分），无 root token；审计在写且审计全部失败时请求被拒（R5）；交付 kv/ 挂载（cas_required）、iac-admin 与 operator 身份，seal key 与 recovery key 已做 YubiKey 和口令两份托管，并创建 docs/guides/openbao-operations.md 写入托管流程。"
+description = "pve0 上由 IaC 建成的 OpenBao 2.7.4 生产实例在规范 URL 上用有效证书服务（LAN 与 tailnet 均可解析和访问），日常重启后经 vTPM 自动解封（R11 的日常重启部分），无 root token；审计在写，且审计全部失败时本来允许的读取拿不到 secret（R5）；交付 kv/ 挂载（cas_required）、iac-admin 与 operator 身份，seal key 与 recovery key 已做 YubiKey 和口令两份托管，recovery key 经解密核对后才验证生效，并创建 docs/guides/openbao-operations.md 写入托管流程。"
 covers = ["R1", "R5", "R11"]
 
 [[epic]]
 id = 2
 slug = "epic-openbao-service-access"
 title = "服务按统一契约取自己的 secret，Hermes 首个接入"
-description = "openbao_services 清单生成各服务的 AppRole 与策略，openbao 角色另行定义 ops-backup、ops-probe（AD-9），签发 tag 产出 secret_id；openbao-env-fetch 与接入规范发布；从 Hermes 的实际源地址和容器内用它的凭据 3 秒内取到 API_SERVER_KEY，凭据已交付 Hermes 项目；轮换与吊销流程和记录格式追加进 openbao-operations.md。Hermes 的切换和 N100 明文删除由 Hermes 项目执行，作为外部交接跟踪。"
+description = "openbao_services 清单生成各服务的 AppRole 与策略，openbao 角色另行定义 ops-backup、ops-probe 并从 Ansible Vault 登记它们的 secret_id（AD-9），服务的 secret_id 用两个 tag 分别签发和吊销；openbao-env-fetch 与接入规范发布；从 Hermes 的实际源地址和容器内用它的凭据 3 秒内取到 API_SERVER_KEY，凭据已交付 Hermes 项目；轮换与吊销流程和记录格式追加进 openbao-operations.md。Hermes 的切换和 N100 明文删除由 Hermes 项目执行，作为外部交接跟踪。"
 covers = ["R2", "R3", "R4", "R6", "R7", "R8"]
 after = [{ epic = 1, needs = "运行中的实例、iac-admin 与 operator 身份、kv/ 挂载" }]
 
@@ -19,14 +19,14 @@ after = [{ epic = 1, needs = "运行中的实例、iac-admin 与 operator 身份
 id = 3
 slug = "epic-openbao-backup-alerting"
 title = "快照按时落地，故障和到期有邮件告警"
-description = "pve0 宿主每小时拉取并验证快照存到 rpool，pve2 周期同步，生产 VM 进 T7910 整机备份（R10 的备份部分）；写入 kv/ops/canary 供探测；服务不可用、证书将到期、备份失败三类告警各实测收到邮件。"
+description = "pve0 宿主每小时拉取并验证快照存到 rpool，pve2 周期同步，生产 VM 进 T7910 整机备份并有一份校验通过的 PBS 镜像（R10 的备份部分）；openbao-ops 角色能部署到 pve0 以外的宿主（AD-2 路径 A2）；写入 kv/ops/canary 供探测；服务不可用、证书将到期、备份失败三类告警各实测收到邮件。"
 covers = ["R10", "R12"]
-after = [{ epic = 2, needs = "ops-backup 与 ops-probe 身份及其 secret_id" }]
+after = [{ epic = 2, needs = "ops-backup 与 ops-probe 身份及其已登记的 secret_id" }]
 
 [[epic]]
 id = 4
 slug = "epic-openbao-recovery-drills"
 title = "各条恢复路径和应急路径经实测演练"
-description = "路径 A（PBS 整机恢复到 pve2、回放快照、对账）和路径 B（从零重建）各演练一次并计时（R9，R10 的演练部分），故障恢复后自动可用含跨节点 vTPM 解密实测（R11 的恢复部分），应急 generate-root 与 YubiKey 托管解密经实测；演练记录和步骤追加进 openbao-operations.md。"
+description = "路径 A1（pve0 就地恢复）、A2（在 pve2 上恢复并迁回）和 B（从零重建）各演练一次并计时（R9，R10 的演练部分），故障恢复后自动可用含跨节点 vTPM 解密实测（R11 的恢复部分），应急 generate-root 与 YubiKey 托管解密经实测；演练记录和步骤追加进 openbao-operations.md。"
 covers = ["R9", "R10", "R11"]
 after = [{ epic = 1, needs = "seal key 与 recovery key 的托管文件" }, { epic = 2, needs = "轮换与吊销记录格式（恢复后重放）" }, { epic = 3, needs = "已验证的快照和 pve2 同步副本" }]
