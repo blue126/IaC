@@ -270,5 +270,5 @@ ansible-playbook playbooks/deploy-gitea.yml --tags verify
 | Phase 1：二进制安装 + systemd | `tasks/main.yml`（group/user、目录、`get_url`+checksum、模板、`systemd`） |
 | Phase 2：Web 安装向导 | **跳过** — `INSTALL_LOCK = true`，SECRET_KEY 自动生成，管理员由 CLI 创建 |
 | Phase 3：Mac 推送配置 | 不在 IaC 范围（本地 git remote 配置） |
-| Phase 4：GitHub Push Mirror | 不在 IaC 范围（Gitea Web UI 操作，可后续用 Gitea API 自动化） |
+| Phase 4：GitHub Push Mirror | `tasks/github-mirror.yml`：定时器用部署密钥把 `homelab/IaC` 的 `main` 和标签推到 GitHub；公钥要手工加到 GitHub |
 | Phase 5-6：Jenkins + Jenkinsfile | 不在 IaC 范围（Jenkins 配置 + 项目代码） |

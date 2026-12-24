@@ -196,3 +196,6 @@
   no_log: true
   environment:
     GITEA_WORK_DIR: "{{ gitea_work_dir }}"
+
+- name: Set up the GitHub mirror
+  ansible.builtin.import_tasks: github-mirror.yml
