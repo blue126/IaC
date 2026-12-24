@@ -424,6 +424,14 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 - GitHub：只有部署密钥能写，本人账号创建分支被拒；Jenkins webhook 已删除。
 - 主线首次构建（#333）以 `CHANGE_BASE` 设为切换时的 `main` 手动触发，没有要部署的内容。
 
+**2026-12-24 的验收与收尾**：P2 完成。
+
+- 触发：#445、#446、#447 合并后各触发一次主线构建（#334、#335、#337），检出的 SHA 与推送一致；#337 之前有一次故意的失败构建（#336）。
+- 拦截：检查未通过时合并返回 405；直接推送 Gitea `main` 和直接写 GitHub 都被拒。
+- 镜像：约一分钟内跟上，`docs-pages.yml` 从镜像推送发布成功，`mirror-check` 报告 `in_sync`。
+- 收尾：GitHub 的 Issues、Wiki、Projects 已关闭，PR 只允许协作者；`IaC-staging` 已删除；GitHub 插件、签名配置和 `github-webhook-secret` 在同一次停机中移除（备份 `/root/jenkins-backup-20261224-github-plugins`），随后 `deploy-jenkins.yml --tags jenkins_config,verify --check` 无差异。
+- 保留：`Webhook-Router` 作业和它引用的 `github-ssh-key` 不在本次范围内。
+
 **2026-12-24 的调整**：
 
 - 恢复演练已通过（切换前提），记录和步骤在[主仓库运维手册](../guides/gitea-primary-operations.md)。
