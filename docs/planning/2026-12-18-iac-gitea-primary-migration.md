@@ -4,7 +4,7 @@
 **日期**：2026-12-18
 **2026-12-18 更新**：用户已对 Q1、Q3、Q6、Q11 作出决定，见 §9；正文已按决定修改。
 **2026-12-21 更新**：用户放弃专用 PR 验证 LXC（VMID 121），改为精简方案：PR 作业在 CT110 上一个不持有部署凭据的身份 `iac-validate` 下运行，需要 root 的测试先不放到 Jenkins 上。D1、D9、Q1、Q2、Q12 和相关各节已按此改写；原 LXC 设计 [`2026-12-19-jenkins-pr-validation-lxc.md`](2026-12-19-jenkins-pr-validation-lxc.md) 作废。
-**2026-12-24 更新**：P1 演练完成，结果见 §7 P1。核实 Gitea 28.5.0 的 push mirror 不支持 SSH，镜像改走 D5 的退路（fine-grained PAT）；相关各节已改。
+**2026-12-24 更新**：P1 演练完成，结果见 §7 P1。核实 Gitea 28.5.0 的 push mirror 不支持 SSH。用户同日决定不用 PAT，改由 CT119 上的定时任务用 SSH 部署密钥推送；D5 和相关各节已改。用户授权执行整个 P2。
 **参考实现**：私有仓库 `blue126/n8n-rental` PR #17 的 `Jenkinsfile-peer`；契约见 [`docs/guides/jenkins-private-app-ci-contract.md`](../guides/jenkins-private-app-ci-contract.md)，以及 IaC PR #368、#369。
 
 ## 1. 目标形态（用户已同意）
@@ -16,13 +16,13 @@ flowchart LR
     MB -->|PR head，不带部署凭据| Val[CT110 iac-validate<br/>无部署凭据]
     Val -->|commit status 由 controller 回写| Gitea
     Gitea -->|main push webhook<br/>Generic Webhook Trigger, $.after| Main[IaC-Homelab-Pipeline<br/>CT110 iac-deploy]
-    Gitea -->|push mirror, PAT| GH[GitHub blue126/IaC<br/>只读镜像、异地备份]
+    Gitea -->|定时推送, 部署密钥| GH[GitHub blue126/IaC<br/>只读镜像、异地备份]
     GH -->|mirror push 触发| Pages[GitHub Pages 发布]
 ```
 
 - 图中是最终形态，分两步到达（用户 2026-12-23 同意）：P2 只切换主仓库和 PR 检查，主线部署仍由 CT107 上的 `Jenkinsfile` 执行；P3 再把部署移交给 CT110 的 `iac-deploy`。
 - Gitea 是唯一可写的主仓库。PR、分支保护和必需检查都在 Gitea 上。Gitea 先从 CT107 搬到自己的 LXC，作为切换前提（Q11、§7 P0）。Gitea 已于 2026-12-19 搬到 LXC 119（[搬迁设计](./2026-12-19-gitea-off-ct107.md)）；本文中的 Gitea 地址一律是 `192.168.1.119:3000`（HTTP）和 `:2222`（SSH），`192.168.1.107` 只指 CT107 上的 Jenkins。
-- GitHub `blue126/IaC` 改为只读 push mirror，用作异地备份和 CT107 重建的起点，可以继续发布 Pages。
+- GitHub `blue126/IaC` 改为只读镜像，用作异地备份和 CT107 重建的起点，可以继续发布 Pages。
 - Jenkins 通过 Gitea push webhook 和 Generic Webhook Trigger 触发，读取 `$.after`（作业变量 `webhook_after`）。
 - GitHub Actions 现在做的事迁到 Jenkins：repo-validation、claude-review、review-policy-gate、GitGuardian（换成 gitleaks），以及 Hugo 构建检查。PR 由已安装的 Gitea 插件以 Multibranch 方式发现，结果以 commit status 写回 Gitea。
 - PR 代码只在 CT110 上新增的验证身份 `iac-validate` 下运行：不绑定任何部署凭据；内网只放行 Jenkins controller 和 Gitea HTTP，拒绝其余内网；有自己的 executor（D1）。
@@ -122,9 +122,10 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D5 — 镜像方向和完整性
 
-- **唯一方向**：Gitea → GitHub。用 Gitea 的 push mirror，在提交时同步，另加定时同步。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
-- **认证（2026-12-24 核实，Q7）**：原来首选 SSH 部署密钥，但 Gitea 28.5.0 不支持：API 和网页表单都只有地址、用户名、密码、间隔和提交时同步，镜像地址只接受 `http(s)://` 或 `git://`。改用只对 `blue126/IaC` 生效的 fine-grained PAT，权限为 Contents 读写和 Workflows 读写（镜像会推送 `.github/workflows/` 的改动，缺后者会被 GitHub 拒绝）。PAT 到期后镜像会停，由 `mirror-check` 报警。
-- **GitHub 端**：PAT 推送和本人推送在 GitHub 上分不清，规则集无法只放行镜像。规则集只保留 `main` 禁止强推和删除，不设 bypass，并去掉“必须经 PR”和必需检查，否则镜像推不进 `main`。镜像对 `main` 只会快进，不受影响；万一 Gitea 的 `main` 被强推，镜像推送会失败，由 `mirror-check` 报警。镜像以外的写入靠约定，`mirror-check` 发现分叉。
+- **唯一方向**：Gitea → GitHub。IaC 仓库不在 Gitea 上配置 pull mirror，GitHub 上也不留任何推回 Gitea 的路径。
+- **推送方式（2026-12-24 用户决定）**：Gitea 28.5.0 自带的 push mirror 只支持 HTTP(S) 加令牌，不支持 SSH（API、网页表单和地址校验都已核对），所以不用它。改由 CT119 上的 systemd 定时器 `gitea-github-mirror.timer` 每分钟以 `git` 用户运行一次 `git push`，由 `gitea` role 下发。密钥在 CT119 上生成，公钥加到 GitHub `blue126/IaC` 作为可写部署密钥；它不会过期，也只能写这一个仓库。
+- **推送范围**：只推 `main` 和标签，不强推。未合并的 PR 分支不再出现在公开的 GitHub 上；GitHub 上已有的旧分支保持原样。`main` 分叉时推送被拒、任务失败，由 `mirror-check` 报警。
+- **GitHub 端只收镜像写入**：规则集对所有分支和标签限制创建、更新、删除，bypass 只给部署密钥，所以连本人手动推送也会被拒。另一条规则禁止 `main` 强推和删除，不设 bypass。原来“必须经 PR”和必需检查去掉，否则镜像推不进 `main`。
 - **GitHub 仓库设置**：关闭 Issues、Wiki、Projects；Pull requests 设为 Collaborators only（GitHub 2026-02 新增的设置）：历史 PR 仍可查看，只有有写权限的人能开新 PR。README 顶部注明“只读镜像，PR 请到内网 Gitea”。
 - **Gitea 端 `main` 保护**：禁止强推和删除；必需检查为 `pr/` 两个项目回写的 status（配置草案见 §7 P1）；PR 过期时阻止合并（对应 GitHub 的 strict）；推送白名单为空，只能经 PR 合并。
 - **管理员可以绕过（Q6，维持现状）**：日常操作继续用管理员账号，不另设非管理员账号。因此“`main` 只前进”不是技术保证，而是约定：任何人都不得强推或删除 `main`，DR 中也只许快进（§6.3 第 5 步）。风险是：一旦有人用管理员身份把 `main` 强推回旧提交，D4 的漂移检查可能把旧提交上的 pipeline 和源码当成一致而放行。缓解是：`mirror-check` 发现 GitHub `main` 不再是 Gitea `main` 的祖先时会报警（GitHub 端也禁止非快进，镜像推送会失败）；部署前还有两次人工审批。
@@ -132,7 +133,6 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
   - GitHub `main` 等于 Gitea `main`：通过；
   - GitHub `main` 是 Gitea `main` 的祖先且落后不到 10 分钟：通过（同步延迟）；
   - 其他情况（落后超时、GitHub 上出现 Gitea 没有的提交、分叉）：失败并发邮件（Mailer）。
-- **镜像范围（Q7 已决定）**：Gitea 的 push mirror 没有分支过滤，会推送所有分支和标签，并强推覆盖远端（删掉的分支也同步删除）。接受全量镜像：未合并的 PR 分支会出现在公开的 GitHub 上，但现在本来就是这样，暴露面不变，而且 gitleaks 在 PR 阶段就会拦截。只镜像 `main` 需要改用 Jenkins 作业推送，等于在 Jenkins 上多放一把 GitHub 写凭据，不采用。
 
 ### D6 — GitGuardian 换成 gitleaks，并保留 GitGuardian 的镜像事后扫描
 
@@ -142,7 +142,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 ### D7 — Pages 继续由 GitHub 发布，触发源是镜像推送
 
-- `docs-pages.yml` 只保留 `push: main` 和 `workflow_dispatch`，删掉 `pull_request`。push mirror 用 PAT 推送，会触发 GitHub Actions，所以 Pages 仍随 `main` 更新。
+- `docs-pages.yml` 只保留 `push: main` 和 `workflow_dispatch`，删掉 `pull_request`。镜像用部署密钥推送，会触发 GitHub Actions，所以 Pages 仍随 `main` 更新。
 - PR 阶段的 Hugo 构建检查已经包含在 `validate-repository.sh` 里（`hugo_applicable`），迁到 Jenkins 后照常运行，前提是 CT110 上 `iac-validate` 的工具链有 Go 1.27.3 和 Hugo 0.169.0 extended。
 - 不让 Jenkins 推 `gh-pages`：那需要在 Jenkins 上放 GitHub 写凭据，徒增一个外部凭据。
 - 其余 workflow 在切换后的第一个 Gitea PR 中删除。否则它们会被镜像过去，`push`、`schedule` 触发的那些会在 GitHub 上继续运行。
@@ -216,7 +216,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | --- | --- | --- |
 | Key Commands 中 PR validation 一段 | `.github/workflows/repo-validation.yml`；“Jenkins pipelines and the GitHub Pages workflow deploy or publish” | Jenkins `pr/repo-validation`（`ci/jenkins/Jenkinsfile-pr-validation`，跑在无凭据身份 `iac-validate`），调用的脚本不变；Pages 由 GitHub 镜像上的 `docs-pages.yml` 发布 |
 | Version Control | “`origin/main` is authoritative” | `origin` 是 Gitea，`origin/main` 是权威；`github` remote 是只读镜像，不得推送 |
-| External-write boundaries | “Changes to GitHub defaults, Rulesets, …, Actions secrets, Environments …” | 加上 Gitea 分支保护、webhook、push mirror、机器人账号和 token；GitHub 部分保留（镜像规则集、镜像用的 PAT、Pages） |
+| External-write boundaries | “Changes to GitHub defaults, Rulesets, …, Actions secrets, Environments …” | 加上 Gitea 分支保护、webhook、机器人账号和 token；GitHub 部分保留（镜像规则集、部署密钥、Pages） |
 | Deferred-work 同步 | 同步成 GitHub issue | 同步成 Gitea issue |
 | 新增一条 | — | PR 操作用 `gt`（gitea-cli），不用 `gh`；`gh` 只用于读取镜像 |
 
@@ -228,7 +228,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | Design Paradigm 与流程图 | 代码权威改为 Gitea；PR 验证从 GitHub Actions 改为 Jenkins PR 车道；webhook 改为内网 |
 | AD-1 | 不变：`iac-validate` 由 `deploy-jenkins-agent.yml` 下发，已在 `control-plane` 内；没有新 LXC 和新 playbook |
 | AD-2 | 最大改动。“Pull requests validate only on GitHub Actions”“Jenkins has no pull-request lane and never checks out a PR ref”改为：PR 在 Jenkins 的 `pr` 车道验证，只在 CT110 的 `iac-validate` 上运行，pipeline 定义来自 `main`（PR 改不了节点），不绑定部署凭据；部署身份仍然从不 checkout PR ref。删去“`repo-validation` 尚未被要求”的过时说法 |
-| AD-3 | 改写：Gitea `main` 是唯一可写来源；GitHub 是 push mirror，只供异地备份、DR 起点和 Pages，从不作为执行来源；镜像方向和完整性规则见 D5；`/srv/iac` 例外改为跟随 Gitea（Q9） |
+| AD-3 | 改写：Gitea `main` 是唯一可写来源；GitHub 是只读镜像，只供异地备份、DR 起点和 Pages，从不作为执行来源；镜像方向和完整性规则见 D5；`/srv/iac` 例外改为跟随 Gitea（Q9） |
 | AD-6 | “A build whose running pipeline differs from the pipeline file at that head stops”保留，证明方法改为 webhook 推送 SHA 等于解析到的 head（D4）；手动构建被拒 |
 | AD-9 | DR 起点改为 GitHub 镜像（§6），加镜像反向恢复的记录要求 |
 | AD-10 | 2026-12-21 已在 AD-10 写入计划中的 `iac-validate`。PR-B 时改为现状：CT110 运行三个身份，`iac-validate` 运行 PR head、不持有部署凭据、不拿锁、不写 marker；“公网外泄是接受的风险”的理由对部署身份仍是“只运行 `main`”，对 `iac-validate` 是“没有部署凭据”；需要 root 的测试不在 Jenkins 上跑。`iac-deploy` 的出站加上 119:3000（Gitea LXC），这一项移到 P3。CT110 仍不装 Docker/Podman |
@@ -243,7 +243,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | 文件 | 改动 |
 | --- | --- |
 | `docs/architecture/cicd-architecture.md` | “GitHub PR CI 与 Jenkins CD 边界”整节改写为 Jenkins PR 车道；“触发机制”改为 Gitea webhook；shadow 的说法删掉 |
-| `docs/architecture/gitea-role.md` | 补充 IaC 仓库、push mirror 方向、分支保护、机器人账号、`ALLOWED_HOST_LIST` |
+| `docs/architecture/gitea-role.md` | 补充 IaC 仓库、镜像定时器、分支保护、机器人账号、`ALLOWED_HOST_LIST` |
 | `docs/architecture/deferred-work-sync.md` | 改为 Gitea issue |
 | `docs/guides/jenkins-private-app-ci-contract.md` | 第 2 条不变；补一句 IaC 主线采用同样的检查 |
 | `docs/guides/jenkins-webhook-router-setup.md` | 不变（NetBox 路由本来就走 Generic Webhook Trigger） |
@@ -300,7 +300,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
    - 两者相同：不动；
    - 分叉：停下，由人工判断。不允许强推覆盖任何一边。
    其他分支同样处理；未合并的 PR 分支以 GitHub 上的为准。
-6. **重建镜像**：新建 push mirror 用的 PAT 并配置到 Gitea，在 GitHub 上吊销旧 PAT；手动同步一次，`mirror-check` 必须通过。
+6. **重建镜像**：重跑 `deploy-gitea.yml`；如果密钥是新生成的，在 GitHub 上换掉旧部署密钥；手动运行一次 `gitea-github-mirror.service`，`mirror-check` 必须通过。
 7. **Jenkins**：按 AD-11 恢复，重新执行 webhook 探针（D3）。
 8. **收尾**：正常跑一次 Jenkins plan，与现场对账。
 
@@ -406,7 +406,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 1. **冻结 GitHub**：暂停合并（规则集临时加“禁止更新”，不设 bypass）。等进行中的 Jenkins 构建结束。
 2. **建立 Gitea 主仓库**：用 Gitea 的迁移功能从 GitHub 导入 IaC（git 连同 issue、PR、标签、里程碑和评论，Q8；用一次性的只读 GitHub token，导入后删除）；核对 `main` 和全部标签的 SHA 与 GitHub 相同。
 3. **Gitea 保护**：建组织 `homelab`（Q4），`main` 分支保护（D5）、`jenkins-ci` 机器人账号、webhook（PR → Gitea 插件；push → Generic Webhook Trigger）。关闭仓库的 Gitea Actions：没有 runner，它会读取 `.github/workflows/`，在 PR 上留下永远 pending 的检查。
-4. **镜像**：本人新建 fine-grained PAT 并填入 Gitea 的 push mirror，GitHub 规则集改为只禁止 `main` 强推和删除（D5），撤掉第 1 步的冻结；手动同步一次，`mirror-check` 通过。
+4. **镜像**：定时器已提前部署，仓库建好前不推送。把 CT119 的公钥加到 GitHub 作为可写部署密钥，规则集改为只有部署密钥能写（D5），撤掉第 1 步的冻结；手动推送一次，`mirror-check` 通过。
 5. **Jenkins 改指向**：`pr/` 两个项目从 `IaC-staging` 改指向 IaC；主线作业仍运行 CT107 上的 `Jenkinsfile`，只把 SCM 改为 Gitea、触发器改为 Generic Webhook Trigger；去掉 `GitHubPushTrigger`；在 GitHub 上删除 Jenkins webhook；Cloudflare Tunnel 去掉 `/github-webhook/`。Jenkins 配置改动按 AD-11 走：quiet-down、已验证备份、修改、验证、恢复。
 6. **PR-B（第一个 Gitea PR）**：§5 的规则、文档、测试改动，删除 GitHub workflow，`docs-pages.yml` 去掉 `pull_request`。它要通过 Jenkins 的两个必需检查才能合并。
 7. **验收**：
@@ -414,7 +414,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
    - 一次失败构建之后的推送仍能触发；
    - 不带令牌的 webhook POST 不触发构建；
    - GitHub 镜像在 10 分钟内跟上，Pages 更新；
-   - GitHub `main` 拒绝强推和删除（直接快进推送不会被拒，靠约定和 `mirror-check`，D5）。
+   - 本人直接推 GitHub 被拒（D5）。
 8. 删除 `IaC-staging`；从 BOM 和 Jenkins 卸载 GitHub 插件。
 
 ### P3 部署移交给 CT110（P2 验收之后，单独授权）
@@ -430,11 +430,11 @@ P2 不依赖这一步；反过来，`Jenkinsfile-peer` 只接受 Gitea webhook�
 
 Git SHA 两边一致，回滚不丢代码，只是 Gitea 上的 PR 讨论留在 Gitea。
 
-- **PR-B 合并之前**（P2 第 1～5 步任意一步失败）：恢复 GitHub 规则集原样；关闭 push mirror、吊销它用的 PAT；Jenkins 用 P2 第 5 步之前的备份恢复作业配置（SCM、`GitHubPushTrigger`、webhook、Tunnel 规则）；GitHub Actions 没被删，照常工作。
+- **PR-B 合并之前**（P2 第 1～5 步任意一步失败）：恢复 GitHub 规则集原样；停用镜像定时器、删除部署密钥；Jenkins 用 P2 第 5 步之前的备份恢复作业配置（SCM、`GitHubPushTrigger`、webhook、Tunnel 规则）；GitHub Actions 没被删，照常工作。
 - **PR-B 合并之后**：
   1. 冻结 Gitea `main`；
   2. 确认 GitHub `main` 等于 Gitea `main`；
-  3. 关 push mirror、吊销 PAT、恢复 GitHub 原规则集；
+  3. 停用镜像定时器、删除部署密钥、恢复 GitHub 原规则集；
   4. Jenkins 作业的 SCM 和触发器改回 GitHub。现行主线是 controller 上的 `Jenkinsfile`，不依赖 `webhook_after`，照常工作；P3 之前 `Jenkinsfile-peer` 仍是 `enabled: false`，它的漂移检查在 GitHub 触发下拿不到推送 SHA、会拒绝，所以 peer 入口要等重新迁移后才能启用；
   5. 在 GitHub 上用 PR revert PR-B，恢复 workflow 和旧规则文本。这个 PR 要过 GitHub 的必需检查，而 workflow 要等 revert 合并后才回来，所以需要临时放宽规则集（单独授权）。
 
@@ -461,7 +461,7 @@ CT110 增加第三个身份 `iac-validate`（D1，2026-12-21 改）；不增加�
 - **Q4（已决定，2026-12-18）**：在 Gitea 上新建组织 `homelab`，IaC 放在 `homelab/IaC`。`jenkins-ci` 机器人账号、分支保护和 webhook 按组织管理。n8n-rental 是否搬进该组织另行决定，不影响本迁移。
 - **Q5（已定为演练核实项，2026-12-18）**：不需要用户决定。插件能设 context 名就沿用 `repo-validation`、`review-policy-gate`；不能就按插件实际的名字写进 Gitea 分支保护。2026-12-23 核实：名字由插件决定，按 §7 P1 的草案写。
 - **Q6（已决定，2026-12-18）**：维持现状。Gitea 管理员可以绕过 `main` 的禁止强推，不另设非管理员账号；D4 的漂移检查依赖“不强推 `main`”的约定，前提和风险见 D5。
-- **Q7（已决定，2026-12-18）**：GitHub 的 Pull requests 设为 Collaborators only；接受 push mirror 全量镜像所有分支和标签；push mirror 能否用 SSH 部署密钥在 P1 演练时核实，不能用就改用 fine-grained PAT。2026-12-24 核实：不能用 SSH，按 PAT 执行。详见 D5。
+- **Q7（已决定，2026-12-18）**：GitHub 的 Pull requests 设为 Collaborators only；接受 push mirror 全量镜像所有分支和标签；push mirror 能否用 SSH 部署密钥在 P1 演练时核实，不能用就改用 fine-grained PAT。2026-12-24 改：自带的 push mirror 不能用 SSH，用户决定改用部署密钥定时推送，只推 `main` 和标签。详见 D5。
 - **Q8（已决定，2026-12-18）**：切换时用 Gitea 迁移功能一次导入全部 issue（36 个，31 个未关）、PR（336 个）、标签、里程碑和评论，编号保留；延期工作的 25 条映射只改仓库地址。P1 演练已核实编号保留。
 - **Q9（已决定，2026-12-18）**：`remotecc-ops` 上的 `/srv/iac` 改为只快进地跟随 Gitea 的 `homelab/IaC` `main`（匿名 HTTP，只读），不跟 GitHub 镜像。这样 AD-3 的例外和其他执行一样只有 Gitea 一个来源。Gitea 停机时 `/srv/iac` 暂不更新，影响很小。改动在私有 remotecc 仓库实施，本仓库只记录结论；Gitea 搬迁后地址随之改。
 - **Q10（已决定，2026-12-18）**：不做 `gitea dump`。Gitea 搬到自己的 LXC 119 后，加入 CT107 已在用的 pve0 本地每日整机 vzdump 作业 `686d6cc6`；离机副本不是该作业的同步，而是 HA T7910 周期按作业 `69f0f583` 另做的 PBS vzdump，所以 119 也加入 `69f0f583`，离机丢失窗口为 3～7 天（[搬迁设计](./2026-12-19-gitea-off-ct107.md) §6、G2）。整机恢复会把 Gitea 回滚到备份时刻，由 §6.3 第 5 步的镜像快进对账补回代码；回滚期间丢失的 PR 评论和 status 只能接受。

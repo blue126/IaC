@@ -59,7 +59,7 @@ flowchart LR
     GT -->|"main push webhook"| C
     C -->|"main 代码"| D["CT110 iac-deploy"]
     D -->|"人工批准后"| Infra["Proxmox 与各服务"]
-    GT -->|"push mirror"| GH["GitHub 只读镜像"]
+    GT -->|"定时推送"| GH["GitHub 只读镜像"]
     GH --> Pages["GitHub Pages"]
 ```
 
@@ -199,10 +199,9 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 - `main` 只能通过 PR 更新，禁止强推和删除。
 - 两项 Jenkins 检查必须通过，落后于 `main` 的 PR 不能合并。
 - 管理员仍可绕过，用于应急；“不强推 `main`”靠约定保证（迁移设计 Q6）。
-- Gitea 用 push mirror 把所有分支和标签推到 GitHub，方向只有这一个。
-  - 用只对这个仓库生效的 GitHub 访问令牌认证；Gitea 28.5.0 的 push mirror 不支持 SSH 部署密钥。
-  - GitHub 分不清镜像和本人的推送，所以“不直接写 GitHub”只能靠约定，由 `mirror-check` 发现分叉。
-- **未合并的分支也会公开。** 镜像包含所有分支，密钥一旦推到 Gitea，可能在 gitleaks 报错之前就已同步到公开的 GitHub。
+- CT119 上的定时器每分钟把 `main` 和标签推到 GitHub，方向只有这一个，不强推。它用 SSH 部署密钥，由 `gitea` role 下发；Gitea 自带的 push mirror 不支持 SSH，所以不用。
+- GitHub 规则集只允许这把部署密钥写入，本人直接推送也会被拒。
+- 未合并的 PR 分支只在 Gitea 上，不会同步到公开的 GitHub。
 - `mirror-check` 作业每 15 分钟比对两边的 `main`：两边分叉，或 GitHub 落后超过 10 分钟，就失败。
 - 关闭仓库的 Gitea Actions。导入的仓库默认开启它，会读取 `.github/workflows/`；这里没有 runner，PR 上会多出一批永远 pending 的检查。
 

@@ -54,6 +54,19 @@
         success_msg: "✅ Gitea is running"
         fail_msg: "❌ Gitea service is not active"
 
+    - name: Check the GitHub mirror timer
+      ansible.builtin.systemd:
+        name: gitea-github-mirror.timer
+      register: gitea_mirror_timer
+
+    - name: Assert the GitHub mirror timer is running
+      ansible.builtin.assert:
+        that: gitea_mirror_timer.status.ActiveState == "active"
+        success_msg: "✅ GitHub mirror timer is running"
+        fail_msg: "❌ GitHub mirror timer is not active"
+      # A first check-mode run does not create the timer
+      when: not ansible_check_mode
+
     - name: Display deployment summary
       ansible.builtin.debug:
         msg:

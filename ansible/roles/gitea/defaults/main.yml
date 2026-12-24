@@ -33,3 +33,11 @@ gitea_admin_user: admin
 gitea_admin_email: admin@willfan.me
 # Admin password via vault indirect reference
 gitea_admin_password: "{{ vault_gitea_admin_password }}"
+
+# GitHub mirror (migration design D5): a timer pushes main and tags of this
+# repository to GitHub over SSH. It skips until the repository exists.
+gitea_github_mirror_source: homelab/IaC
+gitea_github_mirror_target: ssh://git@github.com/blue126/IaC.git
+gitea_github_mirror_key_path: "{{ gitea_config_dir }}/github-mirror-ed25519"
+# Published at https://api.github.com/meta (ssh_keys)
+gitea_github_mirror_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"

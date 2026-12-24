@@ -1,0 +1,24 @@
+# Managed by Ansible - do not edit manually
+# Pushes main and tags of the Gitea repository to its GitHub mirror over an SSH
+# deploy key. Fast-forward only: a diverged ref is rejected and the unit fails.
+[Unit]
+Description=Push {{ gitea_github_mirror_source }} main and tags to GitHub
+Wants=network-online.target
+After=network-online.target
+# Nothing to push until the repository exists on this Gitea
+ConditionPathIsDirectory={{ gitea_work_dir }}/data/repositories/{{ gitea_github_mirror_source | lower }}.git
+
+[Service]
+Type=oneshot
+User={{ gitea_user }}
+Group={{ gitea_group }}
+Environment="GIT_SSH_COMMAND=ssh -i {{ gitea_github_mirror_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ gitea_config_dir }}/github_known_hosts"
+ExecStart=/usr/bin/git --git-dir={{ gitea_work_dir }}/data/repositories/{{ gitea_github_mirror_source | lower }}.git push --quiet {{ gitea_github_mirror_target }} refs/heads/main:refs/heads/main refs/tags/*:refs/tags/*
+TimeoutStartSec=300
+# One run a minute: keep git errors and unit failures, drop the start/stop lines
+SyslogLevel=notice
+LogLevelMax=notice
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

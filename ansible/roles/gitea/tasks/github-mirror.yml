@@ -1,0 +1,60 @@
+---
+# Gitea's own push mirror supports only HTTPS with a token, and GitHub rulesets
+# cannot tell such a push from the owner's. A deploy key can be told apart.
+- name: Install the SSH client for the GitHub mirror
+  ansible.builtin.apt:
+    name: openssh-client
+    state: present
+
+- name: Generate the GitHub mirror deploy key
+  ansible.builtin.command:
+    cmd: ssh-keygen -q -t ed25519 -N '' -C gitea-github-mirror -f {{ gitea_github_mirror_key_path }}
+    creates: "{{ gitea_github_mirror_key_path }}"
+
+- name: Restrict the GitHub mirror deploy key to the Gitea user
+  ansible.builtin.file:
+    path: "{{ gitea_github_mirror_key_path }}"
+    owner: "{{ gitea_user }}"
+    group: "{{ gitea_group }}"
+    mode: '0600'
+  # The key does not exist yet in a first check-mode run
+  when: not ansible_check_mode
+
+- name: Pin the GitHub SSH host key
+  ansible.builtin.copy:
+    content: "{{ gitea_github_mirror_host_key }}\n"
+    dest: "{{ gitea_config_dir }}/github_known_hosts"
+    owner: root
+    group: "{{ gitea_group }}"
+    mode: '0640'
+
+- name: Deploy the GitHub mirror units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - gitea-github-mirror.service
+    - gitea-github-mirror.timer
+
+- name: Enable and start the GitHub mirror timer
+  ansible.builtin.systemd:
+    name: gitea-github-mirror.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  # The unit files do not exist yet in a first check-mode run
+  when: not ansible_check_mode
+
+- name: Read the GitHub mirror public key
+  ansible.builtin.command: "cat {{ gitea_github_mirror_key_path }}.pub"
+  register: gitea_github_mirror_public_key
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Show the public key to add to GitHub as a deploy key with write access
+  ansible.builtin.debug:
+    msg: "{{ gitea_github_mirror_public_key.stdout }}"
+  when: not ansible_check_mode
