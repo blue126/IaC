@@ -1,6 +1,6 @@
 # Gitea Role 设计文档
 
-**Last Updated**: 2026-12-19
+**Last Updated**: 2026-12-24
 **Status**: ✅ Implemented & Reviewed
 **Owner**: Homelab IaC Project
 
@@ -11,6 +11,17 @@
 `jenkins` 主机（LXC 107, `192.168.1.107`）上计划运行 Gitea，作为内网私有 Git 服务，替代手动操作。目前存在一份手动安装步骤（Phase 1-6），涵盖：二进制下载、systemd 配置、Web 初始化向导、GitHub Push Mirror、Jenkins Webhook 集成。
 
 本文档描述将 Gitea 安装以独立 role（`gitea`）纳入 Ansible 管理的设计方案，将手动步骤全部自动化，并跳过需要浏览器操作的 Web 安装向导。
+
+## 承载主仓库（2026-12-24 起）
+
+`homelab/IaC` 是本仓库唯一可写的来源。role 只管服务本身和 GitHub 镜像定时器；仓库、分支保护、webhook 和机器人账号是 Gitea 里的数据，不由 role 创建，靠整机备份恢复。
+
+| 内容 | 位置 |
+|------|------|
+| 镜像定时器、密钥、GitHub 主机公钥 | `tasks/github-mirror.yml`，变量 `gitea_github_mirror_*` |
+| 允许的 webhook 目标 | `app.ini.j2` 的 `ALLOWED_HOST_LIST`（`loopback, private`） |
+| 分支保护、webhook、账号的当前设置 | [CI/CD 架构](./cicd-architecture.md)的“Gitea 设计与配置” |
+| 恢复与对账步骤 | [主仓库运维手册](../guides/gitea-primary-operations.md) |
 
 ## 设计目标
 

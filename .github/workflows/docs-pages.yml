@@ -1,14 +1,8 @@
+# Runs on the read-only GitHub mirror: Gitea homelab/IaC pushes main there.
+# Pull requests build the site in Jenkins (scripts/ci/validate-documentation.sh).
 name: Documentation Pages
 
 on:
-  pull_request:
-    paths:
-      - docs/**
-      - docs-site/**
-      - hugo.yaml
-      - go.mod
-      - go.sum
-      - .github/workflows/docs-pages.yml
   push:
     branches: [main]
     paths:
@@ -101,12 +95,10 @@ jobs:
           grep -Fq '"title":"Documentation / 文档"' "${search_indexes[0]}"
           grep -Fq '"ref":"/IaC/docs/"' "${search_indexes[0]}"
       - uses: actions/upload-pages-artifact@v5
-        if: github.event_name != 'pull_request'
         with:
           path: public
 
   deploy:
-    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

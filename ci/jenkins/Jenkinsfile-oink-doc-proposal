@@ -22,10 +22,10 @@ String laneRunName(String buildTag) {
 }
 
 // Gitea repository of a pull-request build, from the PR URL the Gitea branch
-// source sets. Only homelab/IaC and its P1 rehearsal copy are accepted.
+// source sets. Only homelab/IaC is accepted.
 @NonCPS
 String laneRepositoryUrl(String changeUrl, String changeId) {
-    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/(?:IaC|IaC-staging))\/pulls\/([0-9]+)$/
+    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/IaC)\/pulls\/([0-9]+)$/
     if (!match.matches() || match.group(2) != changeId) {
         return null
     }

@@ -417,6 +417,21 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
    - 本人直接推 GitHub 被拒（D5）。
 8. 删除 `IaC-staging`；从 BOM 和 Jenkins 卸载 GitHub 插件。
 
+**2026-12-24 的切换记录**（AD-9；操作者：本人授权，agent 从 Mac 执行）：
+
+- 导入：39 个 issue、405 个 PR，编号保留，全部分支和标签的 SHA 与 GitHub 相同，Gitea 里没有残留 token。前两次失败：`gt` 默认只等 2 分钟就断开，服务器端仍在后台继续导入，此时删除仓库会留下孤儿记录和目录。用 `gitea doctor check --run check-db-consistency --fix` 清理后，把 `http_timeout` 调到 30 分钟重做成功。
+- Jenkins：改动前的备份在 CT107 的 `/root/jenkins-backup-20261224-gitea-cutover`，摘要已核对；作业在停机状态下改指向 Gitea，凭据 `gitea-webhook-token` 在启动时创建。没有令牌和令牌错误的请求都返回 404，不触发构建。
+- GitHub：只有部署密钥能写，本人账号创建分支被拒；Jenkins webhook 已删除。
+- 主线首次构建（#333）以 `CHANGE_BASE` 设为切换时的 `main` 手动触发，没有要部署的内容。
+
+**2026-12-24 的调整**：
+
+- 恢复演练已通过（切换前提），记录和步骤在[主仓库运维手册](../guides/gitea-primary-operations.md)。
+- `jenkins` role 里的 GitHub webhook 签名配置和检查不随 PR-B 删除，而是与第 8 步的插件卸载放在同一个 PR。插件还在而配置先删，`/github-webhook/` 会接受没有签名的请求；反过来，插件先删而配置还在，Jenkins 启动会失败。
+- Cloudflare Tunnel 保留运行，只把规则改成全部返回 404，回滚时改回一条规则即可。
+- `mirror-check` 只按时间运行，不接推送 webhook；“落后”按 `main` 的首父提交时间计算，否则合并进来的旧提交会被误判为已落后很久。
+- `.github/CODEOWNERS` 一并删除：Gitea 不读这个位置，GitHub 上也不再有 PR。
+
 ### P3 部署移交给 CT110（P2 验收之后，单独授权）
 
 P2 不依赖这一步；反过来，`Jenkinsfile-peer` 只接受 Gitea webhook，并从 `homelab/IaC` 取源码，所以要等 P2 完成。每份 state 只能有一个写入方（AD-4），所以迁移 state、启用 peer 作业和停用 CT107 上的旧作业在同一个窗口完成。

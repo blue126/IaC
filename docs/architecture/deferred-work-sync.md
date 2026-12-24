@@ -1,6 +1,6 @@
-# deferred-work 与 GitHub Issues 同步
+# deferred-work 与 Gitea issue 同步
 
-`scripts/sync-deferred-work.py` 把 BMAD 的延期工作清单注册成 GitHub issue，并跟踪它们的生命周期。
+`scripts/sync-deferred-work.py` 把 BMAD 的延期工作清单注册成 Gitea（`homelab/IaC`）issue，并跟踪它们的生命周期。
 
 ## 为什么需要它
 
@@ -21,18 +21,20 @@ BMAD 的 `bmad-build` 与 `bmad-code-review` 会把"本次不做、但确实该�
 | 载体 | 角色 |
 |---|---|
 | `deferred-work.md` | **收件箱**。BMAD 追加，人阅读。只增不改。 |
-| GitHub Issues | **状态载体**。谁在做、做没做完，看这里。 |
-| `.github/deferred-sync-map.json` | **账本**。记录条目 ID 与 issue 编号的对应关系。 |
+| Gitea issue | **状态载体**。谁在做、做没做完，看这里。 |
+| `ci/deferred-sync-map.json` | **账本**。记录条目 ID 与 issue 编号的对应关系。 |
 
 ## 用法
 
 ```bash
-# 报告现状：新增、重措辞、以及需要退役的条目（不写 GitHub）
+# 报告现状：新增、重措辞、以及需要退役的条目（不写 issue）
 python3 scripts/sync-deferred-work.py --dry-run
 
 # 执行同步：为新条目开 issue，并更新账本
 python3 scripts/sync-deferred-work.py
 ```
+
+脚本用 `gt api` 访问 Gitea，需要先 `gt auth login`。路由到 GitHub 仓库（目前只有 `blue126/llm-ops`）的条目仍通过 `gh` 处理。Gitea 关闭 issue 时没有“完成”与“不做”之分，原因只记在清单的 `retired:` 记录里。
 
 脚本**从不修改 `deferred-work.md`**。需要退役时，它打印出可直接追加的记录。
 
@@ -84,9 +86,9 @@ producer 全部如此）。解析器也容忍 `source_plan` 作为别名——�
 
 两条路径都会用到它：
 
-1. **GitHub 先关，清单后记**。脚本检测到账本中的 issue 已关闭、但清单里还没有对应
+1. **issue 先关，清单后记**。脚本检测到账本中的 issue 已关闭、但清单里还没有对应
    `retired:` 记录时，会打印出可直接追加的文本。
-2. **清单先记，GitHub 后关**。若 `retired:` 记录已存在而映射的 issue 仍然开着，
+2. **清单先记，issue 后关**。若 `retired:` 记录已存在而映射的 issue 仍然开着，
    脚本会按 `reason` 关闭该 issue（`completed` → completed，`not_planned` 与
    `superseded` → not planned）。两边因此收敛到同一状态。
 
@@ -116,7 +118,7 @@ qwen3-tts 已从本仓库剥离到 `blue126/llm-ops`，但它的延期条目仍�
 ## 幂等性与安全
 
 - 脚本按 `entry_id` 查账本，已登记的条目不会再开 issue。重复运行安全。
-- `--dry-run` 会**读取** GitHub 上的 issue 状态（只读调用），因此能报告需要退役的条目，
+- `--dry-run` 会**读取** issue 状态（只读调用），因此能报告需要退役的条目，
   但不做任何写入。推荐先用它。
 - 映射文件以原子方式写入（临时文件 + fsync + rename），崩溃不会留下截断的映射。
 - 运行期间持有锁文件（`<mapping>.lock`）。并发运行会被拒绝；**持有者已死或 pid 不可读的

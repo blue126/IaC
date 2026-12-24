@@ -134,6 +134,12 @@ output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sh
 assert_output "${output}" "governance_sensitive=true"
 
 base_sha="${head_sha}"
+commit_fixture "ci/jenkins/Jenkinsfile-pr-validation" "pipeline {}"
+head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
+output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
+assert_output "${output}" "governance_sensitive=true"
+
+base_sha="${head_sha}"
 commit_fixture ".github/actions/custom/action.yml" "name: custom"
 head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
 output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
@@ -560,59 +566,29 @@ if MOCK_CLASSIFICATION="${python_classification}" \
   fail "egress contract failure must propagate through repository validation"
 fi
 
-workflow="${REPOSITORY_ROOT}/.github/workflows/repo-validation.yml"
 jenkinsfile="${REPOSITORY_ROOT}/Jenkinsfile"
-[[ -f "${workflow}" ]] || fail "repository validation workflow is missing"
-assert_file_contains "${workflow}" "types: [opened, synchronize, reopened]"
-if grep -Fq "ready_for_review" "${workflow}"; then
-  fail "repository validation must not rerun for an unchanged SHA on ready_for_review"
-fi
-assert_file_contains "${workflow}" 'group: repo-validation-${{ github.event.pull_request.number }}'
-assert_file_contains "${workflow}" "cancel-in-progress: true"
-assert_file_contains "${workflow}" "name: repo-validation"
-assert_file_contains "${workflow}" "contents: read"
-assert_file_contains "${workflow}" "persist-credentials: false"
-assert_file_contains "${workflow}" 'BASE_SHA: ${{ github.event.pull_request.base.sha }}'
-assert_file_contains "${workflow}" 'HEAD_SHA: ${{ github.event.pull_request.head.sha }}'
-assert_file_contains "${workflow}" 'scripts/ci/validate-repository.sh "${BASE_SHA}" "${HEAD_SHA}"'
-assert_file_contains "${workflow}" 'scripts/ci/classify-pr.sh "${BASE_SHA}" "${HEAD_SHA}"'
-assert_file_contains "${workflow}" "if: steps.classify.outputs.terraform_applicable == 'true'"
-assert_file_contains "${workflow}" "if: steps.classify.outputs.hugo_applicable == 'true'"
-assert_file_contains "${workflow}" "if: steps.classify.outputs.ansible_applicable == 'true'"
-assert_file_contains "${workflow}" "path: ansible/collections"
-assert_file_contains "${workflow}" "if: steps.classify.outputs.test_suites != ''"
-assert_file_contains "${workflow}" "run: scripts/setup-dev-env.sh"
-assert_file_contains "${workflow}" "REPO_VALIDATION_REQUIRE_ALL: '1'"
-assert_file_contains "${workflow}" "if: steps.classify.outputs.ansible_applicable == 'true' || steps.classify.outputs.python_applicable == 'true'"
-assert_file_contains "${workflow}" "sudo apt-get install -y -qq --no-install-recommends nftables"
-assert_file_contains "${workflow}" "REPO_VALIDATION_ALLOW_ROOT: '1'"
-assert_file_contains "${workflow}" "key: \${{ runner.os }}-ansible-collections-\${{ hashFiles('ansible/requirements.yml') }}"
-grep -Fxq '        run: tests/ci/review-policy-gate-test.sh' "${workflow}" || {
-  fail "repository validation must run the local review policy gate contract test without arguments"
-}
-if grep -Eq 'agent-project-bootstrap|\.governance-runtime|validate-review-verdict\.sh|evaluate-ai-review-gate\.sh' "${workflow}"; then
-  fail "repository validation workflow must not set up or invoke an external governance runtime"
+
+# Pull requests are validated by the Jenkins lane; its isolation is covered by
+# tests/ci/jenkins-pr-lane-test.py.
+lane="${REPOSITORY_ROOT}/ci/jenkins/Jenkinsfile-pr-validation"
+[[ -f "${lane}" ]] || fail "pull-request validation pipeline is missing"
+assert_file_contains "${lane}" 'scripts/ci/classify-pr.sh "$BASE_SHA" "$HEAD_SHA"'
+assert_file_contains "${lane}" "sh 'cd src && tests/ci/repo-validation-test.sh'"
+assert_file_contains "${lane}" "sh 'cd src && tests/ci/review-policy-gate-test.sh'"
+assert_file_contains "${lane}" 'scripts/ci/validate-repository.sh "$BASE_SHA" "$HEAD_SHA"'
+if grep -Eiq 'terraform[[:space:]]+(plan|apply)|ansible-playbook|docker[[:space:]]+push' "${lane}"; then
+  fail "pull-request validation contains a deploy, plan, or apply command"
 fi
 
-if grep -Eq '^[[:space:]]*uses:' "${workflow}" && \
-  grep -Ev '^[[:space:]]*uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]+#.*)?$' \
-    < <(grep -E '^[[:space:]]*uses:' "${workflow}") | grep -q .; then
-  fail "every third-party Action must use a full commit SHA"
+# GitHub is a read-only mirror: it publishes the documentation site and nothing else.
+workflows="$(cd "${REPOSITORY_ROOT}" && ls .github/workflows)"
+[[ "${workflows}" == "docs-pages.yml" ]] || fail "only docs-pages.yml may run on the GitHub mirror, got: ${workflows}"
+if grep -Eq '^[[:space:]]*(pull_request|pull_request_target|schedule):|secrets\.' "${REPOSITORY_ROOT}/.github/workflows/docs-pages.yml"; then
+  fail "docs-pages.yml must run only for main and by hand, without secrets"
 fi
 
-if grep -Eq 'pull_request_target|secrets\.|[[:space:]][a-z-]+:[[:space:]]*write' \
-  "${workflow}"; then
-  fail "repository validation workflow contains a privileged trigger, secret, or write permission"
-fi
-
-if grep -Eiq 'terraform[[:space:]]+(plan|apply)|ansible-playbook|deploy-pages|upload-pages|docker[[:space:]]+push' \
-  "${workflow}"; then
-  fail "repository validation workflow contains a deploy, publish, plan, or apply command"
-fi
-
-# The collections cache is keyed on this manifest's hash, so every entry must
-# pin its version; a floating requirement would let the cache freeze whatever
-# version happened to be resolved first.
+# Every entry must pin its version, or two builds of the same commit could be
+# checked against different collections.
 unpinned_collections="$(awk '
   /^[[:space:]]*-[[:space:]]*name:/ { name = $0; pinned = 0; next }
   /^[[:space:]]*version:/ { pinned = 1; next }
@@ -621,24 +597,6 @@ unpinned_collections="$(awk '
 ' "${REPOSITORY_ROOT}/ansible/requirements.yml")"
 [[ -z "${unpinned_collections}" ]] || \
   fail "every Ansible collection must pin a version: ${unpinned_collections}"
-
-# main saves the collections cache that PRs restore, so its key must be the
-# repo-validation key character for character, and it stays read-only.
-cache_workflow="${REPOSITORY_ROOT}/.github/workflows/refresh-ansible-collections-cache.yml"
-collections_key="$(grep -E '^[[:space:]]*key:.*ansible-collections-' "${workflow}" | sed -E 's/^[[:space:]]*//')"
-[[ -n "${collections_key}" ]] || fail "repo-validation must cache Ansible collections"
-grep -Fxq "          ${collections_key}" "${cache_workflow}" || \
-  fail "refresh-ansible-collections-cache must save under the repo-validation key: ${collections_key}"
-assert_file_contains "${cache_workflow}" "path: ansible/collections"
-assert_file_contains "${cache_workflow}" "branches: [main]"
-assert_file_contains "${cache_workflow}" "persist-credentials: false"
-if grep -Ev '^[[:space:]]*uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]+#.*)?$' \
-    < <(grep -E '^[[:space:]]*uses:' "${cache_workflow}") | grep -q .; then
-  fail "refresh-ansible-collections-cache must pin every Action to a full commit SHA"
-fi
-if grep -Eq '^[[:space:]]*pull_request(_target)?:|secrets\.|[[:space:]][a-z-]+:[[:space:]]*write' "${cache_workflow}"; then
-  fail "refresh-ansible-collections-cache must run only on main, without secrets or write permissions"
-fi
 
 assert_file_contains "${jenkinsfile}" "stage('Approval - Terraform Apply')"
 assert_file_contains "${jenkinsfile}" "Review the Terraform plan above. Proceed with apply?"

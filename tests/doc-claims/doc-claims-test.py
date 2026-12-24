@@ -351,24 +351,18 @@ fenced_sample_webui_port: 3000
                 self.assertNotIn("sync-to-notion", text)
                 self.assertNotIn("NOTION_TOKEN", text)
 
-    def test_workflow_runs_offline_on_every_pull_request_with_read_only_permissions(self) -> None:
-        workflow = (REPOSITORY_ROOT / ".github/workflows/doc-accuracy.yml").read_text(encoding="utf-8")
-        trigger_block = workflow.split("permissions:", 1)[0]
-        self.assertIn("  pull_request:\n", trigger_block)
-        self.assertNotIn("paths:", trigger_block)
-        self.assertNotIn("push:", trigger_block)
-        self.assertNotIn("workflow_dispatch:", trigger_block)
-        self.assertNotIn("secrets:", workflow)
-        self.assertNotIn("environment:", workflow)
-        self.assertEqual(workflow.count("contents: read"), 2)
-        self.assertGreaterEqual(workflow.count("if: always()"), 2)
-        self.assertIn("Run known-claim regression suite", workflow)
-        self.assertIn("Run offline doc-gardening controller contract suite", workflow)
-        self.assertIn("Check recorded doc-gardening contract fixtures", workflow)
-        self.assertIn("Check current known-claim consistency", workflow)
-        self.assertNotIn("run-analysis.py", workflow)
-        self.assertNotIn("codex", workflow.lower())
-        self.assertNotIn("--live", workflow)
+    def test_validation_runs_the_offline_suites_without_a_model(self) -> None:
+        script = (REPOSITORY_ROOT / "scripts/ci/validate-documentation.sh").read_text(encoding="utf-8")
+        for command in (
+            "tests/doc-claims/doc-claims-test.py",
+            "tests/doc-gardening/doc-gardening-test.py",
+            "tools/doc-gardening/evaluate.py --fixtures tests/doc-gardening/fixtures",
+            "tools/check-doc-claims.py --root .",
+        ):
+            self.assertIn(command, script)
+        self.assertNotIn("run-analysis.py", script)
+        self.assertNotIn("codex", script.lower())
+        self.assertNotIn("--live", script)
 
     def test_report_schema_is_stable_and_does_not_echo_unrelated_input(self) -> None:
         sentinel = "SECRET_SENTINEL_DO_NOT_ECHO"

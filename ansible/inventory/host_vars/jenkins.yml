@@ -10,7 +10,7 @@ jenkins_manage_casc: true
 cloudflared_configure_tunnel: true
 cloudflared_tunnel_name: jenkins-webhook
 cloudflared_tunnel_id: "{{ vault_cloudflared_tunnel_id }}"
+# Webhooks come from Gitea over the LAN; the tunnel publishes nothing (AD-13).
 cloudflared_ingress_rules:
   - hostname: "{{ vault_cloudflared_hostname }}"
-    path: /github-webhook/
-    service: http://localhost:8080
+    service: http_status:404

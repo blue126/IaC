@@ -1,11 +1,11 @@
 // mirror-check: the GitHub mirror must follow Gitea main (migration design D5).
 // Runs on iac-validate with no credential: anonymous git ls-remote/fetch of
 // Gitea 119 and of the public GitHub mirror. Passes when GitHub main equals
-// Gitea main, or is its ancestor and the oldest missing commit is under 10
-// minutes old (sync delay); anything else fails and mails MIRROR_CHECK_MAIL_TO,
+// Gitea main, or is its ancestor and the oldest missing first-parent commit is
+// under 10 minutes old (sync delay); anything else fails and mails MIRROR_CHECK_MAIL_TO,
 // which the job configuration sets (no address in this public repository).
-// The job also needs a Generic Webhook Trigger on Gitea main pushes, configured
-// on the job in P2; the 15-minute timer is below.
+// Runs on the 15-minute timer below only: right after a push the mirror is
+// expected to lag by up to a minute, so a push trigger would prove nothing.
 
 // --- iac-validate lane helpers (identical in every ci/jenkins/Jenkinsfile-*; tests/ci/jenkins-pr-lane-test.py) ---
 // Every lane job runs on iac-validate (migration design D1): no deployment
@@ -23,10 +23,10 @@ String laneRunName(String buildTag) {
 }
 
 // Gitea repository of a pull-request build, from the PR URL the Gitea branch
-// source sets. Only homelab/IaC and its P1 rehearsal copy are accepted.
+// source sets. Only homelab/IaC is accepted.
 @NonCPS
 String laneRepositoryUrl(String changeUrl, String changeId) {
-    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/(?:IaC|IaC-staging))\/pulls\/([0-9]+)$/
+    def match = (changeUrl ?: '') =~ /^(http:\/\/192\.168\.1\.119:3000\/homelab\/IaC)\/pulls\/([0-9]+)$/
     if (!match.matches() || match.group(2) != changeId) {
         return null
     }
@@ -239,7 +239,7 @@ pipeline {
                                     echo "mirror_status=diverged: GitHub main is not an ancestor of Gitea main" >&2
                                     exit 1
                                 fi
-                                oldest="$(git log --format=%ct --reverse "$github..$gitea" | head -n 1)"
+                                oldest="$(git log --first-parent --format=%ct --reverse "$github..$gitea" | head -n 1)"
                                 lag=$(( $(date +%s) - oldest ))
                                 if [ "$lag" -gt "$MAX_LAG_SECONDS" ]; then
                                     echo "mirror_status=behind for ${lag}s (limit ${MAX_LAG_SECONDS}s)" >&2

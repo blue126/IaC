@@ -2,13 +2,13 @@
 
 **状态**: 现行
 **最后更新**: 2026-09-26
-**适用对象**: `.github/workflows/doc-candidate-discovery.yml`（OINK Document Candidate Discovery）与 `tools/doc-gardening/`
+**适用对象**: `ci/jenkins/Jenkinsfile-pr-doc-discovery`（Jenkins 作业 `pr/doc-discovery`，尚未启用；原 GitHub workflow 已于 2026-12-24 删除）与 `tools/doc-gardening/`
 
 ---
 
 ## 1. 本文档解决什么问题
 
-仓库里有一个 CI：每次开 PR，它会自动挑出改动过的文档，交给 AI 判断"哪里的陈述可能已经和实际情况对不上了"，最后汇总成一份不阻塞 PR 的证据报告。
+仓库里有一个 CI（启用后）：每次开 PR，它会自动挑出改动过的文档，交给 AI 判断"哪里的陈述可能已经和实际情况对不上了"，最后汇总成一份不阻塞 PR 的证据报告。
 
 它**只看一部分文档**。本文档说明：
 
@@ -179,6 +179,6 @@ service.netbox.port
 
 - `tools/doc-gardening/contract.py` —— 监管范围与各项上限的定义处
 - `tools/doc-gardening/scan-changed-docs.py` —— 改动的分类、筛选与汇总逻辑
-- `.github/workflows/doc-candidate-discovery.yml` —— 工作流编排与凭据边界
+- `ci/jenkins/Jenkinsfile-pr-doc-discovery` —— 工作流编排与凭据边界
 - [历史候选发现规格](https://github.com/blue126/IaC/blob/751f7b6da8c4bf92cfa62c8fc77f7c61626ce146/_bmad-output/implementation-artifacts/spec-oink-ai-candidate-discovery.md) —— 该系统的设计规格（Phase 2A）
 - [文档自动化路线契约](../reference/doc-accuracy-contract/automation-roadmap.md) —— 规划边界（Phase 2A 第 1 条）

@@ -54,26 +54,27 @@ jobs:
   # credential, takes no iac-global lock and writes no marker; deployment
   # entries never run there. The pr/ projects are Gitea Multibranch projects
   # whose pipeline comes from main (Remote Jenkinsfile Provider). Each stage key
-  # names the only stage that binds the listed tokens. Disabled until P1.
+  # names the only stage that binds the listed tokens. doc-discovery and oink
+  # stay disabled until oink-bot and their credentials exist.
   pr/repo-validation:
     node: iac-validate
     unix_user: iac-validate
     pipeline: ci/jenkins/Jenkinsfile-pr-validation
     branch: pull-requests
-    status_context: repo-validation
+    status_context: pr/repo-validation/pipeline/pr-main
     credentials_by_stage:
-    enabled: false
-    evidence: null
+    enabled: true
+    evidence: 'P1 rehearsal on homelab/IaC-staging (2026-12-24): PR-438 #2 passed and PR-439 #1 failed at gitleaks as intended, both on iac-validate with cleanup proven and the status written back'
   pr/claude-review:
     node: iac-validate
     unix_user: iac-validate
     pipeline: ci/jenkins/Jenkinsfile-pr-review
     branch: pull-requests
-    status_context: review-policy-gate
+    status_context: pr/claude-review/pipeline/pr-main
     credentials_by_stage:
       claude_review: [claude-code-oauth-token]
-    enabled: false
-    evidence: null
+    enabled: true
+    evidence: 'P1 rehearsal on homelab/IaC-staging (2026-12-24): PR-438 #1 passed and PR-439 #1 failed with needs_fix as intended, both on iac-validate with cleanup proven and the status written back'
   pr/doc-discovery:
     node: iac-validate
     unix_user: iac-validate
@@ -108,8 +109,8 @@ jobs:
     pipeline: ci/jenkins/Jenkinsfile-mirror-check
     branch: main
     credentials_by_stage:
-    enabled: false
-    evidence: null
+    enabled: true
+    evidence: 'mirror-check #1 (2026-12-24): mirror_status=syncing lag=3s on iac-validate with cleanup proven, right after a merge to Gitea main'
 
 # n8n-rental-clasp-validation was retired on 2026-12-17: it validated the
 # clasp deploy path that n8n-rental main no longer uses. The Jenkins job is

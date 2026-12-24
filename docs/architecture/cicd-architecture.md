@@ -1,8 +1,8 @@
 # CI/CD 架构设计文档
 
-> Homelab IaC 的持续集成与部署：Jenkins、Gitea、GitHub 各自做什么，怎么配置，以及正在进行的迁移走到了哪一步。
+> Homelab IaC 的持续集成与部署：Jenkins、Gitea、GitHub 各自做什么，怎么配置，还有哪些事没做完。
 
-**最后核对**：2026-12-23，对照了仓库代码以及 CT107、CT110、CT119、GitHub 的现场只读检查。
+**最后核对**：2026-12-24，对照了仓库代码以及 CT107、CT110、CT119、GitHub 的现场只读检查。
 
 ## 概述
 
@@ -11,57 +11,41 @@
 - **PR 验证（CI）**：合并前检查代码，不使用部署凭据，不改动任何线上系统。
 - **部署（CD）**：代码进入 `main` 后，Jenkins 生成 Terraform plan，经人工批准后再执行 Terraform 和 Ansible。
 
-本仓库正从“GitHub 为主仓库”迁到“Gitea 为主仓库、CI 全部在 Jenkins”。**现在生效的仍是 GitHub**；Gitea 和 Jenkins 的 PR 检查已在临时仓库里演练通过，还没有切换。
+2026-12-24 起，**Gitea `homelab/IaC` 是主仓库**，PR 检查和部署都由 Jenkins 执行，GitHub 只是只读镜像。
 
-| 环节 | 现在生效 | 切换后（目标） |
-|------|----------|----------------|
-| 主仓库 | GitHub `blue126/IaC` | Gitea `homelab/IaC` |
-| PR 检查 | GitHub Actions | Jenkins `pr/` 项目，在 CT110 的 `iac-validate` 上运行 |
-| 密钥扫描 | GitGuardian（GitHub App） | gitleaks（合并前）+ GitGuardian（扫描镜像） |
-| 部署触发 | GitHub webhook，经 Cloudflare Tunnel | Gitea webhook，只走内网 |
-| 部署执行 | Jenkins controller（CT107） | 先不变；之后单独移交给 CT110 的 `iac-deploy`（`Jenkinsfile-peer`） |
-| GitHub 的角色 | 主仓库、CI、Pages | 只读镜像、异地备份、Pages |
+| 环节 | 现状 |
+|------|------|
+| 主仓库 | Gitea `homelab/IaC` |
+| PR 检查 | Jenkins `pr/` 项目，在 CT110 的 `iac-validate` 上运行 |
+| 密钥扫描 | gitleaks（合并前）+ GitGuardian（扫描镜像，事后） |
+| 部署触发 | Gitea webhook，只走内网 |
+| 部署执行 | Jenkins controller（CT107）；之后单独移交给 CT110 的 `iac-deploy`（`Jenkinsfile-peer`） |
+| GitHub `blue126/IaC` | 只读镜像、异地备份、Pages |
 
 相关文档：
 
 - [CI-only 执行架构](./ci-only-execution-architecture.md)：必须遵守的规则（下文的 AD-x 都指它）。
+- [主仓库运维手册](../guides/gitea-primary-operations.md)：PR 日常操作、镜像、轮换和恢复步骤。
 - [Gitea 迁移设计](../planning/2026-12-18-iac-gitea-primary-migration.md)：迁移的决策（D1～D9）、步骤和演练记录。
 - [Gitea role 设计](./gitea-role.md)：Gitea 的安装和变量。
 - [私有应用接入 Jenkins 的契约](../guides/jenkins-private-app-ci-contract.md)：n8n-rental 这类应用仓库的要求。
 
 ## 系统架构
 
-### 现在生效的架构
-
-```mermaid
-flowchart LR
-    Dev["开发者 / agent"] -->|"分支 + PR"| GH["GitHub blue126/IaC<br/>主仓库"]
-    GH -->|"PR"| GHA["GitHub Actions<br/>repo-validation<br/>review-policy-gate"]
-    GHA -->|"必需检查"| GH
-    GH -->|"push webhook"| CF["Cloudflare Tunnel<br/>/github-webhook/"]
-    CF --> C["CT107 Jenkins controller<br/>IaC-Homelab-Pipeline"]
-    C -->|"人工批准后<br/>Terraform、Ansible"| Infra["Proxmox 与各服务"]
-    GT["CT119 Gitea<br/>n8n-rental"] -->|"push webhook"| C
-    C -->|"n8n-rental 作业"| Apps["CT110 iac-apps"]
-    GH -->|"main 上的文档改动"| Pages["GitHub Actions<br/>发布 GitHub Pages"]
-```
-
-### 切换后的架构
-
-分两步到达：先切换主仓库和 PR 检查，部署仍由 CT107 执行；验收后，再把部署移交给 CT110。下图是最终形态。
-
 ```mermaid
 flowchart LR
     Dev["开发者 / agent"] -->|"gt：分支 + PR"| GT["CT119 Gitea homelab/IaC<br/>主仓库、分支保护"]
-    GT -->|"发现 PR"| C["CT107 Jenkins controller"]
-    C -->|"PR 代码，无部署凭据"| V["CT110 iac-validate"]
+    GT -->|"PR webhook"| C["CT107 Jenkins controller"]
+    GT -->|"main 推送 webhook + 令牌"| C
+    C -->|"PR 代码"| V["CT110 iac-validate<br/>无部署凭据"]
     C -->|"回写检查结果"| GT
-    GT -->|"main push webhook"| C
-    C -->|"main 代码"| D["CT110 iac-deploy"]
-    D -->|"人工批准后"| Infra["Proxmox 与各服务"]
-    GT -->|"定时推送"| GH["GitHub 只读镜像"]
+    C -->|"人工批准后<br/>Terraform、Ansible"| Infra["Proxmox 与各服务"]
+    C -->|"n8n-rental 作业"| Apps["CT110 iac-apps"]
+    GT -->|"定时推送 main 和标签"| GH["GitHub 只读镜像"]
     GH --> Pages["GitHub Pages"]
 ```
+
+下一步是把部署从 CT107 移交给 CT110 的 `iac-deploy`，见文末“已知限制”。
 
 ### 主机
 
@@ -73,7 +57,7 @@ flowchart LR
 | `jenkins-agent`（CT110） | `192.168.1.110` | 2 核 / 2 GB / 16 GB | Jenkins agent，三个互相隔离的执行身份 | `deploy-jenkins-agent.yml`，只从 Mac 运行 |
 | `gitea`（CT119） | `192.168.1.119`，HTTP `3000`、SSH `2222` | 1 核 / 1 GB / 8 GB | Git 服务 | `deploy-gitea.yml` |
 
-Jenkins 和 Gitea 都只在局域网提供服务，不加入 tailnet。唯一的公网入口是 Cloudflare Tunnel 上的 GitHub webhook 路径。两者之间以及 agent 的连接都是明文 HTTP，部署时的 SSH 也不核对主机密钥，因此安全性依赖局域网可信。
+Jenkins 和 Gitea 都只在局域网提供服务，不加入 tailnet。没有公网入口：Cloudflare Tunnel 还在 CT107 上运行，但对所有请求都返回 404。两者之间以及 agent 的连接都是明文 HTTP，部署时的 SSH 也不核对主机密钥，因此安全性依赖局域网可信。
 
 ## Jenkins 设计与配置
 
@@ -97,7 +81,6 @@ JCasC（Configuration as Code）让 Jenkins 从文件加载配置。模板是 `a
 |------|----------|
 | 三个 agent 节点、内置 executor 数 | JCasC |
 | 全局锁 `iac-global` | JCasC |
-| GitHub webhook 签名校验 | JCasC（引用凭据 `github-webhook-secret`） |
 | Gitea 服务器 `homelab-gitea`（`http://192.168.1.119:3000`，不自动建 webhook） | JCasC |
 | JCasC、`remote-file` 及其依赖（共 9 个插件） | `jenkins` role，按 BOM 的 `managed_plugins` 安装 |
 | 其他插件 | 手工安装，BOM 只记录版本；安全升级用 `upgrade-jenkins-security.yml` |
@@ -121,7 +104,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 |------|----------|----------|------------------|
 | `iac-deploy` | 本仓库 `main` 的部署（尚未启用） | 按阶段绑定 | Jenkins、`192.168.1.50` 和 `.52` 的 PVE API、CT106 SSH |
 | `iac-apps` | 私有应用部署，如 n8n-rental | 按阶段绑定 | Jenkins、Gitea（HTTP 和 SSH）、CT106 SSH、内部反向代理 443 |
-| `iac-validate` | PR 代码的检查；计划中还有 `oink/*` 和 `mirror-check` | **没有**；部分阶段会绑定 Claude token 或 `oink-bot` token | Jenkins、Gitea HTTP |
+| `iac-validate` | PR 代码的检查、`mirror-check`；计划中还有 `oink/*` | **没有**；部分阶段会绑定 Claude token 或 `oink-bot` token | Jenkins、Gitea HTTP |
 
 隔离措施：
 
@@ -141,13 +124,14 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 
 | 作业 | 代码来源 | Pipeline 文件 | 运行位置 | 触发 | 状态 |
 |------|----------|---------------|----------|------|------|
-| `IaC-Homelab-Pipeline` | GitHub `main` | `Jenkinsfile` | controller | GitHub push | 生效 |
+| `IaC-Homelab-Pipeline` | Gitea `homelab/IaC` `main` | `Jenkinsfile` | controller | Gitea push（带令牌） | 生效 |
+| `pr/repo-validation` | Gitea `homelab/IaC` 的 PR | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | Gitea PR webhook | 生效 |
+| `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | Gitea PR webhook | 生效 |
+| `mirror-check` | Gitea `homelab/IaC` `main` | `ci/jenkins/Jenkinsfile-mirror-check` | `iac-validate` | 每 15 分钟 | 生效 |
 | `n8n-rental` | Gitea `admin/n8n-rental` `main` | `Jenkinsfile-peer` | `iac-apps` | Gitea push（带令牌） | 生效 |
-| `pr/repo-validation` | Gitea `homelab/IaC-staging` 的 PR | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | 手动扫描 | 演练通过，等待切换 |
-| `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | 手动扫描 | 演练通过，等待切换 |
 | `Webhook-Router` | GitHub `master` | `Jenkinsfile-webhook-router` | controller | NetBox webhook | 旧作业，仍指向旧分支名 |
 
-`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery`、`oink/*` 和 `mirror-check` 的代码已在仓库里，作业还没启用。
+`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery` 和 `oink/*` 的代码已在仓库里，作业还没启用。`mirror-check` 只按时间运行，不接推送 webhook：镜像本来就有最多一分钟的延迟，推送当时检查没有意义。
 
 ### 凭据
 
@@ -155,8 +139,8 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 
 | 位置 | 凭据 | 用途 |
 |------|------|------|
-| 全局 | `github-ssh-key` | 从 GitHub 拉取本仓库 |
-| 全局 | `github-webhook-secret` | 校验 GitHub webhook 签名 |
+| 全局 | `gitea-webhook-token` | 校验 Gitea 推送 webhook 的令牌；原件是 Vault 的 `vault_jenkins_gitea_webhook_token` |
+| 全局 | `github-ssh-key`、`github-webhook-secret` | 迁移前使用；与 GitHub 插件一起清理 |
 | 全局 | `ansible-vault-password` | 解密 Ansible Vault |
 | 全局 | `proxmox-deploy`、`ansible-deploy-ssh` | 为 `Jenkinsfile-peer` 准备的部署凭据 |
 | 全局 | `n8n-api-key`、`ct106-publish-ssh`、`google-clasp` 等 | 应用部署 |
@@ -178,15 +162,14 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | Webhook 目标 | 只允许本机和内网地址（`loopback, private`） |
 | 整机备份 | pve0 每天 03:30，本地保留 3 份 |
 
-整机备份的 PBS 副本由 HA 的 T7910 流程另外制作，间隔 3～7 天。整机恢复会让仓库回到备份时的状态，所以切换后恢复 Gitea 时，必须先和 GitHub 镜像对账，再允许写入。
+整机备份的 PBS 副本由 HA 的 T7910 流程另外制作，间隔 3～7 天。整机恢复会让仓库回到备份时的状态，所以恢复 Gitea 后，必须先和 GitHub 镜像对账，再允许写入。
 
 ### 组织、仓库和账号
 
 | 名称 | 类型 | 说明 |
 |------|------|------|
 | `homelab` | 组织（公开） | 存放 IaC 仓库；Jenkins 匿名拉取代码 |
-| `homelab/IaC-staging` | 仓库 | 从 GitHub 导入的演练副本，切换完成后删除 |
-| `homelab/IaC` | 仓库 | 切换时建立，成为唯一可写的主仓库 |
+| `homelab/IaC` | 仓库 | 唯一可写的主仓库；历史 issue、PR 和评论从 GitHub 导入，编号不变 |
 | `admin/n8n-rental` | 仓库 | 私有应用，已在使用 |
 | `admin` | 用户 | 管理员 |
 | `jenkins-ci` | 机器人 | 回写检查结果；对仓库可写、非管理员，不能登录网页 |
@@ -194,11 +177,11 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 
 开发者用官方命令行工具 `gt` 操作 PR，用 SSH 端口 2222 推送代码。
 
-### 分支保护与镜像（切换时配置）
+### 分支保护与镜像
 
 - `main` 只能通过 PR 更新，禁止强推和删除。
 - 两项 Jenkins 检查必须通过，落后于 `main` 的 PR 不能合并。
-- 管理员仍可绕过，用于应急；“不强推 `main`”靠约定保证（迁移设计 Q6）。
+- 管理员仍可绕过（`gt pr merge --admin`），只用于应急，agent 未经逐次授权不得使用；“不强推 `main`”靠约定保证（迁移设计 Q6）。
 - CT119 上的定时器每分钟把 `main` 和标签推到 GitHub，方向只有这一个，不强推。它用 SSH 部署密钥，由 `gitea` role 下发；Gitea 自带的 push mirror 不支持 SSH，所以不用。
 - GitHub 规则集只允许这把部署密钥写入，本人直接推送也会被拒。
 - 未合并的 PR 分支只在 Gitea 上，不会同步到公开的 GitHub。
@@ -207,72 +190,11 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 
 ## PR 验证
 
-### 现在：GitHub Actions
-
-规则集 `Protect main` 要求经 PR 合并、分支不落后于 `main`，且 `repo-validation` 和 `review-policy-gate` 都通过。没有任何账号可以绕过。
-
-#### `repo-validation`：确定性检查
-
-`.github/workflows/repo-validation.yml` 先用 `scripts/ci/classify-pr.sh` 判断改了什么，再由 `scripts/ci/validate-repository.sh` 只运行相关检查：
-
-- **Terraform**：格式检查、不连接 backend 的 `init` 和 `validate`，不运行 `plan`；`terraform/oci` 有改动时，还运行使用模拟 provider 的 `terraform test`。
-- **Shell 和 Python**：语法检查；有 Python 改动时，再加上 Jenkins agent 相关的回归测试。
-- **Ansible**：`ansible-lint` 和语法检查，使用 CI 专用 inventory，不读 Vault，不连接主机。
-- **文档**：文档一致性检查和 Hugo 构建。
-- **契约测试**：`tests/ci/` 下的测试，以及相关代码变化时的 `tests/gateway-backup/`。GitHub runner 上设了 `REPO_VALIDATION_REQUIRE_ALL=1`，选中的测试如果因为缺少条件而没有运行（`NOT RUN`），就算失败。与改动无关的检查仍会正常跳过。
-
-它只有 `contents: read` 权限，不使用仓库 secret，也不写入外部系统。Draft PR 同样会运行；新提交会取消旧的运行。
-
-#### `review-policy-gate`：AI 评审门禁
-
-`Claude Review` workflow 里，`claude-review` 每次运行只调用一次 SHA-pinned Claude Code Action，并产生顶层字段仅为 `status` 与 `findings` 的有界 structured verdict；`review-verdict` job 用 `jq` 校验该 JSON，再由确定性 renderer 生成当前 HEAD 的评论；最后由 `review-policy-gate` job 根据前面各 job 的结果判定是否放行。评论不是 gate 输入，也不会触发第二次模型调用。GitHub event 是 repository、PR number 与 HEAD SHA 的唯一身份来源，模型不回显这些事实。
-
-workflow 监听 `opened`、`synchronize`、`ready_for_review` 与 `reopened`，所有 job 仅在 PR 非 Draft 时运行：直接创建 Ready PR 时在 `opened` 首次审查；Draft PR 在 `ready_for_review` 首次审查；Ready 后的新 commit 通过 `synchronize` 复审。同一 PR 的新事件会取消旧 run。Fork PR 在模型步骤前明确失败，不获得模型凭据。
-
-模型只能读取 checkout 和执行受限的本地 Git 命令；Claude Action 显式接收当前 job 的只读 `github.token`，不申请 OIDC、GitHub write tool 或可持久化 checkout 凭据。verdict 之后分三个 job：
-
-| Job | 作用 | 权限 |
-|-----|------|------|
-| `review-verdict` | 先验证上游 job/conclusion，再以仓库自有 `jq` 检查 verdict 的完整 schema、finding 边界、相对路径、唯一 fingerprint 与 status/finding 语义；验证完成后发布带完整 HEAD marker 的评论，并判定 status：`pass`、`human_required`、`needs_fix` 输出 status 后成功 | `contents: read`、`pull-requests: write`（仅供 renderer 写评论） |
-| `human-override` | 仅在 status 为 `human_required` 或 `needs_fix` 时运行，绑定 Environment `review-override`；该 Environment 要求人工审批，job 在有人批准前停在等待状态。启动后再查本次 run 的审批记录，确认存在对 `review-override` 的 `approved`，否则失败 | `actions: read` |
-| `review-policy-gate` | Ruleset 的必需检查。只看前两个 job 的结果：`pass` 通过；`human_required` 与 `needs_fix` 仅当 `human-override` 成功时通过；其余情况（上游失败、缺 status、override 被拒绝/跳过/取消）一律失败 | 无 |
-
-这几个 job 都不 checkout 或执行 PR head 代码，也不持有 Claude 凭据或 OIDC。仓库、PR 编号与完整 HEAD SHA 从 GitHub event 取得，不从 verdict 读取或验证。上游失败、空输出、GitHub redaction、畸形 JSON、额外字段、非法路径、重复 fingerprint、语义矛盾都 fail closed；`human_required` 与 `needs_fix` 在人工批准前保持阻断。
-
-本仓库不 checkout 或执行外部 governance runtime；Claude Code Action 和 checkout 均固定到完整 commit SHA。本地 `jq` validator、policy 判定与审批确认都保留在 workflow 中，并由 `tests/ci/review-policy-gate-test.sh` 的 contract fixtures 覆盖。Ruleset `Protect main` 把 `review-policy-gate` 与 `repo-validation` 列为严格必需检查，没有 bypass actor。不配置 Fixer 或自动合并，也不改变 Jenkins。Dedicated Fixer App 已延后；阻断 finding 当前由人工或交互式 agent 修复，新 HEAD 会自动重新进入完整流程。
-
-##### 人工放行（`human_required` 与误报的 `needs_fix`）
-
-模型在无法可靠完成审查时给出 `human_required`，例如 PR 只改了加密的 Vault 文件，CI 中没有 Vault 密码，无法核实内容。这类结论不代表有可修的问题，因此允许人工放行。
-
-`needs_fix` 默认应修复后由新 HEAD 重新审查。只有维护者核实**全部** blocking finding 都是误报时才放行，并在 Approve 理由里写明每条 finding 为何是误报；例如 IaC #431 中，审核器把上游 bootstrap 刻意不同的文件版本头判为不一致。没有这条通道时，误报只能靠迁就审核器改代码或反复重跑。
-
-放行方式是 GitHub 网页上的 Environment 部署审批：
-
-1. 审查评论中 Status 为 `human_required` 或 `needs_fix`，并附有 “Human override” 说明；PR 上 `review-policy-gate` 显示为等待中。
-2. 维护者打开该 PR 对应的 `Claude Review` workflow run，点击 “Review deployments”，勾选 `review-override`，填写理由后 Approve。点 Reject 则 `review-policy-gate` 失败。
-3. `human-override` 确认审批记录后成功，`review-policy-gate` 随之通过。
-
-审批属于这一次 workflow run，run 只针对事件中的 head SHA，因此放行天然绑定当前 HEAD。推送新 commit 时，`concurrency` 取消旧 run（包括等待审批中的 run），新 HEAD 重新审查；若仍为 `human_required` 或 `needs_fix`，需要重新审批。重跑同一 run 的 `human-override` 也会再次进入审批。
-
-Environment `review-override` 的设置（仓库 Settings → Environments，属于仓库设置变更，需单独授权后由维护者在网页上完成）：
-
-- Required reviewers：`blue126`。
-- Prevent self-review：关闭。PR 由 `blue126` 账号推送，开启后无人能批准。
-- Deployment branches and tags：No restriction（PR 的 ref 不是受保护分支）。
-- 不配置 Environment secrets 或 variables。
-
-如果 Environment 被删除，GitHub 会在下次引用时自动重建一个没有审批人的同名 Environment；此时 `human-override` 会立即启动，但查不到审批记录而失败，仍然 fail closed。
-
-已知限制：GitHub 的部署审批也可以用 API 完成（`POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`）。agent 目前使用 `blue126` 的 gh 登录（classic `repo` 范围），技术上能代为审批，所以“必须由人在网页上点击”目前靠约定，不靠权限。要把它变成硬约束，需要把 agent 的 gh 登录换成不含 Deployments 与 Administration 写权限的 fine-grained PAT。另外，`pull_request` 事件运行的是 PR head 上的 workflow，修改本 workflow 的 PR 可以改变门禁本身，这类 PR 应由人逐行审阅。
-
-### 切换后：Jenkins
-
 两个 Multibranch 项目放在 `pr/` 文件夹，只发现 PR，不构建普通分支。
 
 | 项目 | 检查内容 | Gitea 上显示的名称 |
 |------|----------|--------------------|
-| `pr/repo-validation` | gitleaks，加上与 GitHub 相同的 `validate-repository.sh` | `pr/repo-validation/pipeline/pr-main` |
+| `pr/repo-validation` | gitleaks，加上 `validate-repository.sh` | `pr/repo-validation/pipeline/pr-main` |
 | `pr/claude-review` | Claude 评审，结论不是 `pass` 就失败 | `pr/claude-review/pipeline/pr-main` |
 
 #### 关键设计
@@ -295,13 +217,25 @@ flowchart LR
     H --> X["清理并回写结果"]
 ```
 
+`scripts/ci/classify-pr.sh` 先判断改了什么，`scripts/ci/validate-repository.sh` 再只运行相关检查：
+
+- **Terraform**：格式检查、不连接 backend 的 `init` 和 `validate`，不运行 `plan`；`terraform/oci` 有改动时，还运行使用模拟 provider 的 `terraform test`。
+- **Shell 和 Python**：语法检查；有 Python 改动时，再加上 Jenkins agent 相关的回归测试。
+- **Ansible**：`ansible-lint` 和语法检查，使用 CI 专用 inventory，不读 Vault，不连接主机。
+- **文档**：文档一致性检查和 Hugo 构建。
+- **契约测试**：`tests/ci/` 下的测试，以及相关代码变化时的 `tests/gateway-backup/`。
+
+其他约束：
+
 - 单次构建限时 60 分钟，保留 20 次记录；同一 PR 的新构建会取消旧构建。
 - gitleaks 在运行任何 PR 代码之前执行，配置也取自 `main`。误报在 `.gitleaks.toml` 里豁免：规则、文件和值必须同时匹配，并写明原因。
 - 需要 root 的测试（网络命名空间、`sudo nft -c`）在 Jenkins 上跳过，改到相关文件时由本人在别处补跑（迁移设计 Q1）。
 
 #### `pr/claude-review` 的步骤
 
-PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。它与 GitHub 版有两点不同：PR 页面上没有评论；没有 `review-override` 人工放行，遇到误报只能重新评审，或由管理员在 Gitea 上绕过。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审；GitHub 版则是跳过草稿。
+PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。PR 页面上没有评论，评审内容只在 Jenkins 里。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审。
+
+结论的含义：`needs_fix` 要修复后重新评审；`human_required` 表示模型无法可靠完成审查，例如 PR 只改了加密的 Vault 文件。两者都会挡住合并，没有单独的放行按钮：确认是误报，或人工核实过内容后，由管理员在 Gitea 上绕过检查合并，并在 PR 里写明理由。
 
 #### 怎么看结果
 
@@ -309,7 +243,7 @@ PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只�
 2. 在 Jenkins 构建页点 **Stages**，看是哪一步失败。
 3. 点 **Console Output** 看完整日志。
 
-目前没有配置 PR webhook，新 PR 或新提交需要在项目页点 **Scan Multibranch Pipeline Now** 才会被发现。
+新 PR 和新提交由 Gitea 的 PR webhook 通知 Jenkins。没有自动开始时，在 Gitea 仓库设置的 webhook 页查看投递记录并重新投递，或在 Jenkins 项目页点 **Scan Multibranch Pipeline Now**。
 
 ## 部署流水线
 
@@ -340,14 +274,11 @@ flowchart LR
 
 ### 触发
 
-1. GitHub 在 `main` 有推送时，向 `https://jenkins.willfan.me/github-webhook/` 发送事件。
-2. Cloudflare Tunnel 只转发路径中含有 `/github-webhook/` 的请求，其他返回 404。这里是正则匹配，还没有按 AD-13 写成精确的 `^/github-webhook/$`，所以 `/x/github-webhook/y` 也会到达 Jenkins，由 Jenkins 自己的登录验证拒绝（实测 403）。
-3. Jenkins 用 `github-webhook-secret` 校验 HMAC-SHA256 签名，未签名或签名错误的请求返回 400（AD-13）。
-4. 作业从 GitHub 拉取 `main` 并开始构建。
+1. Gitea 在 `main` 有推送（PR 合并也是推送）时，向 `http://192.168.1.107:8080/generic-webhook-trigger/invoke` 发送事件，令牌放在 `Authorization` 头里。
+2. Generic Webhook Trigger 插件核对令牌，并且只接受 `refs/heads/main`；没有令牌或令牌错误时不触发任何作业（AD-13）。
+3. 作业从 Gitea 匿名拉取 `main` 并开始构建。推送内容只用来触发，不决定构建什么。
 
-轮换 secret 时，要同时更新 Vault 的 `vault_jenkins_github_webhook_secret`、GitHub webhook 和 Jenkins 凭据。
-
-切换后，改用 Gitea 内网 webhook 加令牌触发：触发器只接受 `refs/heads/main`，再核对推送的 SHA。漏掉的推送要在 Gitea 里重新投递；Cloudflare Tunnel 上的入口随之停用（迁移设计 D3）。
+漏掉的推送要在 Gitea 的 webhook 页重新投递；下一次推送也会把它一起带上。轮换令牌的步骤见[运维手册](../guides/gitea-primary-operations.md)。
 
 ### 阶段详解
 
@@ -483,12 +414,13 @@ Proxmox 主机的 inventory 由 `cloud.terraform` 插件从复制来的 state �
 
 | 现象 | 原因与处理 |
 |------|------------|
-| PR 在 Jenkins 上没有构建 | 还没有 webhook，手动扫描一次 |
+| PR 在 Jenkins 上没有构建 | 查看 Gitea webhook 的投递记录，重新投递，或手动扫描一次 |
 | Gitea 上的检查一直 pending | 名称以 `pr/` 开头的，先看 Jenkins 是否在排队；构建已结束却仍是 pending，说明结果没有写回，查看构建日志；其他名称来自 Gitea Actions，没有 runner，不会有结果 |
 | gitleaks 报 `leaks found` | 先确认是不是真密钥。是真的就立即作废并更换，即使分支还没合并；确认是误报，再往 `.gitleaks.toml` 加豁免 |
 | PR 检查提示工具版本不符 | 分支太旧，先更新到最新 `main` |
 | 清理证明失败 | 先检查 CT110 上 `iac-validate` 的残留，再继续构建 |
-| 推送 `main` 后没有触发部署 | 查看 GitHub webhook 的投递记录和 CT107 的 `cloudflared` 服务 |
+| 推送 `main` 后没有触发部署 | 查看 Gitea webhook 的投递记录和返回内容，重新投递 |
+| `mirror-check` 失败 | 看 CT119 上 `gitea-github-mirror.service` 的日志；两边分叉时停下来人工判断，不要强推 |
 | 批准超时或部署失败 | 改动会在下一次构建里重新出现 |
 | Apply 拒绝执行 plan | 重新开始一次构建，不要重放或从中间重启 |
 
@@ -530,21 +462,9 @@ def items = [] as Set
 env.RESULT = items.toList().unique().join(',')
 ```
 
-## 迁移进度与已知限制
+## 已知限制
 
-截至 2026-12-23：
-
-| 步骤 | 状态 |
-|------|------|
-| Gitea 搬到独立的 CT119 | 完成 |
-| CT110 增加 `iac-validate`，JCasC 接管 controller | 完成 |
-| 临时仓库导入并核对 | 完成 |
-| `pr/repo-validation` 在临时仓库试跑 | 进行中，还没有一次完整通过 |
-| `pr/claude-review` 试跑、违规 PR 测试 | 未开始 |
-| 切换主仓库、webhook 和镜像 | 未开始 |
-| 部署移交给 CT110 | 未开始，在主仓库切换之后 |
-
-切换前还要完成：重放已合并的 PR，确认结论与 GitHub 一致；故意违规的 PR 让两项检查都失败；确认回写结果的提交就是实际检查的提交；记录 CT110 的资源用量；为 `oink/*` 作业单独配置凭据，它们用不到 `pr/` 文件夹里的凭据。
+主仓库迁移的决策、演练和切换记录见[迁移设计](../planning/2026-12-18-iac-gitea-primary-migration.md)。部署还没有移交给 CT110。
 
 `Jenkinsfile-peer` 还不能直接替代现在的 `Jenkinsfile`。启用前要解决：
 
@@ -555,13 +475,15 @@ env.RESULT = items.toList().unique().join(',')
 - `terraform/proxmox` 的主机保护检查和 `ci/tfstate-writers.yml` 的写入方登记要同时更新。
 - 它只接受 Gitea webhook 触发，不能手动点 Build Now；批准限时 60 分钟，且只有 `iac-approvers` 能批准。
 
-已知限制：
+其他限制：
 
 - 部署作业仍在 controller 上运行，等待批准时会占用 executor。
 - 部署凭据仍是全局凭据，还没有按文件夹隔离。
 - Jenkins 作业由手工创建，重建 controller 时要靠备份恢复。
-- 只有生产环境，没有部署用的 staging；`IaC-staging` 只用来演练 PR 检查。
-- 构建失败没有主动通知。`mirror-check` 启用并设置 `MIRROR_CHECK_MAIL_TO` 后会发邮件，其他作业都没有。架构要求审批前和失败时发邮件，尚未落实。
+- 只有生产环境，没有部署用的 staging。
+- 文档整理（`pr/doc-discovery`、`oink/*`）还没启用：需要 `oink-bot` 账号和它们自己的凭据。
+- PR 评论里的 `@claude` 没有替代；Gitea 只在局域网可用，云端会话无法向主仓库推送。
+- 构建失败没有主动通知。`mirror-check` 设置 `MIRROR_CHECK_MAIL_TO` 后会发邮件，其他作业都没有。架构要求审批前和失败时发邮件，尚未落实。
 
 ## 相关文件
 
@@ -573,8 +495,8 @@ ci/toolchain-bom.yml                     # 版本与校验值
 ci/agent-jobs.yml                        # 作业、节点和凭据登记
 ci/tfstate-writers.yml                   # Terraform state 写入方
 .gitleaks.toml                           # 密钥扫描配置与豁免
-.github/workflows/                       # 现行 PR 检查与 Pages 发布
-scripts/ci/                              # GitHub 和 Jenkins 共用的检查脚本
+.github/workflows/docs-pages.yml         # 在 GitHub 镜像上发布 Pages
+scripts/ci/                              # PR 检查脚本
 scripts/jenkins/changed-files.sh         # 计算待部署的改动
 ansible/roles/jenkins/                   # controller 配置
 ansible/roles/jenkins-agent/             # CT110 身份、出站规则和 agent 服务

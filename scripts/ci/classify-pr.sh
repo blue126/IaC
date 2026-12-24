@@ -92,7 +92,7 @@ while IFS= read -r -d '' changed_file; do
       README.md | */README.md | CLAUDE.md | \
       tools/check-doc-claims.py | tools/doc-gardening/* | \
       tests/doc-claims/* | tests/doc-gardening/* | \
-      .github/workflows/doc-accuracy.yml | .github/workflows/docs-pages.yml)
+      .github/workflows/docs-pages.yml)
       docs_applicable=true
       ;;
   esac
@@ -131,7 +131,7 @@ while IFS= read -r -d '' changed_file; do
   esac
 
   case "${changed_file}" in
-    .github/workflows/* | .github/actions/* | .github/CODEOWNERS | AGENTS.md | Jenkinsfile* | \
+    .github/workflows/* | .github/actions/* | .github/CODEOWNERS | ci/jenkins/* | AGENTS.md | Jenkinsfile* | \
       scripts/ci/* | tests/ci/* | scripts/get-secrets.sh | scripts/refresh-terraform-state.sh | \
       ansible/inventory/group_vars/all/vault.yml)
       governance_sensitive=true

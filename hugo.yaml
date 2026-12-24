@@ -11,6 +11,7 @@ markup:
 
 params:
   description: Terraform and Ansible homelab infrastructure documentation / 家庭实验室基础设施文档
+  # Read-only mirror; the primary repository on Gitea is LAN-only.
   github_repo: https://github.com/blue126/IaC
   github_branch: main
   offline_search: true

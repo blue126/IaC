@@ -3,7 +3,7 @@
 
 Every job entry must reference an existing pipeline file and a node defined in
 the controller's jenkins_casc_nodes, and run as that node's user. Peer jobs stay
-disabled, bind no HCP credential, carry no runner-era `profile` key, and a job
+disabled unless listed by name with recorded evidence, bind no HCP credential, carry no runner-era `profile` key, and a job
 running Jenkinsfile-peer records `lightweight_checkout: false`. Pull-request,
 oink and mirror-check jobs run only on iac-validate, deployment jobs never do,
 and iac-validate jobs bind only the two lane tokens, each in the one stage the
@@ -37,7 +37,7 @@ EXPECTED_LANE_STAGES = {
     "mirror-check": {},
 }
 # Peer jobs that may be enabled: listed by name, and only with recorded evidence.
-ENABLED_PEER_EXCEPTIONS = {"n8n-rental"}
+ENABLED_PEER_EXCEPTIONS = {"n8n-rental", "pr/repo-validation", "pr/claude-review", "mirror-check"}
 PEER_PIPELINE = "Jenkinsfile-peer"
 UNRECOGNISED = "credentials_by_stage_unrecognised"
 
@@ -313,7 +313,7 @@ class AgentJobsContractTests(unittest.TestCase):
         for name, job in lane.items():
             with self.subTest(job=name):
                 self.assertEqual(job["node"], LANE_IDENTITY)
-                self.assertIs(job["enabled"], False)
+                self.assertIs(job["enabled"], name in ENABLED_PEER_EXCEPTIONS)
                 self.assertEqual(job.get("credentials_by_stage", {}), EXPECTED_LANE_STAGES[name])
                 self.assertTrue(job["pipeline"].startswith("ci/jenkins/Jenkinsfile-"))
 
@@ -344,9 +344,9 @@ class AgentJobsContractTests(unittest.TestCase):
             with self.subTest(credential=credential):
                 self.assertTrue(problems(parse_jobs(text), self.nodes))
 
-    def test_enabled_lane_job_is_refused(self):
+    def test_enabled_unlisted_lane_job_is_refused(self):
         jobs = copy.deepcopy(self.jobs)
-        jobs["mirror-check"].update(enabled=True, evidence="some evidence")
+        jobs["oink/doc-publisher"].update(enabled=True, evidence="some evidence")
         self.assertTrue(problems(jobs, self.nodes))
 
     def test_peer_pipeline_without_lightweight_checkout_false_is_refused(self):

@@ -4,6 +4,10 @@ This removable presentation layer mounts the repository `docs/` directory withou
 
 本展示层直接挂载仓库 `docs/`，不复制正文；它发布 HTML、本地搜索、Mermaid、逐页 Markdown alternate 和 `/llms.txt`。构建不持有生产凭据，也不负责判定文档事实是否准确。
 
+The site links to `github.com/blue126/IaC`, the read-only mirror; changes go through pull requests on Gitea.
+
+站点链接指向只读镜像 `github.com/blue126/IaC`；修改要在 Gitea 上提 PR。
+
 ## Local build / 本地构建
 
 Required versions / 固定版本：

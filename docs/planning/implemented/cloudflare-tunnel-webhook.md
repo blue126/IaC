@@ -1,5 +1,7 @@
 # Cloudflare Tunnel 实现 GitHub Webhook 推送触发
 
+> **已退役（2026-12-24）**：主仓库迁到 Gitea 后，webhook 只走内网，Tunnel 不再转发 `/github-webhook/`。现行做法见 [CI/CD 架构](../../architecture/cicd-architecture.md)。以下保留为历史记录。
+
 > 替代 Poll SCM，实现 Git push 秒级触发 Jenkins Pipeline
 
 ## 背景

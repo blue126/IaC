@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Register deferred-work entries as GitHub issues and reconcile their lifecycle.
+"""Register deferred-work entries as Gitea issues and reconcile their lifecycle.
 
 `_bmad-output/implementation-artifacts/deferred-work.md` is a BMAD-owned,
 append-only ledger. BMAD skills may only append entries and are explicitly told
 never to modify existing ones, so the file itself never records that an entry
-was completed or cancelled. This script keeps GitHub as the *status* carrier
+was completed or cancelled. This script keeps Gitea as the *status* carrier
 and the ledger as the *intake* carrier:
 
     BMAD appends an entry  ->  this script opens one issue per new entry
@@ -14,7 +14,10 @@ and the ledger as the *intake* carrier:
 
 The ledger is never rewritten. Retirement is expressed by appending a
 `retired:` record, which preserves BMAD's append-only contract, and the script
-propagates it to GitHub so both sides converge.
+propagates it to the issue so both sides converge.
+
+Issues of this repository live on Gitea and are reached with `gt api`. A route
+may still point an entry at a GitHub repository; those go through `gh`.
 
 Identity: BMAD's entry format carries no id, so one is derived from the entry
 content. `source_spec` alone is not unique (one spec produced 11 entries), and
@@ -57,13 +60,15 @@ from typing import Any
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 LEDGER_PATH = REPOSITORY_ROOT / "_bmad-output/implementation-artifacts/deferred-work.md"
-MAPPING_PATH = REPOSITORY_ROOT / ".github/deferred-sync-map.json"
+MAPPING_PATH = REPOSITORY_ROOT / "ci/deferred-sync-map.json"
 
-DEFAULT_REPOSITORY = "blue126/IaC"
+DEFAULT_REPOSITORY = "homelab/IaC"
+GITEA_OWNER = "homelab/"
 DEFAULT_LABEL = "enhancement"
 
 ALLOWED_RETIRE_REASONS = ("completed", "not_planned", "superseded")
-# GitHub only accepts two close reasons; the ledger keeps the finer distinction.
+# GitHub only accepts two close reasons and Gitea none; the ledger keeps the
+# finer distinction.
 CLOSE_REASON = {
     "completed": "completed",
     "not_planned": "not planned",
@@ -80,7 +85,7 @@ ISSUE_URL = re.compile(r"https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/is
 
 
 class SyncError(RuntimeError):
-    """Raised when the ledger or the GitHub interaction cannot be trusted."""
+    """Raised when the ledger or the issue tracker cannot be trusted."""
 
 
 @dataclass
@@ -400,7 +405,44 @@ def gh(arguments: list[str]) -> subprocess.CompletedProcess[str]:
     return result
 
 
+def on_gitea(repository: str) -> bool:
+    return repository.startswith(GITEA_OWNER)
+
+
+def gitea(method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+    """Call the Gitea API through gt, which holds the login."""
+    command = ["gt", "api", "-X", method, path]
+    if payload is not None:
+        command += ["--input", "-"]
+    result = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+        input=None if payload is None else json.dumps(payload),
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise SyncError(f"gt api {method} {path} failed: {detail[:300]}")
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise SyncError(f"unexpected gt output for {method} {path}") from error
+
+
+def gitea_label_id(repository: str, label: str) -> int:
+    for item in gitea("GET", f"repos/{repository}/labels?limit=50"):
+        if item.get("name") == label:
+            return int(item["id"])
+    raise SyncError(f"label {label!r} does not exist in {repository}")
+
+
 def issue_state(repository: str, number: int) -> str:
+    if on_gitea(repository):
+        state = gitea("GET", f"repos/{repository}/issues/{number}").get("state")
+        if state not in ("open", "closed"):
+            raise SyncError(f"unexpected state {state!r} for issue #{number}")
+        return state.upper()
     result = gh(
         ["issue", "view", str(number), "--repo", repository, "--json", "state"]
     )
@@ -446,6 +488,23 @@ def find_issue_by_marker(repository: str, entry_id: str) -> int | None:
 
 
 def create_issue(repository: str, entry: Entry, label: str) -> int:
+    if on_gitea(repository):
+        issue = gitea(
+            "POST",
+            f"repos/{repository}/issues",
+            {
+                "title": entry.issue_title(),
+                "body": render_body(entry),
+                "labels": [gitea_label_id(repository, label)],
+            },
+        )
+        try:
+            return int(issue["number"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise SyncError(
+                "an issue was created but its number could not be determined; "
+                f"search {repository} for marker deferred-work:{entry.entry_id}"
+            ) from error
     result = gh(
         [
             "issue",
@@ -475,6 +534,9 @@ def create_issue(repository: str, entry: Entry, label: str) -> int:
 
 
 def close_issue(repository: str, number: int, reason: str) -> None:
+    if on_gitea(repository):
+        gitea("PATCH", f"repos/{repository}/issues/{number}", {"state": "closed"})
+        return
     gh(
         [
             "issue",
@@ -636,7 +698,7 @@ def sync(
                 if recorded.isdigit() and int(recorded) != number:
                     mismatched_issue.append((entry.entry_id, number, recorded))
                 if retirement.get("reason_valid") != "yes":
-                    # An unsupported reason must not silently become a GitHub
+                    # An unsupported reason must not silently become an issue
                     # close: `completed` and `not planned` differ in history.
                     invalid_retirements.append(entry.entry_id)
                     continue
@@ -714,7 +776,7 @@ def sync(
         print("   these are still registered; close one and retire it if duplicated")
 
     if closed_but_active:
-        print("\n-- closed on GitHub, not retired in the ledger --")
+        print("\n-- closed in the tracker, not retired in the ledger --")
         for entry, number in closed_but_active:
             print(f"   #{number}  {entry.entry_id}  {entry.summary[:64]}")
         print("   append to deferred-work.md:")
@@ -724,7 +786,7 @@ def sync(
             print(f"       issue: {number}")
 
     if retired_but_open:
-        print("\n-- retired in the ledger, still open on GitHub --")
+        print("\n-- retired in the ledger, still open in the tracker --")
         for entry_id, number, reason in retired_but_open:
             print(f"   #{number}  {entry_id}  reason={reason or '?'}  -> will be closed")
 
@@ -734,7 +796,7 @@ def sync(
             print(f"   {entry_id}  issue={issue or '?'}  (check the id for a typo)")
 
     if not apply:
-        print("\ndry-run: no GitHub writes performed")
+        print("\ndry-run: no issue writes performed")
         return 0
 
     created = 0

@@ -116,6 +116,7 @@
       failed_when:
         - service_install.rc != 0
         - "'already exists' not in (service_install.stderr | default(''))"
+        - "'already installed' not in (service_install.stderr | default(''))"
       changed_when: service_install.rc == 0
 
     - name: Enable and start cloudflared service

@@ -18,9 +18,9 @@ from typing import Any
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 TOOL_ROOT = REPOSITORY_ROOT / "tools/doc-gardening"
-WORKFLOW = REPOSITORY_ROOT / ".github/workflows/doc-candidate-discovery.yml"
-PROPOSAL_WORKFLOW = REPOSITORY_ROOT / ".github/workflows/doc-proposal.yml"
-PUBLISHER_WORKFLOW = REPOSITORY_ROOT / ".github/workflows/doc-publisher.yml"
+DISCOVERY_PIPELINE = REPOSITORY_ROOT / "ci/jenkins/Jenkinsfile-pr-doc-discovery"
+PROPOSAL_PIPELINE = REPOSITORY_ROOT / "ci/jenkins/Jenkinsfile-oink-doc-proposal"
+PUBLISHER_PIPELINE = REPOSITORY_ROOT / "ci/jenkins/Jenkinsfile-oink-doc-publisher"
 sys.path.insert(0, str(TOOL_ROOT))
 import contract  # noqa: E402
 
@@ -791,100 +791,64 @@ class CandidateDiscoveryTest(unittest.TestCase):
                 self.fixture.base,
             )
 
-    def test_workflow_is_read_only_bounded_base_only_and_non_target(self) -> None:
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("pull_request:", workflow)
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertIn("DRAFT:", workflow)
-        self.assertIn("HEAD_REPOSITORY:", workflow)
-        self.assertNotIn("pull-requests: write", workflow)
-        self.assertNotIn("issues: write", workflow)
-        self.assertEqual(workflow.count("CLAUDE_CODE_OAUTH_TOKEN"), 1)
-        self.assertIn("--model claude-opus-5", workflow)
-        self.assertIn("--max-turns 3", workflow)
-        self.assertNotIn("--max-turns 1", workflow)
-        self.assertNotIn("--max-turns 2", workflow)
-        self.assertNotIn("--system-prompt", workflow)
-        self.assertNotIn('--tools ""', workflow)
-        self.assertNotIn("--strict-mcp-config", workflow)
-        self.assertIn('--allowedTools "Read"', workflow)
-        self.assertNotIn("--disallowedTools", workflow)
-        self.assertIn("--json-schema", workflow)
+    def test_discovery_pipeline_is_read_only_and_bounded(self) -> None:
+        pipeline = DISCOVERY_PIPELINE.read_text(encoding="utf-8")
+        self.assertIn("startsWith('WIP:')", pipeline)
+        self.assertEqual(pipeline.count("credentialsId:"), 1)
+        self.assertIn("credentialsId: 'claude-code-oauth-token'", pipeline)
+        self.assertIn("--model claude-opus-5 --max-turns 3 --allowedTools \"Read\"", pipeline)
+        self.assertNotIn("Bash(", pipeline)
+        self.assertIn("--json-schema", pipeline)
         schema = json.loads((TOOL_ROOT / "schemas/claim-candidates-v2.json").read_text())
         # Claude Code's --json-schema validator rejects draft 2020-12.
         self.assertEqual(schema["$schema"], "http://json-schema.org/draft-07/schema#")
-        self.assertIn("max-parallel: 1", workflow)
-        self.assertIn("timeout-minutes: 5", workflow)
-        self.assertIn("retention-days: 14", workflow)
-        self.assertIn("verify-manifest", workflow)
-        self.assertIn("--run-record", workflow)
-        self.assertIn(".run.json", workflow)
-        self.assertIn("candidate-report/run-records", workflow)
-        self.assertNotIn("execution_file", workflow)
-        analyze = workflow.split("\n  analyze:\n", 1)[1].split("\n  aggregate:\n", 1)[0]
-        self.assertNotIn("Bash(", analyze)
-        self.assertIn("ref: ${{ needs.prepare.outputs.base }}", analyze)
-        self.assertNotIn("ref: ${{ needs.prepare.outputs.head }}", analyze)
-        self.assertNotIn("git checkout", analyze)
-        self.assertNotIn("git commit", workflow)
-        self.assertNotIn("git push", workflow)
-        self.assertNotIn("gh pr", workflow)
-        self.assertNotIn("create comment", workflow.lower())
+        self.assertIn(".include | length' \"$matrix\")\" -le 5", pipeline)
+        self.assertIn("verify-manifest", pipeline)
+        self.assertIn("--run-record", pipeline)
+        self.assertIn("candidate-report/run-records", pipeline)
+        # The model runs in the merge-base worktree, after the PR checkout is dropped.
+        self.assertIn('git -C src worktree add -q --detach ../base "$MERGE_BASE"', pipeline)
+        dropped = pipeline.index("rm -rf src trusted")
+        bound = pipeline.index("credentialsId: 'claude-code-oauth-token'")
+        self.assertLess(dropped, bound)
+        self.assertLess(bound, pipeline.index("cd base", bound))
+        self.assertNotIn("git commit", pipeline)
+        self.assertNotIn("git push", pipeline)
+        self.assertNotIn("/api/v1", pipeline)
 
-    def test_manual_proposal_workflow_is_read_only_and_bounded(self) -> None:
-        workflow = PROPOSAL_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertIn("source_run_id:", workflow)
-        self.assertIn("document_id:", workflow)
-        self.assertIn("candidate_id:", workflow)
-        self.assertIn("expected_base:", workflow)
-        self.assertIn("expected_head:", workflow)
-        self.assertIn("actions: read", workflow)
-        self.assertIn("contents: read", workflow)
-        self.assertNotIn("contents: write", workflow)
-        self.assertNotIn("pull-requests: write", workflow)
-        self.assertEqual(workflow.count("CLAUDE_CODE_OAUTH_TOKEN"), 1)
-        self.assertIn('--allowedTools "Read"', workflow)
-        self.assertIn("--max-turns 3", workflow)
-        self.assertIn("bridge-candidate.py", workflow)
-        self.assertIn("validate-proposal.py", workflow)
-        self.assertNotIn("git push", workflow)
-        self.assertNotIn("gh pr", workflow)
+    def test_proposal_pipeline_is_read_only_and_bounded(self) -> None:
+        pipeline = PROPOSAL_PIPELINE.read_text(encoding="utf-8")
+        for name in ("SOURCE_BUILD", "DOCUMENT_ID", "CANDIDATE_ID", "EXPECTED_BASE", "EXPECTED_HEAD"):
+            self.assertIn(f"string(name: '{name}'", pipeline)
+        self.assertEqual(pipeline.count("credentialsId:"), 1)
+        self.assertIn("credentialsId: 'claude-code-oauth-token'", pipeline)
+        self.assertIn("--max-turns 3 --allowedTools \"Read\"", pipeline)
+        self.assertIn("bridge-candidate.py", pipeline)
+        self.assertIn("validate-proposal.py", pipeline)
+        self.assertNotIn("git push", pipeline)
+        self.assertNotIn("/api/v1", pipeline)
 
-    def test_manual_publisher_is_idempotent_and_has_only_job_level_write(self) -> None:
-        workflow = PUBLISHER_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", workflow)
-        self.assertIn("proposal_run_id:", workflow)
-        self.assertIn("expected_base:", workflow)
-        self.assertIn("expected_head:", workflow)
-        self.assertIn("source_branch:", workflow)
-        self.assertIn("source_branch_head_mismatch", workflow)
-        self.assertIn("--base \"${SOURCE_BRANCH}\"", workflow)
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", workflow)
-        self.assertIn("actions: read", workflow)
-        self.assertIn("contents: write", workflow)
-        self.assertIn("pull-requests: write", workflow)
-        self.assertIn("validate-proposal.py", workflow)
-        self.assertIn("apply-proposal.py", workflow)
-        self.assertIn("actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6", workflow)
-        self.assertIn("peaceiris/actions-hugo@2752ce1d29631191ea3f27c23495fa06139a5b78 # v3", workflow)
-        self.assertIn("idempotency_conflict", workflow)
-        self.assertIn("gh pr create --repo", workflow)
-        self.assertIn("--body-file", workflow)
-        self.assertNotIn("--body \"## OINK", workflow)
-        self.assertIn("--draft", workflow)
-        self.assertNotIn("gh pr merge", workflow)
-        self.assertNotIn("gh pr close", workflow)
-        self.assertNotIn("pulls/{", workflow)
+    def test_publisher_pipeline_is_idempotent_and_opens_only_drafts(self) -> None:
+        pipeline = PUBLISHER_PIPELINE.read_text(encoding="utf-8")
+        for name in ("PROPOSAL_BUILD", "EXPECTED_BASE", "EXPECTED_HEAD", "SOURCE_BRANCH"):
+            self.assertIn(f"string(name: '{name}'", pipeline)
+        self.assertEqual(pipeline.count("credentialsId:"), 1)
+        self.assertIn("credentialsId: 'oink-bot-gitea-token'", pipeline)
+        self.assertNotIn("claude-code-oauth-token", pipeline)
+        self.assertIn("source_branch_head_mismatch", pipeline)
+        self.assertIn("idempotency_conflict", pipeline)
+        self.assertIn("validate-proposal.py", pipeline)
+        self.assertIn("apply-proposal.py", pipeline)
+        self.assertIn('--arg title "WIP: ', pipeline)
+        self.assertNotIn("--force", pipeline)
+        self.assertNotIn("/merge", pipeline)
 
-    def test_workflow_reads_runtime_bootstrapped_without_jq_exit_status(self) -> None:
+    def test_discovery_reads_runtime_bootstrapped_without_jq_exit_status(self) -> None:
         # jq -e exits 1 when the output is false, so reading this boolean
-        # under `bash -e` fails the step on every not-yet-bootstrapped PR.
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("jq -r '.runtime_bootstrapped'", workflow)
-        self.assertNotIn("jq -er '.runtime_bootstrapped'", workflow)
+        # under `set -e` fails the step on every not-yet-bootstrapped PR.
+        pipeline = DISCOVERY_PIPELINE.read_text(encoding="utf-8")
+        self.assertIn("jq -r '.runtime_bootstrapped'", pipeline)
+        self.assertNotIn("jq -er '.runtime_bootstrapped'", pipeline)
 
 
 if __name__ == "__main__":

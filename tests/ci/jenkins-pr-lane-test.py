@@ -13,6 +13,7 @@ checks on modified copies.
 
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+import json
 import re
 import unittest
 
@@ -300,15 +301,12 @@ class LanePipelineTests(unittest.TestCase):
         self.assertTrue("--setting-sources user --strict-mcp-config" in text)
         self.assertTrue("startsWith('WIP:')" in text)
 
-    def test_review_schema_and_prompt_match_the_workflow(self):
-        workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
-        schema = re.search(r"--json-schema '(\{.*\})'", workflow).group(1)
-        self.assertTrue("return '" + schema + "'" in self.texts["pr/claude-review"])
-        prompt = re.search(r"          prompt: \|\n((?:            .*\n|\n)+?)          claude_args", workflow).group(1)
-        lines = [line[12:] for line in prompt.splitlines()[3:] if line.strip()]
-        for line in lines:
-            with self.subTest(line=line):
-                self.assertTrue(line in self.texts["pr/claude-review"], line)
+    def test_review_schema_bounds_the_verdict(self):
+        text = self.texts["pr/claude-review"]
+        schema = json.loads(re.search(r"return '(\{.*\})'", text).group(1))
+        self.assertEqual(schema["required"], ["status", "findings"])
+        self.assertEqual(sorted(schema["properties"]), ["findings", "status"])
+        self.assertEqual(schema["properties"]["findings"]["maxItems"], 20)
 
     def test_lane_plugin_pins_do_not_repeat_other_pins(self):
         # pipeline_plugins records the CT107 versions; pr_lane_plugins adds only what it lacks.

@@ -45,7 +45,7 @@ ansible-playbook playbooks/<service>.yml --tags verify     # health check
 ./scripts/get-secrets.sh
 ```
 
-PR validation is `.github/workflows/repo-validation.yml`: it classifies the changed files, then runs `scripts/ci/validate-repository.sh`, which applies only the relevant checks (`terraform fmt -check` / `validate` with `init -backend=false`, `ansible-lint` and `--syntax-check`, documentation and Hugo builds, the `terraform/oci` mock-provider tests in `tests/oci-ingress/`, and the hermetic suite in `tests/gateway-backup/` via `scripts/ci/validate-test-suites.sh` when its inputs change) plus the contract tests under `tests/ci/`. The suites use the checkout `.venv`; run them locally with `scripts/ci/validate-test-suites.sh <suite>...` (missing tools or root-only tests are reported as `NOT RUN`). There is no Makefile or general-purpose test framework; deployment behavior is still validated manually. Jenkins pipelines and the GitHub Pages workflow deploy or publish. Never treat a deploy, publish, apply, release, image-push, or other external-write pipeline as PR validation.
+Pull requests live on Gitea (`http://192.168.1.119:3000/homelab/IaC`) and are validated by two required Jenkins checks on CT110's `iac-validate`, an identity without deployment credentials. `pr/repo-validation` (`ci/jenkins/Jenkinsfile-pr-validation`) runs gitleaks, classifies the changed files, then runs `scripts/ci/validate-repository.sh`, which applies only the relevant checks (`terraform fmt -check` / `validate` with `init -backend=false`, `ansible-lint` and `--syntax-check`, documentation and Hugo builds, the `terraform/oci` mock-provider tests in `tests/oci-ingress/`, and the hermetic suite in `tests/gateway-backup/` via `scripts/ci/validate-test-suites.sh` when its inputs change) plus the contract tests under `tests/ci/`. `pr/claude-review` (`ci/jenkins/Jenkinsfile-pr-review`) fails unless the review verdict is `pass`. Both pipelines load from `main`, so a PR cannot change its own checks. The suites use the checkout `.venv`; run them locally with `scripts/ci/validate-test-suites.sh <suite>...` (missing tools or root-only tests are reported as `NOT RUN`; Jenkins has no root, so run those elsewhere and record the result in the PR). There is no Makefile or general-purpose test framework; deployment behavior is still validated manually. The other Jenkins pipelines deploy, and `docs-pages.yml` on the GitHub mirror publishes the documentation site. Never treat a deploy, publish, apply, release, image-push, or other external-write pipeline as PR validation.
 
 ## Code Style Guidelines
 
@@ -94,13 +94,15 @@ PR validation is `.github/workflows/repo-validation.yml`: it classifies the chan
 
 ## Version Control and External-Write Boundaries
 
-- `origin/main` is authoritative; local `main` and `master` are read-only mirrors.
+- `origin` is Gitea (`homelab/IaC`) and `origin/main` is authoritative; local `main` and `master` are read-only mirrors.
+- The `github` remote (`blue126/IaC`) is a read-only mirror that Gitea pushes `main` and tags to. Never push, merge, or open pull requests or issues there.
+- Use `gt` (gitea-cli) for pull requests and issues, for example `gt pr create`, `gt pr checks`, `gt pr merge --match-head-commit <sha>`; use `gh` only to read the mirror. `gt pr merge --admin` bypasses the required checks: never use it without explicit authorization for that pull request.
 - Never absorb, overwrite, clean, stash, reset, or otherwise modify unrelated user changes.
 - Commit, push, merge, PR close, history rewrite, and force-push require explicit user authorization.
 - Agents may remove or rename an agent-created task worktree, its local task branch, and its matching remote task branch when the user explicitly authorizes that cleanup or the associated PR has merged. Before removal, verify the exact targets, associated PR state, branch/worktree ownership, and that no other worktree uses the branch. Never remove or rename `main`, `master`, tags, remotes, user-owned branches/worktrees, or unrelated task resources.
 - Agents may remove task-local generated or untracked files only with explicit user authorization for the resolved targets. Never clean up user changes, unreviewed artifacts, credentials, or files outside the task worktree without target-specific authorization.
 - Commit authorization does not authorize push, Draft PR creation, local integration, merge, deployment, or any later external write; obtain separate authorization for each requested boundary.
-- Changes to GitHub defaults, Rulesets, protection, permissions, Actions secrets, Environments, deploy/publish triggers, infrastructure, deployments, releases, or other external systems require separate explicit authorization.
+- Changes to Gitea branch protection, webhooks, bot accounts, tokens, and repository settings, to the GitHub mirror (Rulesets, deploy keys, permissions, Pages, Actions), to Jenkins jobs and credentials, to deploy/publish triggers, infrastructure, deployments, releases, or other external systems require separate explicit authorization.
 - Repository validation must not deploy, publish, apply infrastructure, push images, release artifacts, use production secrets, or write to external systems.
 
 ## Reference Documents (load on demand)
@@ -110,7 +112,8 @@ When working on specific areas, read the relevant design doc for detailed patter
 - **Ansible Vault details**: `docs/architecture/ansible-vault-architecture.md`
 - **Ansible Role patterns**: `docs/architecture/ansible-role-architecture.md`
 - **CI/CD pipeline design**: `docs/architecture/cicd-architecture.md`
-- **Deferred-work ↔ GitHub issue 同步**: `docs/architecture/deferred-work-sync.md`
+- **主仓库日常操作、镜像与恢复**: `docs/guides/gitea-primary-operations.md`
+- **Deferred-work ↔ Gitea issue 同步**: `docs/architecture/deferred-work-sync.md`
 
 ## Project-local Employee Provisioning
 
@@ -169,7 +172,7 @@ When working on specific areas, read the relevant design doc for detailed patter
 
 `_bmad-output/` 是版本控制的一部分：BMAD 的计划、票据和决策记录随仓库提交。仓库是公开的，提交前不要写入员工信息或凭据。
 
-BMAD 会把"本次不做但该做"的工作追加到 `_bmad-output/implementation-artifacts/deferred-work.md`。该文件只增不改、没有退役机制，也不在日常视野里。**BMAD 工作产生新的延期条目后，把它同步成 GitHub issue：**
+BMAD 会把"本次不做但该做"的工作追加到 `_bmad-output/implementation-artifacts/deferred-work.md`。该文件只增不改、没有退役机制，也不在日常视野里。**BMAD 工作产生新的延期条目后，把它同步成 Gitea issue：**
 
 ```bash
 python3 scripts/sync-deferred-work.py --dry-run   # 先看它打算做什么（只读）
