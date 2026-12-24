@@ -11,7 +11,7 @@
 - **PR 验证（CI）**：合并前检查代码，不使用部署凭据，不改动任何线上系统。
 - **部署（CD）**：代码进入 `main` 后，Jenkins 生成 Terraform plan，经人工批准后再执行 Terraform 和 Ansible。
 
-本仓库正从“GitHub 为主仓库”迁到“Gitea 为主仓库、CI 全部在 Jenkins”。**现在生效的仍是 GitHub**；Gitea 和 Jenkins 的 PR 检查还在临时仓库里演练。
+本仓库正从“GitHub 为主仓库”迁到“Gitea 为主仓库、CI 全部在 Jenkins”。**现在生效的仍是 GitHub**；Gitea 和 Jenkins 的 PR 检查已在临时仓库里演练通过，还没有切换。
 
 | 环节 | 现在生效 | 切换后（目标） |
 |------|----------|----------------|
@@ -143,8 +143,8 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 |------|----------|---------------|----------|------|------|
 | `IaC-Homelab-Pipeline` | GitHub `main` | `Jenkinsfile` | controller | GitHub push | 生效 |
 | `n8n-rental` | Gitea `admin/n8n-rental` `main` | `Jenkinsfile-peer` | `iac-apps` | Gitea push（带令牌） | 生效 |
-| `pr/repo-validation` | Gitea `homelab/IaC-staging` 的 PR | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | 手动扫描 | 演练中 |
-| `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | 手动扫描 | 已建，未运行 |
+| `pr/repo-validation` | Gitea `homelab/IaC-staging` 的 PR | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | 手动扫描 | 演练通过，等待切换 |
+| `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | 手动扫描 | 演练通过，等待切换 |
 | `Webhook-Router` | GitHub `master` | `Jenkinsfile-webhook-router` | controller | NetBox webhook | 旧作业，仍指向旧分支名 |
 
 `Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery`、`oink/*` 和 `mirror-check` 的代码已在仓库里，作业还没启用。
@@ -200,8 +200,8 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 - 两项 Jenkins 检查必须通过，落后于 `main` 的 PR 不能合并。
 - 管理员仍可绕过，用于应急；“不强推 `main`”靠约定保证（迁移设计 Q6）。
 - Gitea 用 push mirror 把所有分支和标签推到 GitHub，方向只有这一个。
-  - 首选 SSH 部署密钥：GitHub 规则集只允许这把密钥写入。Gitea 的 push mirror 是否支持 SSH，还要在演练中确认。
-  - 退路是访问令牌：GitHub 分不清镜像和本人的推送，“不直接写 GitHub”只能靠约定。
+  - 用只对这个仓库生效的 GitHub 访问令牌认证；Gitea 28.5.0 的 push mirror 不支持 SSH 部署密钥。
+  - GitHub 分不清镜像和本人的推送，所以“不直接写 GitHub”只能靠约定，由 `mirror-check` 发现分叉。
 - **未合并的分支也会公开。** 镜像包含所有分支，密钥一旦推到 Gitea，可能在 gitleaks 报错之前就已同步到公开的 GitHub。
 - `mirror-check` 作业每 15 分钟比对两边的 `main`：两边分叉，或 GitHub 落后超过 10 分钟，就失败。
 - 关闭仓库的 Gitea Actions。导入的仓库默认开启它，会读取 `.github/workflows/`；这里没有 runner，PR 上会多出一批永远 pending 的检查。
@@ -274,7 +274,7 @@ Environment `review-override` 的设置（仓库 Settings → Environments，属
 | 项目 | 检查内容 | Gitea 上显示的名称 |
 |------|----------|--------------------|
 | `pr/repo-validation` | gitleaks，加上与 GitHub 相同的 `validate-repository.sh` | `pr/repo-validation/pipeline/pr-main` |
-| `pr/claude-review` | Claude 评审，结论不是 `pass` 就失败 | 待首次运行确认 |
+| `pr/claude-review` | Claude 评审，结论不是 `pass` 就失败 | `pr/claude-review/pipeline/pr-main` |
 
 #### 关键设计
 
