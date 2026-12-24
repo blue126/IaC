@@ -1,0 +1,32 @@
+---
+- name: Set the PVE upgrade backup archive path
+  ansible.builtin.set_fact:
+    pve_host_upgrade_backup_path: >-
+      {{ pve_host_upgrade_backup_dir }}/pve-upgrade-{{ inventory_hostname }}-{{ ansible_date_time.epoch }}.tar.gz
+  changed_when: false
+
+- name: Create a secret-screened PVE host backup
+  ansible.builtin.script:
+    cmd: >-
+      {{ role_path }}/files/pve-upgrade-backup.py
+      --destination {{ pve_host_upgrade_backup_dir | quote }}
+      --node {{ inventory_hostname | quote }}
+      --timestamp {{ ansible_date_time.epoch | quote }}
+  args:
+    creates: "{{ pve_host_upgrade_backup_path }}"
+  register: pve_host_upgrade_backup_result
+
+- name: Check the PVE upgrade backup archive
+  ansible.builtin.stat:
+    path: "{{ pve_host_upgrade_backup_path }}"
+  register: pve_host_upgrade_backup_stat
+
+- name: Require a non-empty PVE upgrade backup before continuing
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_backup_stat.stat.exists
+      - pve_host_upgrade_backup_stat.stat.isreg
+      - pve_host_upgrade_backup_stat.stat.size | int > 0
+    fail_msg: >-
+      Refusing package simulation or upgrade on {{ inventory_hostname }}:
+      the configured PVE backup archive is missing or empty.

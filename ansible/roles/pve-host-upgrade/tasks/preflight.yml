@@ -1,0 +1,40 @@
+---
+- name: Require pve1 verification before upgrading pve2
+  ansible.builtin.assert:
+    that:
+      - hostvars['pve1'].pve_host_upgrade_verified | default(false) | bool
+    fail_msg: Refusing pve2 upgrade because pve1 has not completed post-upgrade verification.
+  when: inventory_hostname == 'pve2'
+
+- name: Require pve1 and pve2 verification before upgrading pve0
+  ansible.builtin.assert:
+    that:
+      - hostvars['pve1'].pve_host_upgrade_verified | default(false) | bool
+      - hostvars['pve2'].pve_host_upgrade_verified | default(false) | bool
+    fail_msg: Refusing pve0 upgrade because the earlier PVE hosts have not completed post-upgrade verification.
+  when: inventory_hostname == 'pve0'
+
+- name: Build read-only PVE upgrade preflight decision
+  ansible.builtin.set_fact:
+    pve_host_upgrade_preflight: >-
+      {{ inventory_hostname
+         | pve_host_upgrade_gate(
+             pve_host_boot | default({}),
+             pve_host_nics | default([]),
+             pve_host_bridges | default([]),
+             pve_host_upgrade_bridge_addresses | default(none, true),
+             pve_host_upgrade_backup_window | default(none, true),
+             pve_host_upgrade_console_or_onsite_confirmed | default(false) | bool,
+             pve_host_upgrade_pve0_maintenance_confirmed | default(false) | bool,
+             pve_host_upgrade_pve2_backup_window_clear | default(false) | bool,
+             ansible_date_time.epoch | int
+           ) }}
+  changed_when: false
+
+- name: Refuse all upgrade actions when preflight is incomplete
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_preflight.approved
+    fail_msg: >-
+      Refusing backup, package, and reboot actions for {{ inventory_hostname }}:
+      {{ pve_host_upgrade_preflight.reasons | join('; ') }}.

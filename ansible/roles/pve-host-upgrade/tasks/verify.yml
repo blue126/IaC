@@ -1,0 +1,151 @@
+---
+- name: Refresh Ansible facts after PVE host reboot
+  ansible.builtin.setup:
+  changed_when: false
+
+- name: Validate confirmed network inventory before verification
+  ansible.builtin.set_fact:
+    pve_host_upgrade_bridge_config_errors: >-
+      {{ pve_host_nics | default([])
+         | pve_host_upgrade_bridge_config_errors(
+             pve_host_bridges | default([]),
+             pve_host_upgrade_bridge_addresses | default(none, true)
+           ) }}
+  changed_when: false
+
+- name: Require confirmed bridge and NIC expectations for verification
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_bridge_config_errors | length == 0
+    fail_msg: >-
+      PVE network verification cannot use incomplete host_vars on {{ inventory_hostname }}:
+      {{ pve_host_upgrade_bridge_config_errors | join('; ') }}.
+
+- name: Reuse C3 PVE host drift checks after reboot
+  ansible.builtin.include_role:
+    name: pve-host-config
+    tasks_from: drift
+
+- name: Read expected bridge IP addresses after reboot
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ip
+      - -j
+      - address
+      - show
+      - dev
+      - "{{ item.key }}"
+  loop: "{{ pve_host_upgrade_bridge_addresses | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: pve_host_upgrade_bridge_address_results
+  changed_when: false
+  failed_when: false
+
+- name: Compare actual bridge IP addresses with host_vars
+  ansible.builtin.set_fact:
+    pve_host_upgrade_bridge_address_drift: >-
+      {{ pve_host_upgrade_bridge_addresses
+         | pve_host_upgrade_bridge_address_drift(
+             pve_host_upgrade_bridge_address_results.results | default([])
+           ) }}
+  changed_when: false
+
+- name: Require all bridge IP addresses to match
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_bridge_address_drift | length == 0
+    fail_msg: >-
+      PVE bridge address verification failed on {{ inventory_hostname }}:
+      {{ pve_host_upgrade_bridge_address_drift | join('; ') }}.
+
+- name: Read corosync quorum after reboot
+  ansible.builtin.command:
+    argv:
+      - pvecm
+      - status
+  register: pve_host_upgrade_corosync_status
+  changed_when: false
+  failed_when: false
+  until: >-
+    pve_host_upgrade_corosync_status.rc == 0 and
+    'Quorate: Yes' in pve_host_upgrade_corosync_status.stdout
+  retries: 18
+  delay: 10
+  when: inventory_hostname != 'pve2'
+
+- name: Compare corosync quorum status
+  ansible.builtin.set_fact:
+    pve_host_upgrade_corosync_drift: >-
+      {{ pve_host_upgrade_corosync_status.stdout | default('')
+         | pve_host_upgrade_corosync_drift(
+             pve_host_upgrade_corosync_status.rc | default(1)
+           ) }}
+  changed_when: false
+  when: inventory_hostname != 'pve2'
+
+- name: Require healthy corosync quorum
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_corosync_drift | length == 0
+    fail_msg: >-
+      Corosync verification failed on {{ inventory_hostname }}:
+      {{ pve_host_upgrade_corosync_drift | join('; ') }}.
+  when: inventory_hostname != 'pve2'
+
+- name: Read PBS VM 249 status after pve2 reboot
+  ansible.builtin.command:
+    argv:
+      - qm
+      - status
+      - '249'
+  register: pve_host_upgrade_pbs_vm_status
+  changed_when: false
+  failed_when: false
+  until: >-
+    pve_host_upgrade_pbs_vm_status.rc == 0 and
+    'status: running' in pve_host_upgrade_pbs_vm_status.stdout
+  retries: 18
+  delay: 10
+  when: inventory_hostname == 'pve2'
+
+- name: Read pve2 tank pool health after reboot
+  ansible.builtin.command:
+    argv:
+      - zpool
+      - list
+      - -H
+      - -o
+      - health
+      - tank
+  register: pve_host_upgrade_tank_status
+  changed_when: false
+  failed_when: false
+  until: >-
+    pve_host_upgrade_tank_status.rc == 0 and
+    pve_host_upgrade_tank_status.stdout | trim == 'ONLINE'
+  retries: 18
+  delay: 10
+  when: inventory_hostname == 'pve2'
+
+- name: Compare pve2 PBS and tank health
+  ansible.builtin.set_fact:
+    pve_host_upgrade_pbs_drift: >-
+      {{ pve_host_upgrade_pbs_vm_status
+         | pve_host_upgrade_pbs_drift(pve_host_upgrade_tank_status) }}
+  changed_when: false
+  when: inventory_hostname == 'pve2'
+
+- name: Require PBS VM 249 and tank pool to be healthy
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_pbs_drift | length == 0
+    fail_msg: >-
+      pve2 recovery verification failed:
+      {{ pve_host_upgrade_pbs_drift | join('; ') }}.
+  when: inventory_hostname == 'pve2'
+
+- name: Record successful post-upgrade verification for the next node gate
+  ansible.builtin.set_fact:
+    pve_host_upgrade_verified: true
+  changed_when: false

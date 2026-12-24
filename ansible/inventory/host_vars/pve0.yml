@@ -1,0 +1,40 @@
+# Read-only observations reported on 2026-12-17; confirm on site before relying on unknown fields.
+pve_host_nics:
+  - name: eno1
+    mac: f8:75:a4:da:e5:d7
+    driver: e1000e
+    purpose: vmbr0 bridge port
+  - name: enp1s0
+    mac: f4:52:14:8f:d5:20
+    driver: mlx4
+    purpose: vmbr1 bridge port
+
+pve_host_bridges:
+  - name: vmbr0
+    type: linux
+    ports:
+      - eno1
+    purpose: null # "待现场确认": bridge purpose was not reported.
+  - name: vmbr1
+    type: ovs
+    ports:
+      - enp1s0
+    purpose: null # "待现场确认": bridge purpose was not reported.
+  - name: vmbr2
+    type: null # "待现场确认": bridge type was not reported.
+    ports: []
+    purpose: null # "待现场确认": bridge purpose was not reported.
+
+pve_host_boot:
+  loader: proxmox-boot-tool/UEFI
+  root_fs: zfs
+  boot_on_lvm: null # "待现场确认": /boot placement was not reported.
+  one_shot_rollback: unknown
+  rollback_method: null # "待现场确认": kernel pin --next-boot is only a candidate for evaluation.
+
+pve_host_pinning:
+  method: none
+  files: []
+
+# Populate every configured bridge with its confirmed global address list before upgrades.
+pve_host_upgrade_bridge_addresses: null

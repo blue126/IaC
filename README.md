@@ -101,6 +101,16 @@
 | **Docker** | Multi | Foundation | Container runtime (role dependency) |
 | **Common** | Multi | Foundation | Base OS config (timezone, SSH, packages) |
 
+## PVE 节点角色与版本管理
+
+pve1 是 pve0 的冷备节点，平时关机；pve0 故障时由人工从 PBS 恢复服务，不配置自动 HA 或自动故障转移。恢复范围与约束见 [PVE 冷备架构](docs/architecture/2026-12-17-pve-cold-standby-architecture.md)。
+
+PVE 与内核版本不锁版本号，也不配置 `apt hold/pin`。日常维护分为三部分：
+
+1. **每周只读漂移检查**：按周检查节点配置与实际状态；检查流程见 [PVE 主机漂移检查指南](docs/guides/2026-12-17-pve-host-drift-and-nic-pinning.md)。仓库目前没有创建或启用自动调度，调度方式待 Will 决策。
+2. **人工触发升级**：由 [PVE 主机升级 playbook](ansible/playbooks/upgrade-pve-hosts.yml) 按 `pve1 → pve2 → pve0` 顺序串行升级并验证（`serial: 1`）。
+3. **节点差异显式记录**：NIC、bridge、boot 和 pinning 差异维护在 `ansible/inventory/host_vars/` 下各节点的 `pve0.yml`、`pve1.yml`、`pve2.yml` 中。
+
 ## CI/CD Pipeline
 
 The Jenkins pipeline provides **change-based routing** — only affected infrastructure gets planned/deployed:

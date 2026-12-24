@@ -1,0 +1,34 @@
+---
+- name: Build manual link verification targets
+  ansible.builtin.set_fact:
+    pve_host_verify_link_targets: >-
+      {{ pve_host_nics | pve_host_link_targets(pve_host_pinning.files, pve_host_pinning.method) }}
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Read deployed manual link files
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ pve_host_verify_link_targets | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: pve_host_verify_link_files
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Assert deployed manual link contents match host_vars
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.content | b64decode ==
+        '[Match]\nMACAddress=' ~ item.item.mac ~ '\n\n[Link]\nName=' ~ item.item.name ~ '\n'
+    fail_msg: "Manual link file {{ item.item.path }} differs from host_vars on {{ inventory_hostname }}."
+  loop: "{{ pve_host_verify_link_files.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Report pinning methods not managed by this playbook
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} uses pinning method {{ pve_host_pinning.method }};
+      manual .link files are not managed by this playbook.
+  when: pve_host_pinning.method != 'manual-link'

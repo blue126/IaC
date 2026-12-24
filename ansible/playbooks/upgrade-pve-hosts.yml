@@ -1,0 +1,83 @@
+---
+- name: Require all PVE upgrade targets in inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Confirm pve1, pve2, and pve0 are present in inventory
+      ansible.builtin.assert:
+        that:
+          - "'pve1' in groups['all']"
+          - "'pve2' in groups['all']"
+          - "'pve0' in groups['all']"
+        fail_msg: Refusing the ordered PVE upgrade because one or more required hosts are missing from inventory.
+
+- name: Upgrade PVE host pve1
+  hosts: pve1
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  vars:
+    pve_host_upgrade_phase: upgrade
+  roles:
+    - pve-host-upgrade
+
+- name: Verify PVE host pve1
+  hosts: pve1
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  tags: [verify]
+  vars:
+    pve_host_upgrade_phase: verify
+  roles:
+    - pve-host-upgrade
+
+- name: Upgrade PVE host pve2
+  hosts: pve2
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  vars:
+    pve_host_upgrade_phase: upgrade
+  roles:
+    - pve-host-upgrade
+
+- name: Verify PVE host pve2
+  hosts: pve2
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  tags: [verify]
+  vars:
+    pve_host_upgrade_phase: verify
+  roles:
+    - pve-host-upgrade
+
+- name: Upgrade PVE host pve0
+  hosts: pve0
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: true
+  vars:
+    pve_host_upgrade_phase: upgrade
+  roles:
+    - pve-host-upgrade
+
+- name: Verify PVE host pve0
+  hosts: pve0
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  tags: [verify]
+  vars:
+    pve_host_upgrade_phase: verify
+  roles:
+    - pve-host-upgrade

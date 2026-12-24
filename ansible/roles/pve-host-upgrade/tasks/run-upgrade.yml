@@ -1,0 +1,73 @@
+---
+- name: Set a retained systemd unit name for this PVE upgrade
+  ansible.builtin.set_fact:
+    pve_host_upgrade_systemd_unit: >-
+      pve-host-upgrade-{{ inventory_hostname }}-{{ ansible_date_time.epoch }}.service
+  changed_when: false
+
+- name: Start the approved apt upgrade in a retained systemd service
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-run
+      - "--unit={{ pve_host_upgrade_systemd_unit }}"
+      - --no-block
+      - --property=Type=exec
+      - --property=RemainAfterExit=yes
+      - --property=StandardOutput=journal
+      - --property=StandardError=journal
+      - /usr/bin/env
+      - DEBIAN_FRONTEND=noninteractive
+      - LANG=C
+      - LC_ALL=C
+      - /usr/bin/apt-get
+      - -y
+      - -o
+      - Dpkg::Options::=--force-confdef
+      - -o
+      - Dpkg::Options::=--force-confold
+      - dist-upgrade
+  register: pve_host_upgrade_systemd_start
+  changed_when: true
+  no_log: true
+  when:
+    - pve_host_upgrade_preflight.approved
+    - pve_host_upgrade_plan.safe
+    - pve_host_upgrade_plan.has_changes
+
+- name: Wait for the systemd upgrade service to finish
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemctl
+      - show
+      - "--property=ActiveState"
+      - "--property=SubState"
+      - "--property=Result"
+      - "--property=ExecMainStatus"
+      - "{{ pve_host_upgrade_systemd_unit }}"
+  register: pve_host_upgrade_unit_status
+  changed_when: false
+  failed_when: false
+  until: >-
+    pve_host_upgrade_unit_status.rc == 0 and
+    ('SubState=exited' in pve_host_upgrade_unit_status.stdout or
+     'ActiveState=failed' in pve_host_upgrade_unit_status.stdout or
+     'SubState=failed' in pve_host_upgrade_unit_status.stdout)
+  retries: "{{ pve_host_upgrade_wait_retries }}"
+  delay: "{{ pve_host_upgrade_wait_delay }}"
+  when: pve_host_upgrade_plan.has_changes
+
+- name: Interpret the retained systemd upgrade result
+  ansible.builtin.set_fact:
+    pve_host_upgrade_systemd_result: >-
+      {{ pve_host_upgrade_unit_status.stdout | pve_host_upgrade_systemd_result }}
+  changed_when: false
+  when: pve_host_upgrade_plan.has_changes
+
+- name: Require a successful systemd package upgrade result
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_systemd_result.ok
+    fail_msg: >-
+      The asynchronous apt upgrade service did not complete successfully on
+      {{ inventory_hostname }}: {{ pve_host_upgrade_systemd_result.reason }}.
+  when: pve_host_upgrade_plan.has_changes
