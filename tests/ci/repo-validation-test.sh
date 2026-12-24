@@ -325,6 +325,40 @@ if PYTHON_BIN="${MOCK_BIN}/python3" \
   fail "Ansible lint failure must propagate"
 fi
 
+# Galaxy installs are retried: a transient failure recovers, a lasting one
+# still fails before any later check runs. The mock sleep keeps this fast.
+galaxy_mock_bin="${MOCK_BIN}/galaxy-retry"
+mkdir -p "${galaxy_mock_bin}"
+cat >"${galaxy_mock_bin}/ansible-galaxy" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+printf 'galaxy\n' >>"${MOCK_GALAXY_CALLS}"
+(($(wc -l <"${MOCK_GALAXY_CALLS}") > MOCK_GALAXY_FAILURES))
+EOF
+printf '#!/bin/bash\nexit 0\n' >"${galaxy_mock_bin}/sleep"
+chmod +x "${galaxy_mock_bin}/ansible-galaxy" "${galaxy_mock_bin}/sleep"
+run_galaxy_retry() {
+  : >"${MOCK_LOG}"
+  : >"${galaxy_mock_bin}/calls"
+  PATH="${galaxy_mock_bin}:${PATH}" \
+  MOCK_GALAXY_CALLS="${galaxy_mock_bin}/calls" \
+  MOCK_GALAXY_FAILURES="$1" \
+  PYTHON_BIN="${MOCK_BIN}/python3" \
+  ANSIBLE_GALAXY_BIN="${galaxy_mock_bin}/ansible-galaxy" \
+  ANSIBLE_LINT_BIN="${MOCK_BIN}/ansible-lint" \
+  ANSIBLE_PLAYBOOK_BIN="${MOCK_BIN}/ansible-playbook" \
+    "${ANSIBLE_VALIDATOR}" >/dev/null 2>&1
+}
+run_galaxy_retry 2 || fail "a transient Galaxy failure must be retried"
+grep -Fq "ansible-lint" "${MOCK_LOG}" || fail "validation did not continue after the Galaxy retry"
+if run_galaxy_retry 3; then
+  fail "a lasting Galaxy failure must fail the validation"
+fi
+[[ "$(wc -l <"${galaxy_mock_bin}/calls")" -eq 3 ]] || fail "Galaxy must be tried exactly three times"
+if grep -Fq "ansible-lint" "${MOCK_LOG}"; then
+  fail "validation must stop when Galaxy keeps failing"
+fi
+
 python3 "${REPOSITORY_ROOT}/tests/ci/ansible-yaml-scan-test.py"
 
 : >"${MOCK_LOG}"
