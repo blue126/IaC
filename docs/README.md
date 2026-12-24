@@ -35,7 +35,7 @@ Homelab IaC 文档导航中心。文档按**类型/生命周期**组织：架构
 - **[ansible-vault-architecture.md](./architecture/ansible-vault-architecture.md)** — Ansible Vault 密钥管理设计。
 - **[ansible-role-architecture.md](./architecture/ansible-role-architecture.md)** — Ansible Role 架构、边界与依赖。
 - **[ci-only-execution-architecture.md](./architecture/ci-only-execution-architecture.md)** — CI-only 执行架构（原 `2026-08-30-*`）。
-- **[proxmox-storage-monitoring-spec.md](./architecture/proxmox-storage-monitoring-spec.md)** — 集群 SMART/ZFS scrub/Prometheus/Grafana 存储监控规范。
+- **[proxmox-storage-monitoring-spec.md](./architecture/proxmox-storage-monitoring-spec.md)** — Homelab 统一监控与安全告警设计：存储、主机、备份、日志与通知（未实施）。
 - **[anki-desktop-role.md](./architecture/anki-desktop-role.md)** — Anki Desktop Role 设计。
 - **[gitea-role.md](./architecture/gitea-role.md)** — Gitea Role 设计。
 - **[cicd-pipeline-flowchart.excalidraw](./architecture/cicd-pipeline-flowchart.excalidraw)** — CI/CD 流程图（Excalidraw）。
