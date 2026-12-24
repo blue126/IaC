@@ -24,9 +24,9 @@ risk: medium
 
 - 服务清单生成的 AppRole 和策略与清单一致；越权读取被拒绝；从清单删除一项后，它的 secret_id 失效。
 - 在 Hermes 的实际源地址和容器内，用它的凭据运行 `openbao-env-fetch`，3 秒内输出 `API_SERVER_KEY=...`；缺键、超时、凭据错误时 stdout 为空且退出码非零。
-- `ops-backup`、`ops-probe` 的 secret_id 已从 Ansible Vault 登记到 OpenBao，两个身份都能从 pve0 宿主登录。
+- `ops-backup`、`ops-probe` 的 secret_id 已从 Ansible Vault 登记到 OpenBao，两个身份都能从 pve0 宿主登录，策略各只有 AD-9 写明的那一条。
 - Hermes 的凭据已交付给 Hermes 项目。
-- `docs/guides/openbao-client-onboarding.md` 已发布；`openbao-operations.md` 追加了轮换、吊销流程和记录格式，并按流程实际轮换、吊销过各一次。
+- `docs/guides/openbao-client-onboarding.md` 已发布；`openbao-operations.md` 追加了签发、写入、轮换、吊销的流程和记录格式，以及恢复快照后的对账步骤（AD-11），并按流程实际轮换、吊销过各一次。
 
 ## Boundaries
 

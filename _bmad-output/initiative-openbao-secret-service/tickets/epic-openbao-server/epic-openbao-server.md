@@ -26,7 +26,9 @@ risk: high
 - 重启 VM 后无人工介入即 unsealed；全过程没有 root token 留存。
 - 从 LAN 和 tailnet 访问 `https://openbao.willfan.me:8200`，证书校验都通过。
 - 审计日志在写；审计全部写失败时，一次本来允许的读取拿不到 secret，这一点有实证。
-- `kv/`（`cas_required`）、`iac-admin`、`operator` 可用；seal key 与 recovery key 的 YubiKey 和口令两份托管已制作，并经解密核对；recovery key 在核对之后才验证生效；`docs/guides/openbao-operations.md` 已创建并写入托管流程。
+- `kv/`（`cas_required`）、`iac-admin`、`operator` 可用；seal key 与 recovery key 的 YubiKey 和口令两份托管已制作，并经解密核对；recovery key 在核对之后才验证生效；`docs/guides/openbao-operations.md` 已创建并写入托管和 seal key 轮换流程。
+- 按 AD-3 的步骤实际轮换过一次 seal key，重启后自动解封。
+- Verify play 会检查 `iac-admin` 证书的剩余天数，不足 60 天就失败。
 
 ## Boundaries
 
@@ -48,3 +50,4 @@ risk: high
 - Decision: 2026-12-18 第一个 story 是在临时 VM 上验证 static seal + vTPM + self-init 和应急 generate-root 路径的 spike。
 - Decision: 2026-12-24 spike 还要覆盖：`libtss2` 依赖、recovery key 的 `require_verification` 流程，以及用单独的 `emergency.hcl` 走应急路径（AD-3、AD-4）。
 - Unknown: 生产 VM 的 VMID、IP 以及是否复用测试床，等 WILL-29；挂起“建生产 VM 并部署”。
+- Unknown: 生产 VM 的 CPU、内存、磁盘，在“建生产 VM 并部署”里决定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。

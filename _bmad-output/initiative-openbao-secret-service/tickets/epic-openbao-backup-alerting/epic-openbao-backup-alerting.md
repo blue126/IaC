@@ -24,6 +24,7 @@ pve0 宿主上的 `openbao-ops` 角色每小时拉取并验证 raft 快照，存
 
 - rpool 上每小时有一份新的已验证快照，保留策略生效；pve2 在 T7910 周期里同步到了副本；生产 VM 出现在周期的 vzdump 作业中，且已有一份校验通过的 PBS 镜像（路径 A 的前置条件）。
 - 服务不可用、证书剩余不到 10 天、快照失败或过期三类告警各实测触发一次，运维者收到了邮件，恢复后状态也正确复位。
+- `kv/ops/canary` 由 `openbao` 角色写入，`ops-probe` 能读到它。
 - `openbao-ops` 角色能部署到 pve0 以外的宿主（AD-2 路径 A2 要临时部署到 pve2）。
 - `deploy-openbao-ops.yml` 的 Verify play 通过。
 

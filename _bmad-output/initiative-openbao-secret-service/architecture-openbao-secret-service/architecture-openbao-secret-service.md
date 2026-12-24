@@ -80,7 +80,7 @@ flowchart TB
     2. pve2 没开机就先开机，因为 PBS 在它上面；Home Assistant 不可用时手动开。
     3. 用 PBS 恢复整机，tpmstate 跟着一起恢复，自动解封。恢复到 `rpool` 前先核对可用空间。vTPM 解不开时，从 bootstrap 层取 seal key，重新封装到新的 vTPM。
     4. 确认节点配置里有快照对应的 seal key id（AD-3），再应用上表指定的快照。
-    5. 对账快照之后做过的轮换和吊销（见 AD-11），重跑 Ansible 收敛。
+    5. 重跑 Ansible 收敛，再按 AD-11 对账快照之后的变更。
     6. 沿用原 IP 和规范 URL，确认后开放客户端访问；只有地址变了才改 DNS 和 inventory。
   - **A2 在 pve2 上运行期间：**
     - pve2 保持开机：`input_boolean.t7910_keep_on` 设为开，直到迁回；
@@ -92,7 +92,7 @@ flowchart TB
     3. 用 self-init 拿到临时管理权，执行 `raft snapshot restore`。这个 API 先返回、后执行，所以要轮询到节点重新 unsealed，不能只看返回码。
     4. 改用快照里的 `iac-admin` 身份登录：先用当前证书，不行再用上一份（AD-5）；都不行就走 AD-4 应急路径。
     5. 重跑 Ansible 收敛，对账，然后开放访问。
-  - 每次恢复都按 CI-only AD-9 的格式记录。Jenkins 可用后，用它的 `import` 维护模式把手动建的 VM 纳入 state，直到普通 plan 无变更。
+  - 每次恢复都按 CI-only AD-9 的格式记录。Jenkins 可用后，用它的 `import` 维护模式把手动建的 VM 纳入 state，直到普通 plan 无变更。这个模式由 CI-only 架构交付，目前还没建成；建成之前，手动建的 VM 留在 state 之外并记入恢复记录，`terraform/proxmox` 不得 apply 会重建它的变更。
   - 路径 A 和 B 都要实测演练并计时。
 
 ### AD-3 — static seal，seal key 绑定 vTPM（不绑 PCR）
@@ -105,7 +105,14 @@ flowchart TB
   - 加密命令：`systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=openbao-seal-key`。
   - systemd 通过 `LoadCredentialEncrypted=openbao-seal-key` 解密，路径为 `seal "static" { current_key_id = "<YYYYMMDD-n>", current_key = "file:///run/credentials/openbao.service/openbao-seal-key" }`。
   - key 和 key id 始终成对保存、成对使用，不能只存 key。
-  - 轮换时用 `previous_key*` 配合。旧的一对要保留到用它生成的快照在 pve0 和 pve2 上都已过期；快照用的是哪一对，按快照时间对照运维记录里的轮换时间判断。恢复快照时，节点的 current 或 previous 必须包含它用的 key id。
+  - 旧的密钥对要保留到用它生成的快照在 pve0 和 pve2 上都已过期。快照用的是哪一对，按快照时间对照运维记录里的轮换时间判断。恢复快照时，节点的 current 或 previous 必须包含它用的 key id；更早的一对从 bootstrap 层取出，临时配成 previous。
+  - **seal key 轮换**由运维者负责，按顺序做：
+    1. 生成新的一对，写入 Ansible Vault，旧的一对留在保留列表里。
+    2. 更新两份离线托管，分别解密核对（AD-5）。
+    3. 用 `deploy-openbao.yml` 部署：新的一对为 current，刚换下的一对为 `previous_key*`。
+    4. 重启 OpenBao，确认自动解封，并且日志里有 `upgrading stored keys`、没有随后的失败记录。
+    5. 记入运维记录。
+  - `previous_key*` 只放得下一对，所以常规轮换要等上一对的快照全部过期。怀疑泄露时可以立即再换。
   - Ubuntu 24.04 的 systemd 255 靠动态加载 tss2 库使用 TPM。角色必须显式安装 `libtss2` 的 esys、mu、rc、tcti-device 四个包，并在加密前确认 `systemd-creds has-tpm2` 通过。
   - 磁盘上任何地方都不能出现明文 seal key。
 
@@ -137,14 +144,15 @@ flowchart TB
 - **Prevents:** 材料以明文散落；从零恢复时缺材料；托管位置各单元理解不一。
 - **Rule:**
   - **Ansible Vault**（变量名以 `vault_openbao_` 开头）存放这些材料：
-    - seal key 及其 key id，以及保留期内的上一对；
+    - seal key 及其 key id，以及保留期内的所有旧密钥对；
     - `iac-admin` 证书和私钥，以及保留期内的上一份；
     - `operator` 初始密码；
     - 运维身份的 secret_id；
     - Resend API key；
     - Cloudflare DNS token。
+  - `iac-admin` 客户端证书是自签证书，与 AD-6 的 Let's Encrypt 服务端证书无关。有效期 1 年，最迟在剩余 60 天时轮换；`deploy-openbao.yml` 的 Verify play 检查剩余天数，不足 60 天就失败。
   - `iac-admin` 证书轮换后，上一份要保留到轮换前的快照全部过期，且在此期间必须仍在有效期内。
-  - **离线托管**只放 seal key（连同 key id，含保留期内的上一对）和 recovery key。用 age 加密，做成两个文件：
+  - **离线托管**只放 seal key（连同 key id，含保留期内的所有旧密钥对）和 recovery key。用 age 加密，做成两个文件：
     - 一个加密给用户的 YubiKey（age-plugin-yubikey）；
     - 一个用 age 口令加密作为兜底。
     - 以后有了第二把 YubiKey，改成同时加密给两把。
@@ -209,7 +217,9 @@ flowchart TB
     - 策略只允许 `read kv/data/services/<service_id>/*`；
     - AppRole 参数：`secret_id_bound_cidrs` 和 `token_bound_cidrs` 都取 `source_cidrs`，`token_ttl=60s`，`token_num_uses=1`，`secret_id_ttl=0`，`secret_id_num_uses=0`。
   - 从清单里删掉一项，Ansible 就删除对应的 AppRole 和策略，已签发的 secret_id 随之全部失效。
-  - `ops-*` 身份（`ops-backup`、`ops-probe`）由 `openbao` 角色单独定义，不从清单生成，都绑定 `openbao_ops_source_cidrs`。
+  - `ops-*` 身份由 `openbao` 角色单独定义，不从清单生成，都绑定 `openbao_ops_source_cidrs`。策略各只有一条：
+    - `ops-backup`：`read sys/storage/raft/snapshot`；
+    - `ops-probe`：`read kv/data/ops/canary`。
   - `ops-*` 的 secret_id 以 Ansible Vault 为准：
     1. 在 Vault 里生成高熵随机值；
     2. `openbao` 角色用 AppRole 的 `custom-secret-id` 接口登记；
@@ -236,7 +246,7 @@ flowchart TB
 ### AD-11 — 不可用时 fail-closed；吊销与对账
 
 - **Binds:** R4, R7
-- **Prevents:** 客户端在磁盘上缓存 secret；取不到值时带着空值启动；“吊销完成”在不同单元里含义不同；恢复快照把已吊销的授权又带回来。
+- **Prevents:** 客户端在磁盘上缓存 secret；取不到值时带着空值启动；“吊销完成”在不同单元里含义不同；恢复快照把已吊销的授权又带回来，或让快照之后签发的凭据和写入的值丢失而没人发现。
 - **Rule:**
   - 客户端不得把 secret 写入磁盘缓存。运行中的服务继续用内存里的值；启动时取不到就不启动，并按服务自己的重启策略重试。
   - 启动适配器必须先检查 fetch 的退出码，再在主进程的同一个环境里加载变量。
@@ -247,15 +257,19 @@ flowchart TB
 
     做完第 3 步才算吊销完成。
   - **secret_id 吊销**：按 accessor 销毁即可。由它签发的 token 最长 60 秒、只能用 1 次，所以吊销实际上立即生效。
-  - 每次轮换和吊销都要记入运维记录（`docs/guides/openbao-operations.md` 规定格式，不记 secret 值）。
-  - 恢复快照后，开放访问之前必须重放快照时间点之后的这些记录。
+  - 这些操作都要记入运维记录：secret_id 的签发和吊销，secret 值的写入、轮换和删除，seal key、recovery key 和管理证书的轮换。格式由 `docs/guides/openbao-operations.md` 规定，不记任何 secret 值。
+  - **恢复快照后的对账**：Ansible 收敛之后、开放访问之前，按运维记录逐条处理快照时间点之后的变更。记录里没有值，所以“重放”是指重新做一遍：
+    - 吊销过的 secret_id：再吊销一次；
+    - 签发过的服务 secret_id：快照里没有，用签发 tag 重新签发，由服务所有者装好并确认；
+    - 写入或轮换过的 secret 值：由 `operator` 从上游重新取得并写入，取不到就在上游重新生成；
+    - 删除过的 secret：再删除一次。
 
 ### AD-12 — 快照：pve0 宿主拉取到 rpool，pve2 周期同步
 
 - **Binds:** R10, R12
 - **Prevents:** 备份凭据放在 OpenBao VM 上；把不完整的文件当作恢复点；快照把磁盘写满。
 - **Rule:**
-  - 拉取方：pve0 宿主上的定时器，每小时一次。用 `ops-backup` 身份（策略只允许 `read sys/storage/raft/snapshot`）。
+  - 拉取方：pve0 宿主上的定时器，每小时一次。用 `ops-backup` 身份（策略见 AD-9）。
   - 写入方式：
     1. 先写临时文件，在 rpool 的 `rpool/openbao-snapshots` 下。
     2. 校验大小、gzip 完整性，并生成 sha256。
@@ -299,9 +313,12 @@ flowchart TB
 | cert auth 挂载、`iac-admin` 证书角色与策略 | self-init（只在 t0） | Ansible（轮换证书时先加新的、验证通过，再删旧的；旧证书按 AD-5 保留） |
 | 其他挂载、策略、AppRole、`ops-*` 身份 | Ansible | Ansible |
 | `operator` 账号 | Ansible（只在不存在时创建） | 运维者本人 |
+| Ansible Vault 里的 seal key 与 key id、`iac-admin` 证书和私钥 | 运维者 | 运维者（seal key 按 AD-3 的步骤轮换） |
+| VM 上的 seal key 加密 credential | `openbao` 角色 | `openbao` 角色 |
+| 两份离线托管文件 | 运维者 | 运维者，与 key 轮换在同一次操作里更新（AD-5） |
 | recovery key | 运维者以 `iac-admin` 身份首次签发（AD-4） | 同一人轮换，必须提供旧 key；丢失后不能补发 |
 | secret 值（`kv/services/*`） | `operator` | `operator` |
-| `kv/ops/canary`（非 secret 的探测标记） | Ansible | Ansible |
+| `kv/ops/canary`（非 secret 的探测标记） | `openbao` 角色 | `openbao` 角色 |
 | 服务的 secret_id | `deploy-openbao.yml --tags openbao_issue_secret_id -e service_id=<id>`，只签发，不写服务端文件 | 轮换：同一 tag 签发新的 → 服务所有者装好并确认 → `--tags openbao_revoke_secret_id -e service_id=<id> -e accessor=<旧 accessor>` 吊销旧的 |
 | `ops-*` 的 secret_id | Ansible Vault 生成，`openbao` 角色登记（AD-9） | 同左 |
 | `ops-*` 在宿主上的凭据文件 | `openbao-ops` 角色 | `openbao-ops` 角色 |
@@ -384,7 +401,7 @@ ansible/inventory/group_vars/openbao/      # openbao_services 服务清单
 scripts/openbao-env-fetch.sh               # 客户端取值契约（AD-10）
 docs/architecture/openbao-secret-service.md # 中文设计文档
 docs/guides/openbao-client-onboarding.md   # 接入规范（R6、R7）
-docs/guides/openbao-operations.md          # 轮换与吊销记录格式、路径 A/B、应急 generate-root、演练记录
+docs/guides/openbao-operations.md          # 运维记录格式、seal key 轮换、恢复后对账、路径 A/B、应急 generate-root、演练记录
 ```
 
 ## Capability → Architecture Map
@@ -409,6 +426,7 @@ docs/guides/openbao-operations.md          # 轮换与吊销记录格式、路�
 - **生产 VM 的 VMID、IP，以及是否复用测试床**：等 WILL-29 结果。
   - 若复用测试床，必须先由 WILL-29 交接，再把 state 所有权单一迁移过来，不能让两个资源同时管理同一台 VM。
   - 演练用的实例要用独立地址和 inventory。
+- **生产 VM 的 CPU、内存、磁盘**：由 epic-openbao-server 建 VM 的 story 决定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。定下后写在 `openbao.tf`，路径 B 照它建。
 - **`openbao.willfan.me` 的解析**：
   - LAN 侧：用网关 dnsmasq。
   - tailnet 侧：用 split DNS 解析到 VM 的 tailnet 地址。

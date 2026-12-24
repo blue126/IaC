@@ -52,6 +52,17 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 - 自动化（Ansible 或 Jenkins）用 cert auth 的 `iac-admin` 身份，运维者本人用 userpass 的 `operator` 身份。
 - 初始化后由你在 Mac 上签发 recovery key：先写好两份离线托管，分别解密核对，再让新 key 生效。这样不会出现“key 已生效但没人存下来”。
 - recovery key 丢了不能补发，因为换新 key 必须先提供旧 key。所以每次演练都要核对托管文件仍能解密。
+- `iac-admin` 用自签的客户端证书，有效期 1 年，和对外的 Let's Encrypt 证书是两回事。剩余不到 60 天时，部署后的检查会失败，提醒你轮换。
+
+**seal key 轮换（AD-3）。** 由你来做，按这个顺序：
+
+1. 生成新的一对（key 和 key id），写入 Ansible Vault，旧的留着；
+2. 更新两份离线托管，分别解密核对；
+3. 用 Ansible 部署新的一对，刚换下的一对作为 previous；
+4. 重启，确认自动解封，且日志显示存储的密钥已改用新 key 加密；
+5. 记入运维记录。
+
+OpenBao 的配置只放得下一对旧 key，所以常规轮换要等上一对的快照全部过期。怀疑泄露时可以立即再换。
 
 **应急路径。** OpenBao 2.6 起，`generate-root` 默认要先登录，光有 recovery key 不够用。应急时的做法是：
 
@@ -108,11 +119,12 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
   - inventory 里有一份服务清单 `openbao_services`，Ansible 按它为每个服务生成一个 AppRole 和一条只读策略。
   - token 有效期 60 秒、只能用 1 次，因此吊销 secret_id 实际上立即生效。
   - secret_id 不设过期时间，避免因为忘了续期而自己把服务弄停；需要轮换时按流程手动做。
-- **写入方（AD-15）**：每类对象只有一个写入方，见 spine 里的表格。要点有三条：
+- **写入方（AD-15）**：每类对象只有一个写入方，见 spine 里的表格。要点有四条：
   - IaC 永远不写 secret 值，secret 值只由 `operator` 写；
   - self-init 只在初始化那一刻创建 `iac-admin`，之后所有对象由 Ansible 管理；
+  - seal key、`iac-admin` 证书和两份离线托管只由你生成和更新；
   - 服务的 secret_id 只能经 `openbao_issue_secret_id` 这个 tag 签发。轮换时先签发新的，服务所有者装好并确认后，再用另一个 tag 吊销旧的。
-- **运维身份（AD-9）**：`ops-backup` 和 `ops-probe` 的 secret_id 以 Ansible Vault 里的值为准，由 Ansible 登记到 OpenBao，再交付到宿主。恢复旧快照后重跑一遍就能恢复一致。
+- **运维身份（AD-9）**：`ops-backup` 和 `ops-probe` 的 secret_id 以 Ansible Vault 里的值为准，由 Ansible 登记到 OpenBao，再交付到宿主。恢复旧快照后重跑一遍就能恢复一致。两个身份各只有一项权限：前者只能拉快照，后者只能读探测标记 `kv/ops/canary`。
 
 ## 7. 客户端接入契约
 
@@ -130,7 +142,7 @@ openbao-env-fetch --service hermes --credentials /run/hermes-openbao --require A
 
 - 一律 fail-closed：客户端不在磁盘上缓存 secret；运行中的服务继续用内存里的值；启动时取不到就不启动。
 - 一次轮换分三步：写新值 → 重启消费方，并确认它已用上新值 → 在上游让旧值失效。做完第三步才算完成。
-- 每次轮换和吊销都要记入运维记录。恢复快照后，开放访问之前要先重放这些记录。
+- 每次签发、写入、轮换、吊销都要记入运维记录，但不记值。恢复快照后，开放访问之前要按记录对账（见第 8 节）。
 
 Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 N100 上的旧明文）由 Hermes 项目负责（AD-16）。
 
@@ -157,11 +169,18 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 - **A2 期间快照和告警不能断。** 这两件事平时由 pve0 宿主做，所以要把 `openbao-ops` 角色临时部署到 pve2，并让 pve2 保持开机，直到迁回。
 - **PBS 在 pve2 上。** 走路径 A 要先确认 pve2 已开机；pve0 坏了，Home Assistant 也不在，需要手动开机。
 - **路径 A 有前置条件。** 生产 VM 至少要有一份校验通过的 PBS 镜像，pve2 的 vTPM 相关软件版本不能低于 pve0。2026-12-24 核对时，两台版本一致。
-- **路径 B 用 `qm` 手动建 VM。** `terraform/proxmox` 只能在 Jenkins 上跑，而 Jenkins 也在 pve0 上。等 Jenkins 恢复后，再把 VM 导入 state。
+- **路径 B 用 `qm` 手动建 VM。** `terraform/proxmox` 只能在 Jenkins 上跑，而 Jenkins 也在 pve0 上。等 Jenkins 恢复后，再把 VM 导入 state。导入要用的 Jenkins 维护模式还没建成；建成之前，这台 VM 留在 state 之外。
 
-共同的收尾步骤是：对账快照之后做过的轮换和吊销 → 重跑 Ansible 收敛 → 开放访问。所有路径都要实测演练并计时，RTO 目标是 1 小时以内。
+共同的收尾步骤是：重跑 Ansible 收敛 → 对账快照之后的变更 → 开放访问。所有路径都要实测演练并计时，RTO 目标是 1 小时以内。
 
-**轮换和旧快照的关系（AD-3、AD-5）。** 快照只能用生成它时的 seal key 恢复，里面的 `iac-admin` 证书也是当时的。所以轮换之后，旧的 seal key（连同 key id）和旧证书都要保留到对应的快照全部过期。
+**恢复后怎么对账（AD-11）。** 恢复快照会让快照之后的变更全部消失。运维记录里没有值，所以要按记录重新做一遍：
+
+- 吊销过的 secret_id，再吊销一次；
+- 新签发的服务 secret_id 已经不存在，重新签发并由服务所有者装好；
+- 新写入的 secret 值，由你从上游重新取得并写入，取不到就在上游重新生成；
+- 删除过的 secret，再删除一次。
+
+**轮换和旧快照的关系（AD-3、AD-5）。** 快照只能用生成它时的 seal key 恢复，里面的 `iac-admin` 证书也是当时的。所以轮换之后，所有旧的 seal key（连同 key id）和旧证书都要保留到对应的快照全部过期。
 
 **告警（AD-13）**：
 
@@ -183,6 +202,7 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 - **pve0 整机故障时没有告警。** 探测程序在 pve0 宿主上，会跟 pve0 一起宕掉。等监控栈建成再补上。
 - **pve0 整机损失时，最多丢约 4 天的数据。** 这是不让 pve2 常开的代价。
 - **生产 VM 的 VMID 和 IP、是否复用测试床**：等 WILL-29 结果。
+- **生产 VM 的规格**：建 VM 时再定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。
 - **还要在演练里实测的两件事：** 恢复到另一节点后 vTPM 能否正常解密；PVE 9 备份带 TPM 的 VM 是否稳定。
 - **不在本期范围：** 其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、多节点 HA、动态 secret 引擎。
 

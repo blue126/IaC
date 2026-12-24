@@ -90,3 +90,4 @@ risk: high
 - Decision: 2026-12-18 拆为 4 个 epic，按一起交付部署的能力切分：server → service-access → backup-alerting → recovery-drills。因为 `openbao` 角色被前三个 epic 共用，所以线性依赖。
 - Decision: 2026-12-18 审计全部失败时拒绝请求的实证，放在 epic-openbao-server 的验证里。
 - Decision: 2026-12-24 架构终稿经第二轮评审后修订（reviews/review-r2-triage.md），AD 编号不变；路径 A 按 pve0 宿主是否在线分为 A1 和 A2。
+- Decision: 2026-12-24 架构按第三轮评审修订（reviews/review-r3-triage.md），AD 编号不变：补上恢复后的对账步骤、seal key 轮换步骤和写入方、`iac-admin` 证书有效期。
