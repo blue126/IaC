@@ -7,13 +7,12 @@ paradigm: '分层信任根（bootstrap 层 → secret 层 → 消费层）+ 客�
 scope: 'OpenBao 生产实例的部署、解封、身份、TLS、网络、secret 布局、取值契约、备份恢复、告警、审计，以及 IaC 归属'
 status: final
 created: '2026-12-18'
-updated: '2026-12-18'
+updated: '2026-12-24'
 binds: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12]
 sources:
   - _bmad-output/initiative-openbao-secret-service/initiative-openbao-secret-service.md
   - _bmad-output/initiative-openbao-secret-service/requirements-2026-12-18.md
   - _bmad-output/initiative-openbao-secret-service/decisions-2026-12-18.md
-  - docs/planning/2026-11-17-gateway-routeros-migration.md
   - homeassistant/packages/t7910-coordinator.yaml
 ---
 
@@ -62,52 +61,74 @@ flowchart TB
 ### AD-2 — 单节点；RPO 分两档；恢复有固定顺序
 
 - **Binds:** R9, R10
-- **Prevents:** 有人自行加节点；恢复点比现有最新数据还旧；新旧两个实例同时对外服务。
+- **Prevents:** 有人自行加节点；恢复点比现有最新数据还旧；新旧两个实例同时对外服务；故障切换后没有快照和告警。
 - **Rule:**
-  - 生产实例只有一个，在 pve0 上，存储用 Raft。
-  - **RPO 分两档：**
-    - VM 或 mainpool 故障时 ≤ 1 小时，靠 rpool 上的每小时快照。
-    - pve0 整机损失时，最多到上一次 T7910 周期，约 4 天。
-  - **RTO 目标 ≤ 1 小时 [ASSUMPTION]。**
-  - **路径 A（单机故障）：**
-    1. 隔离原 VM，确认它不会再自己上线。
-    2. 在 pve2 上用 PBS 恢复整机，tpmstate 跟着一起恢复，自动解封。
-    3. 应用能拿到的最新已验证快照。
-    4. 对账快照之后做过的轮换和吊销（见 AD-11）。
-    5. 切换 DNS 和 inventory，然后开放客户端访问。
-  - **路径 B（整机备份也不可用）：** 走灾备例外（CI-only 架构 AD-9），从 Mac 执行：
-    1. 在可用节点上新建 VM。
-    2. 用 Ansible 部署，seal key 取自 Ansible Vault 或离线托管，重新封装到新的 vTPM。
-    3. 用 self-init 拿到临时管理权，执行 `raft snapshot restore`。
-    4. 改用快照里的 `iac-admin` 身份登录验证，对账，然后开放访问。
-  - 事后把 Terraform state 和 inventory 改成和现场一致。两条路径都要实测演练并计时。
+  - 平时生产实例只有一个，在 pve0 上，存储用 Raft。只有 pve0 整机损失时才临时在 pve2 上运行。
+  - **RTO 目标 ≤ 1 小时 [ASSUMPTION]。** 按故障选路径：
+
+| 故障 | 路径 | 恢复位置 | 用哪份快照 | RPO |
+| --- | --- | --- | --- | --- |
+| VM 损坏、mainpool 故障，pve0 宿主在线 | A1 | pve0；mainpool 不可用时恢复到 `rpool` | pve0 的 `rpool/openbao-snapshots` | ≤ 1 小时 |
+| pve0 整机损失 | A2 | pve2 | pve2 上的同步副本 | 最多到上一次 T7910 周期，约 4 天 |
+| 没有可用的 PBS 整机镜像 | B | 任一可用节点 | 能拿到的最新一份 | 同所用快照 |
+
+  - **路径 A 的前置条件**（每次 T7910 周期后检查；不满足就走路径 B）：
+    - 生产 VM 已在该周期的 vzdump 列表里，且至少有一份校验通过的 PBS 镜像；
+    - pve2 的 `libtpms0` 和 `qemu-server` 版本不低于 pve0。
+  - **路径 A 的步骤（A1、A2 共用）：**
+    1. 隔离原 VM，确认它不会再自己上线。A2 时，pve0 修好后也要先断网、关掉该 VM 的 `onboot`，再接回网络。
+    2. pve2 没开机就先开机，因为 PBS 在它上面；Home Assistant 不可用时手动开。
+    3. 用 PBS 恢复整机，tpmstate 跟着一起恢复，自动解封。恢复到 `rpool` 前先核对可用空间。vTPM 解不开时，从 bootstrap 层取 seal key，重新封装到新的 vTPM。
+    4. 确认节点配置里有快照对应的 seal key id（AD-3），再应用上表指定的快照。
+    5. 对账快照之后做过的轮换和吊销（见 AD-11），重跑 Ansible 收敛。
+    6. 沿用原 IP 和规范 URL，确认后开放客户端访问；只有地址变了才改 DNS 和 inventory。
+  - **A2 在 pve2 上运行期间：**
+    - pve2 保持开机：`input_boolean.t7910_keep_on` 设为开，直到迁回；
+    - 把 `openbao-ops` 角色临时部署到 pve2 宿主，并把 `192.168.1.52/32` 加进 `openbao_ops_source_cidrs`，快照和探测不能中断；
+    - pve0 修好后迁回：停止客户端访问 → 取最后一份快照 → 停掉 pve2 上的 VM → 在 pve0 上按同样步骤恢复 → 撤掉 pve2 上的临时角色、CIDR 和 `keep_on`。
+  - **路径 B：** 走灾备例外（CI-only 架构 AD-9），从 Mac 执行：
+    1. 用 `qm` 手动新建 VM，规格照 `openbao.tf`，必须带 vTPM。不在 Mac 上运行 `terraform/proxmox`：它的 state 和守卫都只认 Jenkins 控制器。
+    2. 用临时静态 inventory 跑 Ansible 部署。seal key 和 key id 取快照生成时生效的那一对，来源是 Ansible Vault 或离线托管，重新封装到新的 vTPM。
+    3. 用 self-init 拿到临时管理权，执行 `raft snapshot restore`。这个 API 先返回、后执行，所以要轮询到节点重新 unsealed，不能只看返回码。
+    4. 改用快照里的 `iac-admin` 身份登录：先用当前证书，不行再用上一份（AD-5）；都不行就走 AD-4 应急路径。
+    5. 重跑 Ansible 收敛，对账，然后开放访问。
+  - 每次恢复都按 CI-only AD-9 的格式记录。Jenkins 可用后，用它的 `import` 维护模式把手动建的 VM 纳入 state，直到普通 plan 无变更。
+  - 路径 A 和 B 都要实测演练并计时。
 
 ### AD-3 — static seal，seal key 绑定 vTPM（不绑 PCR）
 
 - **Binds:** R11
 - **Prevents:** 解封要人工输入；明文 seal key 落盘；shim 或 dbx 更新后解不开封；各单元对 key 格式理解不一致。
 - **Rule:**
-  - VM 必须配 vTPM（v2.0）。
+  - VM 必须配 vTPM（v2.0）。模块变量必须显式传 `datastore_id`（provider 默认是 `local-lvm`）。
   - seal key 是 32 字节原始数据，Ansible Vault 里以 base64 存放，只在目标机上解码。
   - 加密命令：`systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=openbao-seal-key`。
   - systemd 通过 `LoadCredentialEncrypted=openbao-seal-key` 解密，路径为 `seal "static" { current_key_id = "<YYYYMMDD-n>", current_key = "file:///run/credentials/openbao.service/openbao-seal-key" }`。
-  - 轮换时用 `previous_key*` 配合，key id 要和 key 一一对应。
+  - key 和 key id 始终成对保存、成对使用，不能只存 key。
+  - 轮换时用 `previous_key*` 配合。旧的一对要保留到用它生成的快照在 pve0 和 pve2 上都已过期；快照用的是哪一对，按快照时间对照运维记录里的轮换时间判断。恢复快照时，节点的 current 或 previous 必须包含它用的 key id。
+  - Ubuntu 24.04 的 systemd 255 靠动态加载 tss2 库使用 TPM。角色必须显式安装 `libtss2` 的 esys、mu、rc、tcti-device 四个包，并在加密前确认 `systemd-creds has-tpm2` 通过。
   - 磁盘上任何地方都不能出现明文 seal key。
 
 ### AD-4 — 不保留 root token；管理身份与应急路径
 
 - **Binds:** R1, R4
-- **Prevents:** 某处长期留着 root token；所有管理身份都丢了以后拿不回控制权。
+- **Prevents:** 某处长期留着 root token；所有管理身份都丢了以后拿不回控制权；recovery key 已生效却没人存下来。
 - **Rule:**
   - 只用声明式 self-init 初始化，root token 用后即被吊销。
   - 自动化一律以 cert auth 的 `iac-admin` 身份调用 API；运维者本人用 userpass 的 `operator` 身份。
   - TCP listener 不强制客户端出示证书，只有 cert auth 登录才需要证书。
-  - 初始化之后，由 `iac-admin` 调用 `sys/rotate/recovery/init` 生成 recovery key，并交给 AD-5 托管。
+  - **recovery key 首次签发**，由运维者在 Mac 上以 `iac-admin` 身份完成，1 份、门限 1：
+    1. 调用 `sys/rotate/recovery/init`，带 `require_verification=true`。此时新 key 已返回，但还没生效。
+    2. 经管道写成 AD-5 的两份托管文件。
+    3. 两份分别解密，结果一致后，用解密出来的值调用 `sys/rotate/recovery/verify`，新 key 才生效。
+  - **recovery key 轮换**必须提供旧 key：`init` 之后用旧 key 调 `sys/rotate/recovery/update`，再走同样的托管和验证。**key 丢了不能补发**，只能新建实例并重新写入 secret，所以每次演练都要核对两份托管仍能解密。
   - **应急路径**（所有管理身份都失效时）：
-    1. 临时加一个只监听 `127.0.0.1` 的 listener，并临时设置 `disable_unauthed_generate_root_endpoints=false`。
-    2. 在 VM 本机用 recovery key 调 `/sys/generate-root/*`。
-    3. 修复管理身份。
-    4. 吊销 root token，撤掉临时配置。
+    1. OpenBao 以目录方式加载配置（`-config=/etc/openbao/`），角色只管理其中的 `server.hcl`。应急时另放一个 `emergency.hcl`，里面只有一个监听 `127.0.0.1:8210` 的 listener，沿用现有证书，并且只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`。
+    2. 重启 OpenBao（SIGHUP 不会新建 listener）。审计必须可写，否则这些端点也会拒绝请求。
+    3. 在 VM 本机用 recovery key 调 `/sys/generate-root/*`，用 `curl --resolve` 保持规范主机名，照常校验证书。
+    4. 修复管理身份。
+    5. 吊销 root token，删除 `emergency.hcl`，再重启一次。
+    - 整个过程中不跑 `deploy-openbao.yml`。它的 Verify play 要检查 `emergency.hcl` 不存在，存在就失败。
   - 每次升级 OpenBao 都要在演练中复核这条应急路径仍然可用。
 
 ### AD-5 — bootstrap 材料与托管
@@ -116,21 +137,24 @@ flowchart TB
 - **Prevents:** 材料以明文散落；从零恢复时缺材料；托管位置各单元理解不一。
 - **Rule:**
   - **Ansible Vault**（变量名以 `vault_openbao_` 开头）存放这些材料：
-    - seal key；
-    - `iac-admin` 证书私钥；
+    - seal key 及其 key id，以及保留期内的上一对；
+    - `iac-admin` 证书和私钥，以及保留期内的上一份；
     - `operator` 初始密码；
     - 运维身份的 secret_id；
     - Resend API key；
     - Cloudflare DNS token。
-  - **离线托管**只放 seal key 和 recovery key。用 age 加密，做成两个文件：
+  - `iac-admin` 证书轮换后，上一份要保留到轮换前的快照全部过期，且在此期间必须仍在有效期内。
+  - **离线托管**只放 seal key（连同 key id，含保留期内的上一对）和 recovery key。用 age 加密，做成两个文件：
     - 一个加密给用户的 YubiKey（age-plugin-yubikey）；
     - 一个用 age 口令加密作为兜底。
     - 以后有了第二把 YubiKey，改成同时加密给两把。
+    - seal key 或 recovery key 每次轮换，都要在同一次操作里更新两个文件，并解密核对；没更新完，轮换不算完成。
+    - age-plugin-yubikey 的 identity 文件和收件人类型，与托管文件一起记录。
   - 已接受的信任边界：
     - 能读 PBS 的人等同于能解封（整机备份里含 vTPM）；
     - 路径 B 使用 Mac 上的 vault 密码。
   - 部署时明文只经过管道或内存，任务一律 `no_log`。
-  - 定时运行的服务（lego、探测、快照拉取）用 systemd 加密 credential 拿凭据，重启后仍可用。
+  - 定时运行的服务（lego、探测、快照拉取、watcher）用 systemd 加密 credential 拿凭据，重启后仍可用。
 
 ### AD-6 — 只有一个规范 URL，证书走公网 ACME [ADOPTED]
 
@@ -142,6 +166,7 @@ flowchart TB
   - 首次签发要在 OpenBao 首次启动之前完成。
   - 续期时，证书和私钥成对写入新文件，再原子替换；失败就保留上一对。替换后经 AD-14 的统一重载入口重载。
   - 启动、重启和本地取值都不依赖 ACME、Cloudflare 或 Resend。证书还在有效期内时，外网断了也照常服务。
+  - **剩余风险：** 续期一直失败直到证书过期，客户端会校验失败，新启动的服务取不到值，已在运行的不受影响。处理办法只有修好续期并重新签发，不准临时跳过校验，也不设备用 CA。AD-13 的 10 天告警就是留给处理的时间。
 
 ### AD-7 — 网络边界与源地址
 
@@ -155,7 +180,7 @@ flowchart TB
   - 服务清单里的 CIDR，一律填 **OpenBao 实际看到的源地址**：
     - Hermes 填 `192.168.1.1/32`（经网关 Docker NAT；网关继续使用 OpenWrt，Hermes 不迁出网关）；
     - tailnet 客户端填它的 `100.x` 地址；
-    - pve0 宿主填 `192.168.1.50/32`。
+    - `ops-*` 身份用 `openbao_ops_source_cidrs`，平时只有 pve0 宿主 `192.168.1.50/32`。
 
 ### AD-8 — secret 布局
 
@@ -184,7 +209,13 @@ flowchart TB
     - 策略只允许 `read kv/data/services/<service_id>/*`；
     - AppRole 参数：`secret_id_bound_cidrs` 和 `token_bound_cidrs` 都取 `source_cidrs`，`token_ttl=60s`，`token_num_uses=1`，`secret_id_ttl=0`，`secret_id_num_uses=0`。
   - 从清单里删掉一项，Ansible 就删除对应的 AppRole 和策略，已签发的 secret_id 随之全部失效。
-  - `ops-*` 身份（`ops-backup`、`ops-probe`）由 openbao 角色单独定义，不从清单生成。
+  - `ops-*` 身份（`ops-backup`、`ops-probe`）由 `openbao` 角色单独定义，不从清单生成，都绑定 `openbao_ops_source_cidrs`。
+  - `ops-*` 的 secret_id 以 Ansible Vault 为准：
+    1. 在 Vault 里生成高熵随机值；
+    2. `openbao` 角色用 AppRole 的 `custom-secret-id` 接口登记；
+    3. `openbao-ops` 角色把它交付到宿主，不签发。
+
+    轮换时先登记新值、交付并验证，再销毁旧值。恢复快照后重跑这两个角色，身份就恢复一致。
 
 ### AD-10 — 统一的取值契约
 
@@ -199,6 +230,7 @@ flowchart TB
     3. 校验 `data.data` 整包：必需键都在，键名和值都合规。
     4. 校验全部通过后，一次性把 `KEY=VALUE` 写到 stdout，退出码为 0。
   - 任何失败都让 stdout 为空、退出码非零。stderr 只写阶段和错误类别，不写凭据、token 或响应体。
+  - `secret_id` 和 token 一律经 stdin 传给 curl（`--data @-`、`-H @-`），不出现在命令行参数或环境变量里。
   - 超时：连接 0.5 秒；登录和读取各自的 `--max-time` 为 1 秒；整次不超过 3 秒。
 
 ### AD-11 — 不可用时 fail-closed；吊销与对账
@@ -223,12 +255,13 @@ flowchart TB
 - **Binds:** R10, R12
 - **Prevents:** 备份凭据放在 OpenBao VM 上；把不完整的文件当作恢复点；快照把磁盘写满。
 - **Rule:**
-  - 拉取方：pve0 宿主上的定时器，每小时一次。用 `ops-backup` 身份（策略只允许 `read sys/storage/raft/snapshot`，CIDR 绑定 `192.168.1.50/32`）。
+  - 拉取方：pve0 宿主上的定时器，每小时一次。用 `ops-backup` 身份（策略只允许 `read sys/storage/raft/snapshot`）。
   - 写入方式：
     1. 先写临时文件，在 rpool 的 `rpool/openbao-snapshots` 下。
     2. 校验大小、gzip 完整性，并生成 sha256。
     3. 校验通过后，原子改名为 `openbao-<UTC 时间戳>.snap`，并更新 `latest-verified` 记录。
-  - 保留策略：48 份小时快照，加 14 份日快照；永远不删最后一份已验证的快照。
+  - 保留策略：48 份小时快照，加 14 份日快照；永远不删最后一份已验证的快照。日快照不另外拉取，由每个 UTC 日的最后一份已验证小时快照保留下来。pve2 副本用同样的策略清理。
+  - `rpool/openbao-snapshots` 是单独的 dataset，必须设 quota，因为 `rpool` 是单盘且可用空间不多。
   - pve2 在每次 T7910 周期开机时同步这个目录。生产 VM 加入该周期的 vzdump 作业。
 
 ### AD-13 — 告警：按项检查，发邮件 [ADOPTED]
@@ -250,9 +283,9 @@ flowchart TB
 - **Binds:** R5
 - **Prevents:** 有人通过 API 关掉审计；证书续期和日志轮转各自发 SIGHUP，互相撞车。
 - **Rule:**
-  - 审计设备只用 `server.hcl` 里的 `audit "file"` stanza 声明，写到 `/var/log/openbao/audit.log`。
+  - 审计设备只在 `server.hcl` 里声明，写到 `/var/log/openbao/audit.log`。stanza 要有类型和路径两个标签：`audit "file" "file" { options { file_path = "/var/log/openbao/audit.log" } }`。
   - 所有 SIGHUP 都经过 `openbao-reload.service`，串行执行：lego 部署 hook 和 logrotate 的 postrotate 都调用它。
-  - 审计日志保留 90 天。审计全部写失败时 OpenBao 会拒绝请求，必须在演练中证实这一点。
+  - 审计日志保留 90 天。审计全部写失败时，OpenBao 不会返回任何 secret，必须用一次本来允许的读取来证实。本来就会被拒绝的请求，此时不保证留下审计记录。
   - 最低版本 2.7.4（文件审计写失败后能自行恢复，是这个版本才修好的）。
 
 ### AD-15 — 每类对象只有一个写入方
@@ -263,13 +296,16 @@ flowchart TB
 
 | 对象 | 创建者 | 之后的写入者 |
 | --- | --- | --- |
-| cert auth 挂载、`iac-admin` 证书角色与策略 | self-init（只在 t0） | Ansible（轮换证书时先加新的、验证通过，再删旧的） |
+| cert auth 挂载、`iac-admin` 证书角色与策略 | self-init（只在 t0） | Ansible（轮换证书时先加新的、验证通过，再删旧的；旧证书按 AD-5 保留） |
 | 其他挂载、策略、AppRole、`ops-*` 身份 | Ansible | Ansible |
 | `operator` 账号 | Ansible（只在不存在时创建） | 运维者本人 |
-| recovery key | `iac-admin` 运行 `sys/rotate/recovery/init` | 同一流程，按需重新生成 |
+| recovery key | 运维者以 `iac-admin` 身份首次签发（AD-4） | 同一人轮换，必须提供旧 key；丢失后不能补发 |
 | secret 值（`kv/services/*`） | `operator` | `operator` |
 | `kv/ops/canary`（非 secret 的探测标记） | Ansible | Ansible |
-| 服务的 secret_id | `deploy-openbao.yml --tags openbao_issue_secret_id -e service_id=<id>` | 同一 tag，先装新的再吊销旧的 |
+| 服务的 secret_id | `deploy-openbao.yml --tags openbao_issue_secret_id -e service_id=<id>`，只签发，不写服务端文件 | 轮换：同一 tag 签发新的 → 服务所有者装好并确认 → `--tags openbao_revoke_secret_id -e service_id=<id> -e accessor=<旧 accessor>` 吊销旧的 |
+| `ops-*` 的 secret_id | Ansible Vault 生成，`openbao` 角色登记（AD-9） | 同左 |
+| `ops-*` 在宿主上的凭据文件 | `openbao-ops` 角色 | `openbao-ops` 角色 |
+| watcher（程序、单元、凭据） | `openbao` 角色 | `openbao` 角色 |
 | 交付给服务端的凭据文件 | 服务所有者（Hermes 项目） | 服务所有者 |
 
 ### AD-16 — 范围归属与交接
@@ -280,6 +316,7 @@ flowchart TB
   - 第一期 OpenBao 只存消费层服务的 secret。IaC 的 bootstrap 凭据继续放在 Ansible Vault（AGENTS.md）。
   - Hermes 的切换由 Hermes 项目执行，包括删除 N100 上 `API_SERVER_KEY` 的明文，并留下证据。
   - 测试床的明文解封文件，在 WILL-29 结束后由用户处置。
+  - `deploy-openbao.yml` 和 `deploy-openbao-ops.yml` 归 Jenkins 执行。CI-only 架构的 execution map 建成后，两者都要登记，否则会被拒绝执行。
 
 ## Consistency Conventions
 
@@ -299,7 +336,8 @@ flowchart TB
 | lego | 5.10.3（2026-12-14 已核实） |
 | Guest OS（`ubuntu-24.04-template`） | Ubuntu 24.04，systemd 255（仓库已在用） |
 | bpg/proxmox provider | 0.118.1（仓库已锁定，支持 `tpm_state`） |
-| Let's Encrypt | ACME v2，DNS-01；2027-02-10 起签发 64 天证书 |
+| age / age-plugin-yubikey | 1.4.0 / 0.6.0（2026-12-24 已核实） |
+| Let's Encrypt | ACME v2，DNS-01；2027-02-10 起签发 64 天证书，2028 年起默认 45 天。不设 `--renew-days`，由 lego 按剩余比例续期 |
 
 ## Structural Seed
 
@@ -338,8 +376,8 @@ sequenceDiagram
 ```text
 terraform/proxmox/openbao.tf               # 生产 VM + ansible_host；VMID/IP 待定
 terraform/modules/proxmox-vm/              # 新增可选 tpm_state 变量，默认关闭
-ansible/playbooks/deploy-openbao.yml       # Deploy + Verify；tag openbao_issue_secret_id
-ansible/playbooks/deploy-openbao-ops.yml   # pve0 宿主：快照拉取 + probe
+ansible/playbooks/deploy-openbao.yml       # Deploy + Verify；tag openbao_issue_secret_id、openbao_revoke_secret_id
+ansible/playbooks/deploy-openbao-ops.yml   # pve0 宿主：快照拉取 + probe；A2 期间临时用于 pve2
 ansible/roles/openbao/                     # 服务端：安装、server.hcl、self-init、seal credential、lego、watcher、nftables、tailscale、reload、身份
 ansible/roles/openbao-ops/                 # pve0 宿主：openbao-probe、快照拉取与保留
 ansible/inventory/group_vars/openbao/      # openbao_services 服务清单
@@ -361,7 +399,7 @@ docs/guides/openbao-operations.md          # 轮换与吊销记录格式、路�
 | R6 接入规范 | `docs/guides/openbao-client-onboarding.md` | AD-9, AD-10 |
 | R7 不可用时的行为 | 接入规范 + 取值脚本 | AD-10, AD-11 |
 | R8 Hermes 取值 | `kv/services/hermes/env` + 取值脚本 | AD-6, AD-7, AD-10, AD-16 |
-| R9 物理机故障恢复 | 路径 A | AD-2 |
+| R9 物理机故障恢复 | 路径 A1、A2 | AD-2 |
 | R10 从零恢复演练 | 路径 B + 快照 + 托管 | AD-2, AD-5, AD-12 |
 | R11 自动启动 | static seal + vTPM | AD-3, AD-5 |
 | R12 邮件告警 | `openbao-probe` + watcher；三类告警各实测一次 | AD-13 |
@@ -372,7 +410,7 @@ docs/guides/openbao-operations.md          # 轮换与吊销记录格式、路�
   - 若复用测试床，必须先由 WILL-29 交接，再把 state 所有权单一迁移过来，不能让两个资源同时管理同一台 VM。
   - 演练用的实例要用独立地址和 inventory。
 - **`openbao.willfan.me` 的解析**：
-  - LAN 侧：现在用网关 dnsmasq，迁移后用 AdGuard 重写。
+  - LAN 侧：用网关 dnsmasq。
   - tailnet 侧：用 split DNS 解析到 VM 的 tailnet 地址。
   - 两边都要改网关或 tailnet 配置，需用户授权，在部署 story 里定。不变量是“所有客户端都用规范 URL”。
 - **pve0 整机故障时的告警**：等 Prometheus/Alertmanager 监控栈建成时再补。

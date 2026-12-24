@@ -1,5 +1,7 @@
 # Review — architecture-consistency（adversarial）
 
+> 说明（2026-12-24 补）：本文件是对 codex 评审输出的压缩改写，不是逐字原文；评审对象是已被重写的架构初稿。
+
 - 通道：PAL clink，cli `codex`，role `architecture-consistency`，模型 `gpt-6.2-astra`（effort high），return_code 0，耗时 169s
 - 输入：spine 初稿；源码视图 `bmad-pal-run-je1uqdmb/source`
 - 用量：input 140,602（cached 105,253），output 6,439

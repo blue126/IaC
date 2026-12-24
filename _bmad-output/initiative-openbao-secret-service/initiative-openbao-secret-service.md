@@ -62,7 +62,7 @@ risk: high
 - Touch point: Hermes 网关 — 使用本 initiative 提供的取值方式和凭据；owner: Hermes 项目。
 - Touch point: WILL-29 测试床 VM112/113 — WILL-29 原定测试做完之前保持原样；owner: WILL-29。
 - Must not change: RemoteCC 的 `wsctl` 及其 BWS 凭据流程。
-- Touch point: N100 网关 DNS（现 dnsmasq，迁移后 AdGuard 重写）— 规范名称的 LAN 解析；改动需用户授权；owner: epic-openbao-server。
+- Touch point: N100 网关 DNS（dnsmasq）— 规范名称的 LAN 解析；改动需用户授权；owner: epic-openbao-server。
 - Touch point: tailnet ACL（`tag:openbao`）与 split DNS — tailnet 侧访问和解析；改动需用户授权；owner: epic-openbao-server。
 - Touch point: `terraform/modules/proxmox-vm` — 加可选 `tpm_state`；RemoteCC 按 SHA 钉用，不改写历史；owner: epic-openbao-server。
 - Touch point: T7910 周期（HA 调度器、vzdump 作业、pve2 同步）— 加入生产 VM 和快照目录；owner: epic-openbao-backup-alerting。
@@ -89,3 +89,4 @@ risk: high
 - Open question: 测试床的去留，以及生产实例放在哪台 VM，等 WILL-29 测试结果再定。
 - Decision: 2026-12-18 拆为 4 个 epic，按一起交付部署的能力切分：server → service-access → backup-alerting → recovery-drills。因为 `openbao` 角色被前三个 epic 共用，所以线性依赖。
 - Decision: 2026-12-18 审计全部失败时拒绝请求的实证，放在 epic-openbao-server 的验证里。
+- Decision: 2026-12-24 架构终稿经第二轮评审后修订（reviews/review-r2-triage.md），AD 编号不变；路径 A 按 pve0 宿主是否在线分为 A1 和 A2。

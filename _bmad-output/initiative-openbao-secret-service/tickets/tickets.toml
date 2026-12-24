@@ -26,7 +26,7 @@ after = [{ epic = 2, needs = "ops-backup 与 ops-probe 身份及其 secret_id" }
 [[epic]]
 id = 4
 slug = "epic-openbao-recovery-drills"
-title = "两条恢复路径和应急路径经实测演练"
+title = "各条恢复路径和应急路径经实测演练"
 description = "路径 A（PBS 整机恢复到 pve2、回放快照、对账）和路径 B（从零重建）各演练一次并计时（R9，R10 的演练部分），故障恢复后自动可用含跨节点 vTPM 解密实测（R11 的恢复部分），应急 generate-root 与 YubiKey 托管解密经实测；演练记录和步骤追加进 openbao-operations.md。"
 covers = ["R9", "R10", "R11"]
 after = [{ epic = 1, needs = "seal key 与 recovery key 的托管文件" }, { epic = 2, needs = "轮换与吊销记录格式（恢复后重放）" }, { epic = 3, needs = "已验证的快照和 pve2 同步副本" }]

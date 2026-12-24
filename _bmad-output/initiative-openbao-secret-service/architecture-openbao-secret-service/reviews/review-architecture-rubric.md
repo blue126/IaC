@@ -1,5 +1,7 @@
 # Review — architecture-rubric（rubric walker）
 
+> 说明（2026-12-24 补）：本文件是对 codex 评审输出的压缩改写，不是逐字原文；评审对象是已被重写的架构初稿。
+
 - 通道：PAL clink，cli `codex`，role `architecture-rubric`，模型 `gpt-6.2-astra`（effort high），return_code 0，耗时 144s
 - 输入：spine 初稿、initiative ticket；源码视图 `bmad-pal-run-je1uqdmb/source`（排除 `.git`、凭据、`_bmad-output`）
 - 用量：input 404,980（cached 354,006），output 4,942

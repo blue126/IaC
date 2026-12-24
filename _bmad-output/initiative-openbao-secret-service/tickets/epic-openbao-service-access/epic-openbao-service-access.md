@@ -14,7 +14,7 @@ risk: medium
 
 ## Description
 
-用 inventory 里的 `openbao_services` 清单生成各服务的 AppRole 和只读策略，在 `openbao` 角色里单独定义 `ops-backup`、`ops-probe`；签发 secret_id 用固定 tag；发布 `openbao-env-fetch` 取值脚本和接入规范；Hermes 作为第一个接入方完成取值验证。
+用 inventory 里的 `openbao_services` 清单生成各服务的 AppRole 和只读策略，在 `openbao` 角色里单独定义 `ops-backup`、`ops-probe`；服务的 secret_id 用两个固定 tag 分别签发和吊销；发布 `openbao-env-fetch` 取值脚本和接入规范；Hermes 作为第一个接入方完成取值验证。
 
 ## Outcome
 
@@ -24,6 +24,7 @@ risk: medium
 
 - 服务清单生成的 AppRole 和策略与清单一致；越权读取被拒绝；从清单删除一项后，它的 secret_id 失效。
 - 在 Hermes 的实际源地址和容器内，用它的凭据运行 `openbao-env-fetch`，3 秒内输出 `API_SERVER_KEY=...`；缺键、超时、凭据错误时 stdout 为空且退出码非零。
+- `ops-backup`、`ops-probe` 的 secret_id 已从 Ansible Vault 登记到 OpenBao，两个身份都能从 pve0 宿主登录。
 - Hermes 的凭据已交付给 Hermes 项目。
 - `docs/guides/openbao-client-onboarding.md` 已发布；`openbao-operations.md` 追加了轮换、吊销流程和记录格式，并按流程实际轮换、吊销过各一次。
 
