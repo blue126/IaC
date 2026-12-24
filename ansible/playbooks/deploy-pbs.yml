@@ -42,6 +42,14 @@
           - "ansible_facts.services['proxmox-backup.service'].state == 'running'"
         fail_msg: "PBS service is not running"
 
+    - name: Assert smartmontools service is running
+      ansible.builtin.assert:
+        that:
+          - "'smartmontools.service' in ansible_facts.services"
+          - "ansible_facts.services['smartmontools.service'].state == 'running'"
+        fail_msg: "smartmontools service is not running"
+      when: pbs_smartd_enabled | default(pbs_verify_defaults.pbs_smartd_enabled) | bool
+
     - name: Check ZFS pool health
       ansible.builtin.command: "zpool list -H -o health {{ pbs_zfs_pool_name | default(pbs_verify_defaults.pbs_zfs_pool_name) }}"
       register: zpool_status
