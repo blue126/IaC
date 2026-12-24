@@ -1,6 +1,6 @@
 # OpenBao 本地 secret 服务设计
 
-**更新日期**：2026-12-18；**状态**：设计已定，尚未实施。
+**更新日期**：2026-12-24；**状态**：设计已定，尚未实施。
 
 本文是 [initiative-openbao-secret-service](../../_bmad-output/initiative-openbao-secret-service/initiative-openbao-secret-service.md) 的中文设计说明，讲清楚各项设计是什么、为什么这样做。实现时应遵守的规则（AD-1 至 AD-16）以[架构 spine](../../_bmad-output/initiative-openbao-secret-service/architecture-openbao-secret-service/architecture-openbao-secret-service.md) 为准，本文引用这些编号，不复述细节。
 
@@ -50,14 +50,17 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 
 - 用 OpenBao 2.4 起支持的声明式 self-init 初始化，root token 用完就被吊销。
 - 自动化（Ansible 或 Jenkins）用 cert auth 的 `iac-admin` 身份，运维者本人用 userpass 的 `operator` 身份。
-- 初始化后再生成 recovery key，交给离线托管。
+- 初始化后由你在 Mac 上签发 recovery key：先写好两份离线托管，分别解密核对，再让新 key 生效。这样不会出现“key 已生效但没人存下来”。
+- recovery key 丢了不能补发，因为换新 key 必须先提供旧 key。所以每次演练都要核对托管文件仍能解密。
 
 **应急路径。** OpenBao 2.6 起，`generate-root` 默认要先登录，光有 recovery key 不够用。应急时的做法是：
 
-1. 在 VM 本机临时开一个只监听 `127.0.0.1` 的 listener，并临时打开 `disable_unauthed_generate_root_endpoints=false`；
+1. 在 VM 本机放一个单独的 `emergency.hcl`，里面是只监听 `127.0.0.1` 的 listener，只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`，然后重启 OpenBao；
 2. 用 recovery key 生成临时 root token；
 3. 修复管理身份；
-4. 吊销临时 root token，撤掉临时配置。
+4. 吊销临时 root token，删除 `emergency.hcl`，再重启一次。
+
+应急配置单独放一个文件，是为了不改动 Ansible 管理的 `server.hcl`。部署后的检查会确认这个文件不存在，防止忘记撤掉。
 
 每次升级都要复核这条路径还能用。
 
@@ -79,8 +82,9 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 
 - 证书由 Let's Encrypt 签发，在 VM 上用 lego v5 走 Cloudflare DNS-01 续期。客户端用系统信任库校验，Hermes 容器里的 curl 不用额外装 CA。
 - 续期只是外围依赖：证书还在有效期内时，外网断了 OpenBao 照常启动和服务。
+- 如果续期一直失败直到证书过期，新启动的服务会取不到值，已在运行的不受影响。只能修好续期再重新签发，不允许跳过证书校验。
 - 首次签发要在 OpenBao 首次启动之前完成。续期时证书和私钥成对原子替换，失败就保留旧的那一对。
-- Let's Encrypt 从 2027-02-10 起改发 64 天证书，lego 在剩约 1/3 有效期时续期，所以证书告警阈值定为“剩余不到 10 天”。如果按 30 天设，几乎每个周期都会误报。
+- Let's Encrypt 从 2027-02-10 起改发 64 天证书，2028 年起默认 45 天；lego 在剩约 1/3 有效期时续期，所以证书告警阈值定为“剩余不到 10 天”。如果按 30 天设，几乎每个周期都会误报。
 
 **两个入口（AD-7）：**
 
@@ -107,7 +111,8 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 - **写入方（AD-15）**：每类对象只有一个写入方，见 spine 里的表格。要点有三条：
   - IaC 永远不写 secret 值，secret 值只由 `operator` 写；
   - self-init 只在初始化那一刻创建 `iac-admin`，之后所有对象由 Ansible 管理；
-  - secret_id 只能经 `openbao_issue_secret_id` 这个 tag 签发。
+  - 服务的 secret_id 只能经 `openbao_issue_secret_id` 这个 tag 签发。轮换时先签发新的，服务所有者装好并确认后，再用另一个 tag 吊销旧的。
+- **运维身份（AD-9）**：`ops-backup` 和 `ops-probe` 的 secret_id 以 Ansible Vault 里的值为准，由 Ansible 登记到 OpenBao，再交付到宿主。恢复旧快照后重跑一遍就能恢复一致。
 
 ## 7. 客户端接入契约
 
@@ -140,12 +145,23 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 
 快照先写临时文件，校验通过后再原子发布，并保证始终保留最后一份已验证的快照。
 
-**两条恢复路径（AD-2）：**
+**恢复路径按故障选（AD-2）：**
 
-- **路径 A（单机故障）**：隔离原 VM → 在 pve2 上用 PBS 恢复整机（vTPM 跟着一起恢复，自动解封）→ 应用最新快照 → 对账快照之后做过的轮换和吊销 → 切换 DNS → 开放访问。
-- **路径 B（整机备份也不可用）**：从 Mac 走灾备例外，新建 VM → 用 Ansible 部署 → seal key 从托管取出，重新封装到新的 vTPM → 还原快照 → 对账 → 开放访问。
+| 故障 | 路径 | 恢复到哪 |
+| --- | --- | --- |
+| VM 损坏或 mainpool 故障，pve0 宿主还在线 | A1：用 PBS 恢复整机，再应用 pve0 上的最新快照 | pve0，mainpool 不可用时放 rpool |
+| pve0 整机损失 | A2：用 PBS 恢复整机，再应用 pve2 上的同步快照 | 临时放 pve2，pve0 修好后迁回 |
+| 没有可用的整机镜像 | B：从 Mac 走灾备例外，从零重建 | 任一可用节点 |
 
-两条路径都要实测演练并计时，RTO 目标是 1 小时以内。
+- **为什么分 A1 和 A2。** 每小时快照在 pve0 上。pve0 还在线时就地恢复，才能兑现 1 小时的恢复点，也不用把服务搬到平时不开机的 pve2。
+- **A2 期间快照和告警不能断。** 这两件事平时由 pve0 宿主做，所以要把 `openbao-ops` 角色临时部署到 pve2，并让 pve2 保持开机，直到迁回。
+- **PBS 在 pve2 上。** 走路径 A 要先确认 pve2 已开机；pve0 坏了，Home Assistant 也不在，需要手动开机。
+- **路径 A 有前置条件。** 生产 VM 至少要有一份校验通过的 PBS 镜像，pve2 的 vTPM 相关软件版本不能低于 pve0。2026-12-24 核对时，两台版本一致。
+- **路径 B 用 `qm` 手动建 VM。** `terraform/proxmox` 只能在 Jenkins 上跑，而 Jenkins 也在 pve0 上。等 Jenkins 恢复后，再把 VM 导入 state。
+
+共同的收尾步骤是：对账快照之后做过的轮换和吊销 → 重跑 Ansible 收敛 → 开放访问。所有路径都要实测演练并计时，RTO 目标是 1 小时以内。
+
+**轮换和旧快照的关系（AD-3、AD-5）。** 快照只能用生成它时的 seal key 恢复，里面的 `iac-admin` 证书也是当时的。所以轮换之后，旧的 seal key（连同 key id）和旧证书都要保留到对应的快照全部过期。
 
 **告警（AD-13）**：
 
@@ -159,7 +175,7 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 
 **审计（AD-14）**：
 
-- 审计设备写在配置文件里，不能通过 API 关掉。审计全部写失败时，OpenBao 会拒绝请求，不会出现“没有审计记录的访问”。
+- 审计设备写在配置文件里，不能通过 API 关掉。审计全部写失败时，OpenBao 不会返回任何 secret；本来就会被拒绝的请求，此时不保证留下记录。
 - 证书续期和日志轮转都要发 SIGHUP，统一经 `openbao-reload.service` 串行执行，避免两边撞车。
 
 ## 9. 已知缺口与后续

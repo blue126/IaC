@@ -1,6 +1,6 @@
 ---
 type: epic
-title: 两条恢复路径和应急路径经实测演练
+title: 各条恢复路径和应急路径经实测演练
 parent: initiative-openbao-secret-service
 covers: ["R9", "R10", "R11"]
 sources: []
@@ -10,11 +10,11 @@ refined: false
 risk: high
 ---
 
-# 两条恢复路径和应急路径经实测演练
+# 各条恢复路径和应急路径经实测演练
 
 ## Description
 
-按 AD-2 对路径 A（在 pve2 上做 PBS 整机恢复、回放快照、对账）和路径 B（从零重建）各演练一次并计时；实测应急 generate-root 和 YubiKey 托管解密；把演练步骤和记录写进运维手册。
+按 AD-2 对路径 A1（pve0 就地恢复）、A2（在 pve2 上恢复并迁回）和 B（从零重建）各演练一次并计时；实测应急 generate-root 和 YubiKey 托管解密；把演练步骤和记录写进运维手册。
 
 ## Outcome
 
@@ -22,7 +22,8 @@ risk: high
 
 ## Done when
 
-- 路径 A 演练：从 pve0 不可用开始计时，到客户端经规范 URL 读到预置标记为止，耗时在 RTO 目标内；跨节点 vTPM 能解密并自动解封。
+- 路径 A1 演练：在 pve0 上恢复整机并应用最新快照后读到预置标记，并记录耗时。
+- 路径 A2 演练：从 pve0 不可用开始计时，到客户端经规范 URL 读到预置标记为止，耗时在 RTO 目标内；跨节点 vTPM 能解密并自动解封；在 pve2 上运行期间快照和探测照常，并能迁回 pve0。
 - 路径 B 演练：从零重建后读到预置标记，并记录耗时。
 - 应急 generate-root 在 2.7.4 上实测可用，用完吊销 root token；YubiKey 和口令两份托管都解密成功。
 - 每次演练后，生产实例、Terraform state 和 inventory 都恢复一致；`openbao-operations.md` 写入了步骤和演练记录。

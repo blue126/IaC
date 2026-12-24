@@ -25,8 +25,8 @@ risk: high
 - 生产 VM 由 Jenkins apply 建成（带 vTPM），由 `deploy-openbao.yml` 部署，Verify play 通过。
 - 重启 VM 后无人工介入即 unsealed；全过程没有 root token 留存。
 - 从 LAN 和 tailnet 访问 `https://openbao.willfan.me:8200`，证书校验都通过。
-- 审计日志在写；审计全部写失败时请求被拒绝，这一点有实证。
-- `kv/`（`cas_required`）、`iac-admin`、`operator` 可用；seal key 与 recovery key 的 YubiKey 和口令两份托管已制作，并经解密核对；`docs/guides/openbao-operations.md` 已创建并写入托管流程。
+- 审计日志在写；审计全部写失败时，一次本来允许的读取拿不到 secret，这一点有实证。
+- `kv/`（`cas_required`）、`iac-admin`、`operator` 可用；seal key 与 recovery key 的 YubiKey 和口令两份托管已制作，并经解密核对；recovery key 在核对之后才验证生效；`docs/guides/openbao-operations.md` 已创建并写入托管流程。
 
 ## Boundaries
 
@@ -46,4 +46,5 @@ risk: high
 - Decision: 2026-12-18 WILL-29 出结果前不整体等待：只有“建生产 VM 并部署”这个 story 挂起，其余先做。
 - Decision: 2026-12-18 规范名称的 DNS 和 tailnet 配置归本 epic，作为需要用户授权的人工步骤。
 - Decision: 2026-12-18 第一个 story 是在临时 VM 上验证 static seal + vTPM + self-init 和应急 generate-root 路径的 spike。
+- Decision: 2026-12-24 spike 还要覆盖：`libtss2` 依赖、recovery key 的 `require_verification` 流程，以及用单独的 `emergency.hcl` 走应急路径（AD-3、AD-4）。
 - Unknown: 生产 VM 的 VMID、IP 以及是否复用测试床，等 WILL-29；挂起“建生产 VM 并部署”。
