@@ -42,7 +42,19 @@ for tool in "${required_ansible_tools[@]}"; do
   fi
 done
 
-"${ANSIBLE_GALAXY_BIN}" collection install -r "${ANSIBLE_ROOT}/requirements.yml" -p "${ANSIBLE_ROOT}/collections"
+# Galaxy sometimes returns transient errors, and the Jenkins PR lane has no
+# collections cache. The last failure still fails the validation.
+galaxy_attempts=3
+for ((attempt = 1; attempt <= galaxy_attempts; attempt++)); do
+  if "${ANSIBLE_GALAXY_BIN}" collection install -r "${ANSIBLE_ROOT}/requirements.yml" -p "${ANSIBLE_ROOT}/collections"; then
+    break
+  fi
+  echo "Galaxy install attempt ${attempt} of ${galaxy_attempts} failed" >&2
+  if ((attempt == galaxy_attempts)); then
+    exit 1
+  fi
+  sleep $((attempt * 30))
+done
 "${PYTHON_BIN}" - "${ANSIBLE_ROOT}" <<'PY'
 from pathlib import Path
 import os
