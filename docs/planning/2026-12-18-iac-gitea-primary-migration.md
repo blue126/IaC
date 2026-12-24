@@ -127,7 +127,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 - **推送范围**：只推 `main` 和标签，不强推。未合并的 PR 分支不再出现在公开的 GitHub 上；GitHub 上已有的旧分支保持原样。`main` 分叉时推送被拒、任务失败，由 `mirror-check` 报警。
 - **GitHub 端只收镜像写入**：规则集对所有分支和标签限制创建、更新、删除，bypass 只给部署密钥，所以连本人手动推送也会被拒。另一条规则禁止 `main` 强推和删除，不设 bypass。原来“必须经 PR”和必需检查去掉，否则镜像推不进 `main`。
 - **GitHub 仓库设置**：关闭 Issues、Wiki、Projects；Pull requests 设为 Collaborators only（GitHub 2026-02 新增的设置）：历史 PR 仍可查看，只有有写权限的人能开新 PR。README 顶部注明“只读镜像，PR 请到内网 Gitea”。
-- **Gitea 端 `main` 保护**：禁止强推和删除；必需检查为 `pr/` 两个项目回写的 status（配置草案见 §7 P1）；PR 过期时阻止合并（对应 GitHub 的 strict）；推送白名单为空，只能经 PR 合并。
+- **Gitea 端 `main` 保护**：禁止强推和删除；必需检查为 `pr/` 两个项目回写的 status（配置草案见 §7 P1）；PR 过期时阻止合并（对应 GitHub 的 strict；2026-12-24 切换后取消，见 §7 P2 的调整）；推送白名单为空，只能经 PR 合并。
 - **管理员可以绕过（Q6，维持现状）**：日常操作继续用管理员账号，不另设非管理员账号。因此“`main` 只前进”不是技术保证，而是约定：任何人都不得强推或删除 `main`，DR 中也只许快进（§6.3 第 5 步）。风险是：一旦有人用管理员身份把 `main` 强推回旧提交，D4 的漂移检查可能把旧提交上的 pipeline 和源码当成一致而放行。缓解是：`mirror-check` 发现 GitHub `main` 不再是 Gitea `main` 的祖先时会报警（GitHub 端也禁止非快进，镜像推送会失败）；部署前还有两次人工审批。
 - **完整性检查**：新建一个不带凭据的 Jenkins 作业 `mirror-check`，跑在 `iac-validate` 上（只需 119:3000 和公网 443），在每次 `main` 推送后和每 15 分钟各跑一次：对两边 `git ls-remote`，Git SHA 两边相同，可以直接比。
   - GitHub `main` 等于 Gitea `main`：通过；
@@ -395,7 +395,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 | `enable_force_push` | `false` | 禁止强推 |
 | `enable_status_check` | `true` | 启用必需检查 |
 | `status_check_contexts` | `pr/repo-validation/pipeline/pr-main`、`pr/claude-review/pipeline/pr-main` | 两项都要成功 |
-| `block_on_outdated_branch` | `true` | 落后于 `main` 的 PR 不能合并 |
+| `block_on_outdated_branch` | `true`（2026-12-24 改为 `false`） | 落后于 `main` 的 PR 不能合并 |
 | `required_approvals` | `0` | 与 GitHub 现状一致 |
 | `block_admin_merge_override` | `false` | 管理员可以绕过（Q6） |
 
@@ -434,6 +434,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 
 **2026-12-24 的调整**：
 
+- 取消“落后于 `main` 的 PR 不能合并”。这条规则会让已开自动合并的 PR 在别的 PR 先合入后停住，更新分支又要重跑两项检查。代价是两个 PR 各自通过、合在一起才出错的情况在合并前发现不了；PR 很少并行，文本冲突仍会被拦，部署前仍有人工批准，所以接受。
 - 恢复演练已通过（切换前提），记录和步骤在[主仓库运维手册](../guides/gitea-primary-operations.md)。
 - `jenkins` role 里的 GitHub webhook 签名配置和检查不随 PR-B 删除，而是与第 8 步的插件卸载放在同一个 PR。插件还在而配置先删，`/github-webhook/` 会接受没有签名的请求；反过来，插件先删而配置还在，Jenkins 启动会失败。
 - Cloudflare Tunnel 保留运行，只把规则改成全部返回 404，回滚时改回一条规则即可。

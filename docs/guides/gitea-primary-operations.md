@@ -25,7 +25,8 @@ gt pr checks <编号> --watch
 gt pr merge <编号> --squash --match-head-commit <SHA>
 ```
 
-- 必须通过的两项检查是 `pr/repo-validation/pipeline/pr-main` 和 `pr/claude-review/pipeline/pr-main`；落后于 `main` 时先运行 `gt pr update-branch <编号>`。
+- 必须通过的两项检查是 `pr/repo-validation/pipeline/pr-main` 和 `pr/claude-review/pipeline/pr-main`。
+- 落后于 `main` 不妨碍合并。放了很久的 PR，或与刚合入的改动相关的 PR，合并前先运行 `gt pr update-branch <编号>`，让检查在最新的 `main` 上重跑。
 - 评审内容在 Jenkins 构建的 `review-summary.md` 里，PR 页面上没有评论。
 - `gt pr merge --admin` 会绕过检查，只用于应急或已核实的误报，并在 PR 里写明理由；agent 每次使用都要单独授权。
 

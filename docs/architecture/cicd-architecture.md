@@ -180,7 +180,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 ### 分支保护与镜像
 
 - `main` 只能通过 PR 更新，禁止强推和删除。
-- 两项 Jenkins 检查必须通过，落后于 `main` 的 PR 不能合并。
+- 两项 Jenkins 检查必须通过。落后于 `main` 的 PR 可以合并，有冲突的不行；检查针对 PR 自己的 head，不包含之后合入 `main` 的改动。
 - 管理员仍可绕过（`gt pr merge --admin`），只用于应急，agent 未经逐次授权不得使用；“不强推 `main`”靠约定保证（迁移设计 Q6）。
 - CT119 上的定时器每分钟把 `main` 和标签推到 GitHub，方向只有这一个，不强推。它用 SSH 部署密钥，由 `gitea` role 下发；Gitea 自带的 push mirror 不支持 SSH，所以不用。
 - GitHub 规则集只允许这把部署密钥写入，本人直接推送也会被拒。
