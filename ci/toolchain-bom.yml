@@ -57,6 +57,9 @@ jenkins:
   # agent.jar served by the 2.580.3 controller (/jnlpJars/agent.jar).
   agent_jar:
     sha256: "d6df8b07c115c192cbf5ded0b31c2f5cdce1ab8fd68f5a5ff68fa1e216bc9c7a"
+  # plugin_upgrade and security_upgrade record completed upgrades and stay
+  # unchanged. github, github-api, github-branch-source and pipeline-github-lib
+  # in them were uninstalled from the controller with the move to Gitea.
   plugin_upgrade:
     canonical_lock_sha256: "2b5440ede8e3bc5a75ab57e88ececd5a16c5dddba743600fb31d1565569011b6"
     reconcile_ids:

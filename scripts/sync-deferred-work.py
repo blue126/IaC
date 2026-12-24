@@ -454,6 +454,13 @@ def issue_state(repository: str, number: int) -> str:
 
 def find_issue_by_marker(repository: str, entry_id: str) -> int | None:
     """Recover an issue created by an earlier run whose mapping write failed."""
+    marker = f"<!-- deferred-work:{entry_id} -->"
+    if on_gitea(repository):
+        query = f"type=issues&state=all&limit=50&q=deferred-work:{entry_id}"
+        for candidate in gitea("GET", f"repos/{repository}/issues?{query}"):
+            if marker in (candidate.get("body") or ""):
+                return int(candidate["number"])
+        return None
     result = subprocess.run(
         [
             "gh",
@@ -480,7 +487,6 @@ def find_issue_by_marker(repository: str, entry_id: str) -> int | None:
         candidates = json.loads(result.stdout)
     except json.JSONDecodeError:
         return None
-    marker = f"<!-- deferred-work:{entry_id} -->"
     for candidate in candidates:
         if marker in candidate.get("body", ""):
             return int(candidate["number"])
@@ -501,6 +507,9 @@ def create_issue(repository: str, entry: Entry, label: str) -> int:
         try:
             return int(issue["number"])
         except (KeyError, TypeError, ValueError) as error:
+            recovered = find_issue_by_marker(repository, entry.entry_id)
+            if recovered is not None:
+                return recovered
             raise SyncError(
                 "an issue was created but its number could not be determined; "
                 f"search {repository} for marker deferred-work:{entry.entry_id}"

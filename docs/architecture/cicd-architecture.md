@@ -140,7 +140,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | 位置 | 凭据 | 用途 |
 |------|------|------|
 | 全局 | `gitea-webhook-token` | 校验 Gitea 推送 webhook 的令牌；原件是 Vault 的 `vault_jenkins_gitea_webhook_token` |
-| 全局 | `github-ssh-key`、`github-webhook-secret` | 迁移前使用；与 GitHub 插件一起清理 |
+| 全局 | `github-ssh-key` | 只有停用已久的 `Webhook-Router` 作业还引用；其他作业不用 |
 | 全局 | `ansible-vault-password` | 解密 Ansible Vault |
 | 全局 | `proxmox-deploy`、`ansible-deploy-ssh` | 为 `Jenkinsfile-peer` 准备的部署凭据 |
 | 全局 | `n8n-api-key`、`ct106-publish-ssh`、`google-clasp` 等 | 应用部署 |
