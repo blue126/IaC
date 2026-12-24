@@ -183,6 +183,9 @@ python3 - <<'PY'
 import fcntl, json, os, pathlib, shlex, signal, subprocess, time
 repo = pathlib.Path(os.environ['BACKUP_TEST_REPO'])
 root = pathlib.Path(os.environ['BACKUP_TEST_ROOT'])
+# A background start (such as a Jenkins sh step) passes on an ignored SIGINT, which
+# bash cannot trap. A handler here makes every child start with the default action.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 businesses = {
     'xiaozhi': (['xiaozhi-esp32-server-db', 'xiaozhi-esp32-server-redis', 'xiaozhi-esp32-server', 'xiaozhi-esp32-server-web', 'xz-mqtt-gw'],
                 [('xiaozhi', '/mnt/data/xiaozhi'), ('mqtt', '/mnt/data/xiaozhi-mqtt-gateway')]),
