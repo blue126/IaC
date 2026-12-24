@@ -1,6 +1,6 @@
 # Multica：BMAD Team 配置
 
-版本：r8-pal-candidate-multica-team.6（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.6）。更新：2026-11-15。只创建一支 Squad，复用五个 BMAD 业务 persona 与一个轻量 Coordinator。
+版本：r8-pal-candidate-multica-team.7（本文件最后变更时的包 release；当前包 release 以 manifests/multica-team.json 为准，同包各文件版本头不同是正常的）。更新：2026-12-23。只创建一支 Squad，复用五个 BMAD 业务 persona 与一个轻量 Coordinator。
 
 此文件是 Profile/Squad 的配置源与操作说明，不是 Multica 自动导入 schema。它必须被实际写入 Profile Instructions/Squad Instructions，或由这些字段明确引用；单纯放进 `docs/` 不会自动建队。
 

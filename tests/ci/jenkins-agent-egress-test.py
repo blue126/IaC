@@ -273,7 +273,9 @@ class EgressRulesTests(unittest.TestCase):
             if os.geteuid() != 0:
                 command = ["sudo", "-n"] + command
             result = subprocess.run(command, capture_output=True, text=True)
-        if result.returncode != 0 and os.geteuid() != 0 and "password" in result.stderr and not REQUIRE_ALL:
+        # "no new privileges": the iac-validate agent, whose systemd unit rules out sudo.
+        no_sudo = any(reason in result.stderr for reason in ["password", "no new privileges"])
+        if result.returncode != 0 and os.geteuid() != 0 and no_sudo and not REQUIRE_ALL:
             self.skipTest("nft -c needs passwordless sudo")
         self.assertEqual(result.returncode, 0, result.stderr)
 

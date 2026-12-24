@@ -1,6 +1,6 @@
 # BMAD × Multica 执行合同
 
-版本：r8-pal-candidate-multica-team.5（multica-team 包 release；整体 bootstrap 为 r8-pal-candidate.5）。更新：2026-11-07。适用团队：唯一的 `BMAD Team`。
+版本：r8-pal-candidate-multica-team.7（本文件最后变更时的包 release；当前包 release 以 manifests/multica-team.json 为准，同包各文件版本头不同是正常的）。更新：2026-12-23。适用团队：唯一的 `BMAD Team`。
 
 这是**在 Multica 上运行 BMAD 的执行政策**：授权、派工、交接、Issue 状态与失败处理。它不是第二套 BMAD 方法论；工作流顺序以本地原生导航及已启动工作流为准。
 
