@@ -7,7 +7,7 @@ paradigm: '分层信任根（bootstrap 层 → secret 层 → 消费层）+ 客�
 scope: 'OpenBao 生产实例的部署、解封、身份、TLS、网络、secret 布局、取值契约、备份恢复、告警、审计，以及 IaC 归属'
 status: final
 created: '2026-12-18'
-updated: '2026-12-24'
+updated: '2026-12-25'
 binds: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12]
 sources:
   - _bmad-output/initiative-openbao-secret-service/initiative-openbao-secret-service.md
@@ -24,13 +24,13 @@ sources:
 
 | 层 | 内容 | 所在位置 |
 | --- | --- | --- |
-| bootstrap 层 | 启动、解封、管理、恢复、告警所需的全部材料 | Ansible Vault，外加 YubiKey 离线托管 |
+| bootstrap 层 | 启动、解封、管理、恢复、告警所需的全部材料 | Ansible Vault，外加 Bitwarden 与 Apple 密码两份备份 |
 | secret 层 | OpenBao 实例 | pve0 上的 VM |
 | 消费层 | 各服务用自己的 AppRole 凭据按需拉取 | 各服务主机，首个是 Hermes |
 
 ```mermaid
 flowchart TB
-  subgraph L0["bootstrap 层：Ansible Vault + YubiKey 离线托管"]
+  subgraph L0["bootstrap 层：Ansible Vault + 密码管理器备份"]
     B0[seal key / recovery key / 管理证书 / 运行凭据]
   end
   subgraph L1["secret 层：OpenBao VM（pve0）"]
@@ -88,7 +88,7 @@ flowchart TB
     - pve0 修好后迁回：停止客户端访问 → 取最后一份快照 → 停掉 pve2 上的 VM → 在 pve0 上按同样步骤恢复 → 撤掉 pve2 上的临时角色、CIDR 和 `keep_on`。
   - **路径 B：** 走灾备例外（CI-only 架构 AD-9），从 Mac 执行：
     1. 用 `qm` 手动新建 VM，规格照 `openbao.tf`，必须带 vTPM。不在 Mac 上运行 `terraform/proxmox`：它的 state 和守卫都只认 Jenkins 控制器。
-    2. 用临时静态 inventory 跑 Ansible 部署。seal key 和 key id 取快照生成时生效的那一对，来源是 Ansible Vault 或离线托管，重新封装到新的 vTPM。
+    2. 用临时静态 inventory 跑 Ansible 部署。seal key 和 key id 取快照生成时生效的那一对，来源是 Ansible Vault 或密码管理器备份，重新封装到新的 vTPM。
     3. 用 self-init 拿到临时管理权，执行 `raft snapshot restore`。这个 API 先返回、后执行，所以要轮询到节点重新 unsealed，不能只看返回码。
     4. 改用快照里的 `iac-admin` 身份登录：先用当前证书，不行再用上一份（AD-5）；都不行就走 AD-4 应急路径。
     5. 重跑 Ansible 收敛，对账，然后开放访问。
@@ -108,7 +108,7 @@ flowchart TB
   - 旧的密钥对要保留到用它生成的快照在 pve0 和 pve2 上都已过期。快照用的是哪一对，按快照时间对照运维记录里的轮换时间判断。恢复快照时，节点的 current 或 previous 必须包含它用的 key id；更早的一对从 bootstrap 层取出，临时配成 previous。
   - **seal key 轮换**由运维者负责，按顺序做：
     1. 生成新的一对，写入 Ansible Vault，旧的一对留在保留列表里。
-    2. 更新两份离线托管，分别解密核对（AD-5）。
+    2. 更新两份密码管理器备份，分别取出核对（AD-5）。
     3. 用 `deploy-openbao.yml` 部署：新的一对为 current，刚换下的一对为 `previous_key*`。
     4. 重启 OpenBao，确认自动解封，并且日志里有 `upgrading stored keys`、没有随后的失败记录。
     5. 记入运维记录。
@@ -126,9 +126,9 @@ flowchart TB
   - TCP listener 不强制客户端出示证书，只有 cert auth 登录才需要证书。
   - **recovery key 首次签发**，由运维者在 Mac 上以 `iac-admin` 身份完成，1 份、门限 1：
     1. 调用 `sys/rotate/recovery/init`，带 `require_verification=true`。此时新 key 已返回，但还没生效。
-    2. 经管道写成 AD-5 的两份托管文件。
-    3. 两份分别解密，结果一致后，用解密出来的值调用 `sys/rotate/recovery/verify`，新 key 才生效。
-  - **recovery key 轮换**必须提供旧 key：`init` 之后用旧 key 调 `sys/rotate/recovery/update`，再走同样的托管和验证。**key 丢了不能补发**，只能新建实例并重新写入 secret，所以每次演练都要核对两份托管仍能解密。
+    2. 存进 AD-5 的两份密码管理器备份，不写磁盘。
+    3. 从两处分别取出，结果一致后，用取出来的值调用 `sys/rotate/recovery/verify`，新 key 才生效。
+  - **recovery key 轮换**必须提供旧 key：`init` 之后用旧 key 调 `sys/rotate/recovery/update`，再走同样的备份和验证。**key 丢了不能补发**，只能新建实例并重新写入 secret，所以每次演练都要核对两份备份仍能取出且一致。
   - **应急路径**（所有管理身份都失效时）：
     1. OpenBao 以目录方式加载配置（`-config=/etc/openbao/`），角色只管理其中的 `server.hcl`。应急时另放一个 `emergency.hcl`，里面只有一个监听 `127.0.0.1:8210` 的 listener，沿用现有证书，并且只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`。
     2. 重启 OpenBao（SIGHUP 不会新建 listener）。审计必须可写，否则这些端点也会拒绝请求。
@@ -138,10 +138,10 @@ flowchart TB
     - 整个过程中不跑 `deploy-openbao.yml`。它的 Verify play 要检查 `emergency.hcl` 不存在，存在就失败。
   - 每次升级 OpenBao 都要在演练中复核这条应急路径仍然可用。
 
-### AD-5 — bootstrap 材料与托管
+### AD-5 — bootstrap 材料与备份
 
 - **Binds:** R10, R11
-- **Prevents:** 材料以明文散落；从零恢复时缺材料；托管位置各单元理解不一。
+- **Prevents:** 材料以明文散落；从零恢复时缺材料；备份位置各单元理解不一。
 - **Rule:**
   - **Ansible Vault**（变量名以 `vault_openbao_` 开头）存放这些材料：
     - seal key 及其 key id，以及保留期内的所有旧密钥对；
@@ -152,15 +152,18 @@ flowchart TB
     - Cloudflare DNS token。
   - `iac-admin` 客户端证书是自签证书，与 AD-6 的 Let's Encrypt 服务端证书无关。有效期 1 年，最迟在剩余 60 天时轮换；`deploy-openbao.yml` 的 Verify play 检查剩余天数，不足 60 天就失败。
   - `iac-admin` 证书轮换后，上一份要保留到轮换前的快照全部过期，且在此期间必须仍在有效期内。
-  - **离线托管**只放 seal key（连同 key id，含保留期内的所有旧密钥对）和 recovery key。用 age 加密，做成两个文件：
-    - 一个加密给用户的 YubiKey（age-plugin-yubikey）；
-    - 一个用 age 口令加密作为兜底。
-    - 以后有了第二把 YubiKey，改成同时加密给两把。
-    - seal key 或 recovery key 每次轮换，都要在同一次操作里更新两个文件，并解密核对；没更新完，轮换不算完成。
-    - age-plugin-yubikey 的 identity 文件和收件人类型，与托管文件一起记录。
+  - **密码管理器备份**只放 seal key（连同 key id，含保留期内的所有旧密钥对）和 recovery key。同样的内容存两处：用户的 Bitwarden 个人库和 Apple 密码。
+    - 每对 seal key 一个条目，recovery key 单独一个条目。seal key 存 base64 文本，与 Ansible Vault 里的值相同。
+    - 两者都是端到端加密，不再另加一层加密。不放进 Bitwarden Secrets Manager。
+    - 两个账号都开两步验证，且不能互相依赖：任一账号的主密码或恢复方式，不能只存在另一个里。
+    - 存取时明文不写磁盘，用完清空剪贴板。
+    - seal key 或 recovery key 每次轮换，都要在同一次操作里更新两处，并分别取出核对；没更新完，轮换不算完成。
+    - 启动、解封和日常部署都不读这两份备份，只有恢复和应急才用。
   - 已接受的信任边界：
     - 能读 PBS 的人等同于能解封（整机备份里含 vTPM）；
-    - 路径 B 使用 Mac 上的 vault 密码。
+    - 路径 B 使用 Mac 上的 vault 密码；
+    - 能登录用户 Bitwarden 或 Apple 账号的人，能拿到 seal key 和 recovery key，但还要有快照或 VM 磁盘、或能登录 VM 才用得上。任一账号失窃，两个 key 都要立即轮换；旧快照仍能用旧 seal key 解开，里面的 secret 也要轮换；
+    - 没有离线的实体备份。
   - 部署时明文只经过管道或内存，任务一律 `no_log`。
   - 定时运行的服务（lego、探测、快照拉取、watcher）用 systemd 加密 credential 拿凭据，重启后仍可用。
 
@@ -315,7 +318,7 @@ flowchart TB
 | `operator` 账号 | Ansible（只在不存在时创建） | 运维者本人 |
 | Ansible Vault 里的 seal key 与 key id、`iac-admin` 证书和私钥 | 运维者 | 运维者（seal key 按 AD-3 的步骤轮换） |
 | VM 上的 seal key 加密 credential | `openbao` 角色 | `openbao` 角色 |
-| 两份离线托管文件 | 运维者 | 运维者，与 key 轮换在同一次操作里更新（AD-5） |
+| 两份密码管理器备份 | 运维者 | 运维者，与 key 轮换在同一次操作里更新（AD-5） |
 | recovery key | 运维者以 `iac-admin` 身份首次签发（AD-4） | 同一人轮换，必须提供旧 key；丢失后不能补发 |
 | secret 值（`kv/services/*`） | `operator` | `operator` |
 | `kv/ops/canary`（非 secret 的探测标记） | `openbao` 角色 | `openbao` 角色 |
@@ -332,7 +335,7 @@ flowchart TB
 - **Rule:**
   - 第一期 OpenBao 只存消费层服务的 secret。IaC 的 bootstrap 凭据继续放在 Ansible Vault（AGENTS.md）。
   - Hermes 的切换由 Hermes 项目执行，包括删除 N100 上 `API_SERVER_KEY` 的明文，并留下证据。
-  - 测试床的明文解封文件，在 WILL-29 结束后由用户处置。
+  - 测试床供 WILL-5（集中式认证与授权平台，2026-12-25 起搁置）使用。用户决定放弃 WILL-5 时，测试床和它的明文解封文件由用户一并处置。
   - `deploy-openbao.yml` 和 `deploy-openbao-ops.yml` 归 Jenkins 执行。CI-only 架构的 execution map 建成后，两者都要登记，否则会被拒绝执行。
 
 ## Consistency Conventions
@@ -343,7 +346,7 @@ flowchart TB
 | 客户端凭据文件 | `role_id`、`secret_id` 两个文件，权限 0400，属主是实际运行 fetch 的 UID；放在哪里由服务所有者决定 |
 | 日志与时间 | 写 journald，时间用 UTC 的 ISO 8601，不记任何凭据或 secret 值 |
 | 版本 | OpenBao 和 lego 都钉死版本并校验 sha256；升级要单独开 story，并复核 AD-4 的应急路径 |
-| 外网依赖 | ACME/Cloudflare（续期）、Resend（告警）、Tailscale 协调服务（tailnet 入口）都只是外围依赖，是 NFR-1 的已接受例外，不进启动路径 |
+| 外网依赖 | ACME/Cloudflare（续期）、Resend（告警）、Tailscale 协调服务（tailnet 入口）、Bitwarden 和 Apple 密码（key 备份，只在恢复和应急时用）都只是外围依赖，是 NFR-1 的已接受例外，不进启动路径 |
 
 ## Stack
 
@@ -353,7 +356,6 @@ flowchart TB
 | lego | 5.10.3（2026-12-14 已核实） |
 | Guest OS（`ubuntu-24.04-template`） | Ubuntu 24.04，systemd 255（仓库已在用） |
 | bpg/proxmox provider | 0.118.1（仓库已锁定，支持 `tpm_state`） |
-| age / age-plugin-yubikey | 1.4.0 / 0.6.0（2026-12-24 已核实） |
 | Let's Encrypt | ACME v2，DNS-01；2027-02-10 起签发 64 天证书，2028 年起默认 45 天。不设 `--renew-days`，由 lego 按剩余比例续期 |
 
 ## Structural Seed
@@ -417,21 +419,20 @@ docs/guides/openbao-operations.md          # 运维记录格式、seal key 轮�
 | R7 不可用时的行为 | 接入规范 + 取值脚本 | AD-10, AD-11 |
 | R8 Hermes 取值 | `kv/services/hermes/env` + 取值脚本 | AD-6, AD-7, AD-10, AD-16 |
 | R9 物理机故障恢复 | 路径 A1、A2 | AD-2 |
-| R10 从零恢复演练 | 路径 B + 快照 + 托管 | AD-2, AD-5, AD-12 |
+| R10 从零恢复演练 | 路径 B + 快照 + 密码管理器备份 | AD-2, AD-5, AD-12 |
 | R11 自动启动 | static seal + vTPM | AD-3, AD-5 |
 | R12 邮件告警 | `openbao-probe` + watcher；三类告警各实测一次 | AD-13 |
 
 ## Deferred
 
-- **生产 VM 的 VMID、IP，以及是否复用测试床**：等 WILL-29 结果。
-  - 若复用测试床，必须先由 WILL-29 交接，再把 state 所有权单一迁移过来，不能让两个资源同时管理同一台 VM。
+- **生产 VM 的 VMID 和 IP**：生产 VM 新建，不复用测试床；编号由 epic-openbao-server 建 VM 的 story 从空号里选。
   - 演练用的实例要用独立地址和 inventory。
 - **生产 VM 的 CPU、内存、磁盘**：由 epic-openbao-server 建 VM 的 story 决定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。定下后写在 `openbao.tf`，路径 B 照它建。
 - **`openbao.willfan.me` 的解析**：
-  - LAN 侧：用网关 dnsmasq。
-  - tailnet 侧：用 split DNS 解析到 VM 的 tailnet 地址。
-  - 两边都要改网关或 tailnet 配置，需用户授权，在部署 story 里定。不变量是“所有客户端都用规范 URL”。
+  - LAN 侧：用网关 dnsmasq。要改网关配置，需用户授权，在部署 story 里做。
+  - tailnet 侧：本期不做，等有不在内网的客户端时再加。split DNS 只转发查询，还要有 DNS 服务器返回 VM 的 `100.x` 地址；候选做法是在 Cloudflare 公网 DNS 加一条 A 记录，由网关 dnsmasq 在内网覆盖。
+  - 不变量是“所有客户端都用规范 URL”。
 - **pve0 整机故障时的告警**：等 Prometheus/Alertmanager 监控栈建成时再补。
 - **多节点 HA、更短的异地 RPO**：要等有第三台常开机器再说。
-- **其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、动态 secret 引擎、OIDC、secret_id 自动轮换**：确有需要再做。
+- **其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、动态 secret 引擎、SSH 证书签发（WILL-5 恢复时需要）、OIDC、secret_id 自动轮换**：确有需要再做。
 - **跨节点恢复后 vTPM 能否解密、PVE 9 备份带 TPM 的 VM 是否稳定**：没有官方文档明说，在第一个演练 story 里实测。

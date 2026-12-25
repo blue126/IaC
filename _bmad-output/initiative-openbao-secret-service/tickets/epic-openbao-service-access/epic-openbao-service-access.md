@@ -43,3 +43,4 @@ risk: medium
 
 - Waits on epic-openbao-server because: 需要运行中的实例、`iac-admin` 与 `operator` 身份、`kv/` 挂载。
 - Decision: 2026-12-18 本 epic 完成线到“Hermes 容器内取值成功、凭据已交付”为止；Hermes 切换和明文删除作为外部交接。
+- Open question: `openbao_services` 按架构放在 `group_vars/openbao/`，但 `Jenkinsfile` 不会因 `group_vars` 的改动部署 `deploy-openbao.yml`；签发和吊销 secret_id 的 tag 也没有 Jenkins 入口。细化本 epic 时定；清单可以改放 `host_vars/openbao.yml`。

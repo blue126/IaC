@@ -16,7 +16,7 @@ homelab 需要一套本地、自托管的 secret 服务，替代云端的 Bitwar
 - 用的是 `file` 存储，没法做原子快照；
 - 从没做过恢复验证。
 
-测试床的去留等 WILL-29 测试结束后再定，本设计不碰它。
+生产 VM 新建，不复用测试床。测试床是为 WILL-5（集中式认证与授权平台）搭的，该项目已搁置，去留等生产 OpenBao 上线后随它一起定，本设计不碰它。
 
 ## 2. 总体思路：分层信任根
 
@@ -24,7 +24,7 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 
 | 层 | 放什么 | 在哪 |
 | --- | --- | --- |
-| bootstrap 层 | seal key、recovery key、管理证书、运维身份凭据、告警和证书续期用的 token | Ansible Vault，外加 YubiKey 离线托管 |
+| bootstrap 层 | seal key、recovery key、管理证书、运维身份凭据、告警和证书续期用的 token | Ansible Vault，外加 Bitwarden 与 Apple 密码两份备份 |
 | secret 层 | OpenBao 实例 | pve0 上的一台 VM |
 | 消费层 | Hermes 等服务，各自拉取自己的 secret | 各服务主机 |
 
@@ -50,14 +50,14 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 
 - 用 OpenBao 2.4 起支持的声明式 self-init 初始化，root token 用完就被吊销。
 - 自动化（Ansible 或 Jenkins）用 cert auth 的 `iac-admin` 身份，运维者本人用 userpass 的 `operator` 身份。
-- 初始化后由你在 Mac 上签发 recovery key：先写好两份离线托管，分别解密核对，再让新 key 生效。这样不会出现“key 已生效但没人存下来”。
-- recovery key 丢了不能补发，因为换新 key 必须先提供旧 key。所以每次演练都要核对托管文件仍能解密。
+- 初始化后由你在 Mac 上签发 recovery key：先存进 Bitwarden 和 Apple 密码，从两处分别取出核对，再让新 key 生效。这样不会出现“key 已生效但没人存下来”。
+- recovery key 丢了不能补发，因为换新 key 必须先提供旧 key。所以每次演练都要核对两份备份仍能取出且一致。
 - `iac-admin` 用自签的客户端证书，有效期 1 年，和对外的 Let's Encrypt 证书是两回事。剩余不到 60 天时，部署后的检查会失败，提醒你轮换。
 
 **seal key 轮换（AD-3）。** 由你来做，按这个顺序：
 
 1. 生成新的一对（key 和 key id），写入 Ansible Vault，旧的留着；
-2. 更新两份离线托管，分别解密核对；
+2. 更新 Bitwarden 和 Apple 密码里的两份备份，分别取出核对；
 3. 用 Ansible 部署新的一对，刚换下的一对作为 previous；
 4. 重启，确认自动解封，且日志显示存储的密钥已改用新 key 加密；
 5. 记入运维记录。
@@ -75,12 +75,16 @@ OpenBao 的配置只放得下一对旧 key，所以常规轮换要等上一对�
 
 每次升级都要复核这条路径还能用。
 
-**离线托管（AD-5）。** seal key 和 recovery key 用 age 加密，做成两个文件：
+**密码管理器备份（AD-5）。** seal key 和 recovery key 存两处，内容相同：你的 Bitwarden 个人库和 Apple 密码。
 
-- 一个加密给你的 YubiKey（age-plugin-yubikey），解密时要插 key 并输 PIN；
-- 一个用 age 口令加密作为兜底。只有一把 YubiKey 时，key 丢了也能恢复；age 的口令方式不能和其他收件人放在同一个文件里，所以分成两个文件。
+- 两者都是端到端加密，所以不再另加一层加密，也不用装额外的工具。
+- 两家服务互相独立，一个账号出问题还有另一个。为此，两个账号不能互相依赖，比如 Bitwarden 主密码不能只存在 Apple 密码里。两个账号都要开两步验证。
+- OpenBao 启动、解封和日常部署都不读这两份备份，只有恢复和应急才用，所以不违反“运行不依赖外部云服务”。
+- 每对 seal key 一个条目，recovery key 单独一个条目。
 
-以后有第二把 YubiKey，就改成同时加密给两把。Ansible Vault 里另存一份 seal key，供自动重建使用。
+Ansible Vault 里另存一份 seal key，供部署和自动重建使用。
+
+代价是没有离线的实体备份；任一账号失窃，两个 key 都要立即轮换，旧快照里的 secret 也要轮换。原方案是 age 加密到 YubiKey，另做一份口令加密的文件，2026-12-25 因操作繁琐改掉。
 
 **已接受的信任边界：**
 
@@ -107,7 +111,7 @@ OpenBao 的配置只放得下一对旧 key，所以常规轮换要等上一对�
 - Hermes 目前经 Docker NAT 出来，源地址显示为 `192.168.1.1`。网关继续使用 OpenWrt，Hermes 不迁出网关，源地址保持 `.1`。
 - 现在网关的子网路由会把 tailnet 客户端也 SNAT 成 `.1`。tailscale 装到 VM 上之后，tailnet 客户端以自己的 `100.x` 地址出现，就能和 Hermes 区分开了。
 
-**名称解析**：LAN 侧用网关 dnsmasq；tailnet 侧用 split DNS。两边都要改网关或 tailnet 配置，需要你授权，留到部署 story 再定。
+**名称解析**：LAN 侧用网关 dnsmasq，改网关需要你授权，在部署 story 里做。tailnet 侧本期不做：目前没有不在内网的客户端。以后需要时，候选做法是在 Cloudflare 公网 DNS 加一条指向 VM `100.x` 地址的 A 记录，内网由 dnsmasq 覆盖。
 
 ## 6. secret 布局与服务身份
 
@@ -122,7 +126,7 @@ OpenBao 的配置只放得下一对旧 key，所以常规轮换要等上一对�
 - **写入方（AD-15）**：每类对象只有一个写入方，见 spine 里的表格。要点有四条：
   - IaC 永远不写 secret 值，secret 值只由 `operator` 写；
   - self-init 只在初始化那一刻创建 `iac-admin`，之后所有对象由 Ansible 管理；
-  - seal key、`iac-admin` 证书和两份离线托管只由你生成和更新；
+  - seal key、`iac-admin` 证书和两份密码管理器备份只由你生成和更新；
   - 服务的 secret_id 只能经 `openbao_issue_secret_id` 这个 tag 签发。轮换时先签发新的，服务所有者装好并确认后，再用另一个 tag 吊销旧的。
 - **运维身份（AD-9）**：`ops-backup` 和 `ops-probe` 的 secret_id 以 Ansible Vault 里的值为准，由 Ansible 登记到 OpenBao，再交付到宿主。恢复旧快照后重跑一遍就能恢复一致。两个身份各只有一项权限：前者只能拉快照，后者只能读探测标记 `kv/ops/canary`。
 
@@ -201,10 +205,11 @@ Hermes 侧的接入（凭据文件放在哪、启动适配器怎么写、删除 
 
 - **pve0 整机故障时没有告警。** 探测程序在 pve0 宿主上，会跟 pve0 一起宕掉。等监控栈建成再补上。
 - **pve0 整机损失时，最多丢约 4 天的数据。** 这是不让 pve2 常开的代价。
-- **生产 VM 的 VMID 和 IP、是否复用测试床**：等 WILL-29 结果。
+- **生产 VM 的 VMID 和 IP**：建 VM 时从空号里选。
+- **不在内网的 tailnet 设备还不能解析规范名称**：等有需要时再加，见第 5 节。
 - **生产 VM 的规格**：建 VM 时再定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。
 - **还要在演练里实测的两件事：** 恢复到另一节点后 vTPM 能否正常解密；PVE 9 备份带 TPM 的 VM 是否稳定。
-- **不在本期范围：** 其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、多节点 HA、动态 secret 引擎。
+- **不在本期范围：** 其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、多节点 HA、动态 secret 引擎、SSH 证书签发（WILL-5 恢复时需要）。
 
 ## 10. 参考
 
