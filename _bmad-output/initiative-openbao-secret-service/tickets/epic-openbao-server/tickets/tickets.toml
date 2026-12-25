@@ -1,0 +1,133 @@
+# Stories of epic-openbao-server, in build order.
+
+[[entry]]
+id = 1
+type = "spike"
+title = "验证 vTPM 自动解封、self-init 和应急管理路径可行"
+description = "在 pve0 上手工建一台带 vTPM 的临时 VM（从 ubuntu-24.04-template 克隆），用一次性测试密钥逐项实测 AD-3、AD-4、AD-14 依赖的机制：libtss2 依赖、systemd-creds 不绑 PCR 加密、static seal、self-init 建立 iac-admin、recovery key 的 require_verification 流程、emergency.hcl 应急 generate-root、seal key 轮换、审计写失败；结果写成 epic 的附件，与架构不符之处先改架构再开工，临时 VM 留给后面的角色 story 用。"
+verify = "附件逐项列出命令、实际输出和结论：重启后自动 unsealed；应急路径在 TCP 端口 8200 上不可用、在本机 8210 上可用；轮换后日志出现 upgrading stored keys；每一项都有“成立”或“不成立及改法”。"
+covers = ["R5", "R11"]
+after = []
+hitl = true # the owner approves creating the temporary VM on pve0
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "proxmox-vm 模块能按需给 VM 加 vTPM"
+description = "给共享模块加可选的 tpm_state 输入，默认关闭；启用时必须显式给出 datastore_id，版本为 v2.0。"
+verify = "模块的 mock 测试证明：不设时没有 TPM，设了就是指定存储上的 v2.0，缺 datastore_id 就报错；合并后 Jenkins 对 terraform/proxmox 的 plan 显示现有 VM 无变更。"
+covers = ["R11"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "生产 bootstrap 材料已入 Vault，seal key 已有两份备份"
+description = "运维者按写好的步骤生成 seal key 与 key id、iac-admin 自签证书和 operator 初始密码，存入 Ansible Vault；seal key 连同 key id 另存进 Bitwarden 个人库和 Apple 密码；步骤写进新建的 docs/guides/openbao-operations.md，其中定下密钥操作的最小记录格式和存放位置，供 story 11 使用，epic 2 再扩充。"
+verify = "Vault 里有 seal key 与 key id、iac-admin 证书和私钥、operator 初始密码；从 Bitwarden 和 Apple 密码分别取出的 seal key 和 key id，与 Vault 里的一致；仓库和 Mac 磁盘上搜不到明文。"
+covers = ["R11"]
+after = [1]
+hitl = true # the owner generates the material and saves the backups in both password managers
+risk = "high"
+
+[[entry]]
+id = 4
+type = "story"
+title = "openbao 角色能为规范域名签发并续期证书"
+description = "新建 openbao 角色和 deploy-openbao.yml，装上钉死版本并校验过的 lego 和 libtss2 依赖，把运维者新建的专用 DNS token 封成 systemd 加密 credential，经 Cloudflare DNS-01 签发 openbao.willfan.me 的证书，用定时器续期，成对写入后原子替换；重载 OpenBao 由 story 6 接上。"
+verify = "对临时 VM 用 Let's Encrypt staging 部署后拿到证书；强制续期成功时证书和私钥一起更新；故意给错 token 时续期失败，原来那一对保持不变；重启 VM 后仍能续期；再跑一次 playbook 无变更。"
+covers = ["R1"]
+after = [1]
+hitl = true # the owner creates the Cloudflare DNS token
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "openbao 角色部署的实例重启后自动解封"
+description = "角色装上 OpenBao 2.7.4，沿用 story 4 的 TPM 依赖把 seal key 封进 vTPM，支持当前加上一对密钥，用 story 4 的证书提供 HTTPS，经 self-init 建立 iac-admin，再以它建立 kv/（cas_required）；这是本 epic 的贯通路径：一条 playbook 从空 VM 走到能存取 secret 的实例。"
+verify = "对重置过的临时 VM 跑一次 deploy-openbao.yml，iac-admin 能用证书登录规范 URL，并在 kv/ 写入再读回一个测试值，不带 CAS 的写入被拒绝；重启 VM 后无人工介入即 unsealed；换一对测试 seal key 重跑并重启后仍自动解封，日志有 upgrading stored keys；磁盘上搜不到明文 seal key，也没有可用的 root token；再跑一次无变更。"
+covers = ["R1", "R11"]
+after = [4]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 6
+type = "story"
+title = "每次访问都有审计，审计写不了就不给 secret"
+description = "在 server.hcl 里声明文件审计，保留 90 天；日志轮转和 story 4 的证书续期都经 openbao-reload.service 串行重载。"
+verify = "临时 VM 上以 iac-admin 读一个测试值，能在审计日志里查到身份、时间和路径；让审计全部写失败后，同一次读取拿不到 secret，恢复后又能读到；轮转日志和续期证书后，服务不中断，且用上了新文件和新证书。"
+covers = ["R5"]
+after = [5]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 7
+type = "story"
+title = "8200 端口只对内网和获准的 tailnet 设备开放"
+description = "角色用 nftables 只对 192.168.1.0/24 放行 8200 和 22，并让 VM 以 tag:openbao 加入 tailnet，由 ACL 决定谁能访问；tailnet ACL 和带 tag 的 auth key 由运维者设置，key 存在 Vault。"
+verify = "临时 VM 上：内网主机能连 8200；内网以外的源地址连不上 8200 和 22；ACL 允许的 tailnet 设备能连 8200、连不上 22 和 Tailscale SSH，未获准的设备对 VM 的内网地址和 100.x 地址都连不上（内网地址要防的是网关子网路由把来源改成 192.168.1.1）；停掉 tailscaled 后，内网访问和 DNS 解析正常。"
+covers = ["R1"]
+after = [6]
+hitl = true # the owner edits the tailnet ACL and creates the tagged auth key
+risk = "high"
+
+[[entry]]
+id = 8
+type = "story"
+title = "运维者能用自己的账号存取 secret"
+description = "角色以 iac-admin 身份建立 operator 账号和它的策略，并支持轮换 iac-admin 证书（先加新的、验证通过，再删旧的）；Verify play 汇总检查解封状态、审计、emergency.hcl 不存在，以及 iac-admin 证书剩余天数。"
+verify = "临时 VM 上 operator 能新增、读取、带 CAS 更新和删除 kv/services/ 下的值，但改不了策略和认证配置；换一张测试证书重跑后，新证书能登录、旧证书不能；operator 自己改过密码后重跑 playbook，密码不变；证书剩余不足 60 天或放入 emergency.hcl 时，Verify play 失败。"
+covers = ["R1"]
+after = [7]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 9
+type = "story"
+title = "生产 OpenBao 由 Jenkins 建成并部署"
+description = "新增 openbao.tf（新建 VM，带 vTPM，从空号里选定 VMID 和 IP，并定下 CPU、内存、磁盘），由 Jenkins apply 建 VM，再用生产材料、新签发的 tailnet auth key 和正式的 Let's Encrypt 证书跑 deploy-openbao.yml；通过后销毁临时 VM，并移除它在 tailnet 里的设备。"
+verify = "Jenkins 构建里 apply 和 deploy-openbao.yml 的 Verify play 都通过；重启生产 VM 后无人工介入即 unsealed；用 CHANGE_BASE 再触发一次构建，plan 和 playbook 都无变更；临时 VM 已不存在。"
+covers = ["R1", "R5", "R11"]
+after = [2, 3, 8]
+hitl = true # the owner issues the production auth key and approves the Jenkins apply and deploy, and the removal of the temporary VM
+risk = "high"
+
+[[entry]]
+id = 10
+type = "story"
+title = "内网设备都能用规范 URL 访问 OpenBao"
+description = "经运维者授权后，在网关 dnsmasq 加规范名称的内网解析，并把改法和撤销方法写进 openbao-operations.md。"
+verify = "在一台内网主机上，curl https://openbao.willfan.me:8200/v1/sys/health 用系统信任库校验通过，返回 unsealed；获准的 tailnet 设备用 curl --resolve 指定 VM 的 tailnet 地址，也能连上并通过校验，未获准的连不上；从既不在内网也不在 tailnet 的网络连不上 8200。"
+covers = ["R1"]
+after = [9]
+hitl = true # the owner authorizes the gateway DNS change
+risk = "medium"
+
+[[entry]]
+id = 11
+type = "story"
+title = "recovery key 已备份并生效，seal key 实际轮换过一次"
+description = "运维者在 Mac 上按 AD-4 首次签发 recovery key，存进 Bitwarden 和 Apple 密码并分别取出核对后才验证生效；再按 AD-3 轮换一次 seal key，同时更新两份备份；两套步骤写进 openbao-operations.md。"
+verify = "从两份备份分别取出的 recovery key 以及新旧两对 seal key 都一致，且 recovery key 的 verify 调用成功；轮换后重启自动解封，日志有 upgrading stored keys 且没有失败记录；运维记录里两次操作都有条目。"
+covers = ["R11"]
+after = [10]
+hitl = true # the owner handles both keys and their backups, and approves the Jenkins deploy and the restart
+risk = "high"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Refactor sweep"
+description = "只做清理：开工时从本 epic 各 plan 和评审里推迟的问题确定范围，不加新功能。"
+verify = "范围内每一项都已处理或写明不处理的原因；用 CHANGE_BASE 触发构建对生产重跑 deploy-openbao.yml，无变更，Verify play 通过。"
+covers = ["R1", "R5", "R11"]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+hitl = true # the owner approves the Jenkins deploy
+risk = "low"

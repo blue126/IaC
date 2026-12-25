@@ -63,7 +63,7 @@ risk: high
 - Touch point: WILL-29 测试床 VM112/113 — WILL-29 原定测试做完之前保持原样；owner: WILL-29。
 - Must not change: RemoteCC 的 `wsctl` 及其 BWS 凭据流程。
 - Touch point: N100 网关 DNS（dnsmasq）— 规范名称的 LAN 解析；改动需用户授权；owner: epic-openbao-server。
-- Touch point: tailnet ACL（`tag:openbao`）与 split DNS — tailnet 侧访问和解析；改动需用户授权；owner: epic-openbao-server。
+- Touch point: tailnet ACL（`tag:openbao`）— tailnet 侧访问；改动需用户授权；owner: epic-openbao-server。
 - Touch point: `terraform/modules/proxmox-vm` — 加可选 `tpm_state`；RemoteCC 按 SHA 钉用，不改写历史；owner: epic-openbao-server。
 - Touch point: T7910 周期（HA 调度器、vzdump 作业、pve2 同步）— 加入生产 VM 和快照目录；owner: epic-openbao-backup-alerting。
 - Tracer path: 运维者写入 secret → OpenBao 存储并记审计 → Hermes 用自己的凭据经 curl 取到 `API_SERVER_KEY` → 备份落到另一台物理机 → 从零恢复演练。
@@ -86,8 +86,10 @@ risk: high
 - Assumption: RTO 目标为 1 小时以内；NFR-2 只说"可接受"，没给数值。
 - Assumption: 第一期只覆盖 IaC 基础设施类 secret 和 Hermes。RemoteCC 存在 BWS 里的凭据由私有仓库的 `wsctl` 管理，不在本 initiative 内。
 - Decision: 2026-12-18 WILL-29 原定测试由用户在 Multica 单独执行，不在本 initiative 内。
-- Open question: 测试床的去留，以及生产实例放在哪台 VM，等 WILL-29 测试结果再定。
 - Decision: 2026-12-18 拆为 4 个 epic，按一起交付部署的能力切分：server → service-access → backup-alerting → recovery-drills。因为 `openbao` 角色被前三个 epic 共用，所以线性依赖。
 - Decision: 2026-12-18 审计全部失败时拒绝请求的实证，放在 epic-openbao-server 的验证里。
 - Decision: 2026-12-24 架构终稿经第二轮评审后修订（reviews/review-r2-triage.md），AD 编号不变；路径 A 按 pve0 宿主是否在线分为 A1 和 A2。
 - Decision: 2026-12-24 架构按第三轮评审修订（reviews/review-r3-triage.md），AD 编号不变：补上恢复后的对账步骤、seal key 轮换步骤和写入方、`iac-admin` 证书有效期。
+- Decision: 2026-12-25 生产 VM 新建，不复用测试床，不等 WILL-29；测试床的去留仍按 2026-12-18 的决定。
+- Decision: 2026-12-25 seal key 与 recovery key 的备份改为存 Bitwarden 个人库和 Apple 密码，取代 age/YubiKey 离线托管；用户接受不再有离线的实体备份。
+- Decision: 2026-12-25 不在内网的 tailnet 设备解析规范名称，本期不做；8200 对获准的 tailnet 设备开放不变。

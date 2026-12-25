@@ -4,7 +4,7 @@
 id = 1
 slug = "epic-openbao-server"
 title = "生产 OpenBao 实例上线并能无人值守重启"
-description = "pve0 上由 IaC 建成的 OpenBao 2.7.4 生产实例在规范 URL 上用有效证书服务（LAN 与 tailnet 均可解析和访问），日常重启后经 vTPM 自动解封（R11 的日常重启部分），无 root token；审计在写，且审计全部失败时本来允许的读取拿不到 secret（R5）；交付 kv/ 挂载（cas_required）、iac-admin 与 operator 身份，seal key 与 recovery key 已做 YubiKey 和口令两份托管，recovery key 经解密核对后才验证生效，seal key 按 AD-3 实际轮换过一次；并创建 docs/guides/openbao-operations.md 写入托管和轮换流程。"
+description = "pve0 上由 IaC 建成的 OpenBao 2.7.4 生产实例在规范 URL 上用有效证书服务（LAN 可解析和访问，获准的 tailnet 设备能连上 8200），日常重启后经 vTPM 自动解封（R11 的日常重启部分），无 root token；审计在写，且审计全部失败时本来允许的读取拿不到 secret（R5）；交付 kv/ 挂载（cas_required）、iac-admin 与 operator 身份，seal key 与 recovery key 已存进 Bitwarden 和 Apple 密码两份备份，recovery key 经取出核对后才验证生效，seal key 按 AD-3 实际轮换过一次；并创建 docs/guides/openbao-operations.md 写入备份和轮换流程。"
 covers = ["R1", "R5", "R11"]
 
 [[epic]]
@@ -27,6 +27,6 @@ after = [{ epic = 2, needs = "ops-backup 与 ops-probe 身份及其已登记的 
 id = 4
 slug = "epic-openbao-recovery-drills"
 title = "各条恢复路径和应急路径经实测演练"
-description = "路径 A1（pve0 就地恢复）、A2（在 pve2 上恢复并迁回）和 B（从零重建）各演练一次并计时（R9，R10 的演练部分），故障恢复后自动可用含跨节点 vTPM 解密实测（R11 的恢复部分），恢复后按 AD-11 对账经实测，应急 generate-root 与 YubiKey 托管解密经实测；演练记录和步骤追加进 openbao-operations.md。"
+description = "路径 A1（pve0 就地恢复）、A2（在 pve2 上恢复并迁回）和 B（从零重建）各演练一次并计时（R9，R10 的演练部分），故障恢复后自动可用含跨节点 vTPM 解密实测（R11 的恢复部分），恢复后按 AD-11 对账经实测，应急 generate-root 与两份密码管理器备份的取用经实测；演练记录和步骤追加进 openbao-operations.md。"
 covers = ["R9", "R10", "R11"]
-after = [{ epic = 1, needs = "seal key 与 recovery key 的托管文件" }, { epic = 2, needs = "运维记录格式和恢复后的对账步骤" }, { epic = 3, needs = "已验证的快照和 pve2 同步副本" }]
+after = [{ epic = 1, needs = "seal key 与 recovery key 的密码管理器备份" }, { epic = 2, needs = "运维记录格式和恢复后的对账步骤" }, { epic = 3, needs = "已验证的快照和 pve2 同步副本" }]
