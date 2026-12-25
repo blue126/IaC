@@ -51,7 +51,7 @@ risk: high
 - 不做：不在内网的 tailnet 设备解析规范名称（推迟到有需要时）；服务身份、取值脚本和 Hermes（epic-openbao-service-access）；快照与告警（epic-openbao-backup-alerting）；恢复演练（epic-openbao-recovery-drills）。
 - Touch point: N100 网关 DNS、tailnet ACL — 改动前需用户授权。
 - Touch point: `terraform/modules/proxmox-vm` — 只加可选 `tpm_state`，默认关闭，不改写历史。
-- Must not change: WILL-29 测试床 VM112/113。
+- Must not change: 测试床 VM112/113（供已搁置的 WILL-5 使用）。
 
 ## References
 
@@ -73,7 +73,7 @@ risk: high
 - Decision: 2026-12-24 `host_vars/openbao.yml` 用 `tailscale_auth_key: "{{ vault_openbao_tailscale_auth_key }}"` 引用带 tag 的 auth key，值只在 Vault 里；不能放 `group_vars/openbao/`，因为同级的 `group_vars/tailscale.yml` 按字母顺序会覆盖它。`tailscale_accept_dns: false` 也写在这里。auth key 会过期，条目 9 部署前重新签发。不改共享的 `tailscale` 角色；它会打开 Tailscale SSH，所以 ACL 不给 `tag:openbao` 任何 SSH 规则。
 - Decision: 2026-12-24 seal key 的实际轮换放在 epic-openbao-backup-alerting 开始拉快照之前，此时没有旧快照要等过期（AD-3）。
 - Decision: 2026-12-24 条目 9 之前，合并角色改动也会让 Jenkins 请求批准 `deploy-openbao.yml`。可以批准：inventory 里还没有 `openbao` 主机，不会部署任何东西；拒绝或超时会让构建失败，这些改动会在之后每次构建里再出现。
-- Decision: 2026-12-25 生产 VM 新建，不复用测试床，不等 WILL-29；VMID 和 IP 在条目 9 里从空号中选。取代 2026-12-18 “建生产 VM 的 story 挂起”的决定。
+- Decision: 2026-12-25 生产 VM 新建，不复用测试床；WILL-29 只是搭建测试床，早已完成，没有要等的结果；VMID 和 IP 在条目 9 里从空号中选。取代 2026-12-18 “建生产 VM 的 story 挂起”的决定。
 - Decision: 2026-12-25 seal key 与 recovery key 的备份存 Bitwarden 个人库和 Apple 密码，取代 age/YubiKey 离线托管（AD-5）。
 - Decision: 2026-12-25 条目 10 只做内网解析；tailnet 侧解析等有不在内网的客户端时再加，候选做法记在架构的 Deferred 里。
 - Unknown: 生产 VM 的 CPU、内存、磁盘，在条目 9 里决定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点；pve0 内存偏紧，定之前先看实际可用量。

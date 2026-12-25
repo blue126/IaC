@@ -60,7 +60,7 @@ risk: high
 
 - 不做：Hermes 侧的接入实现（在 Hermes 项目做，INT-3）；公网暴露（NFR-8）。
 - Touch point: Hermes 网关 — 使用本 initiative 提供的取值方式和凭据；owner: Hermes 项目。
-- Touch point: WILL-29 测试床 VM112/113 — WILL-29 原定测试做完之前保持原样；owner: WILL-29。
+- Touch point: 测试床 VM112/113 — 供 WILL-5 使用，WILL-5 搁置期间保持原样；owner: WILL-5。
 - Must not change: RemoteCC 的 `wsctl` 及其 BWS 凭据流程。
 - Touch point: N100 网关 DNS（dnsmasq）— 规范名称的 LAN 解析；改动需用户授权；owner: epic-openbao-server。
 - Touch point: tailnet ACL（`tag:openbao`）— tailnet 侧访问；改动需用户授权；owner: epic-openbao-server。
@@ -90,6 +90,7 @@ risk: high
 - Decision: 2026-12-18 审计全部失败时拒绝请求的实证，放在 epic-openbao-server 的验证里。
 - Decision: 2026-12-24 架构终稿经第二轮评审后修订（reviews/review-r2-triage.md），AD 编号不变；路径 A 按 pve0 宿主是否在线分为 A1 和 A2。
 - Decision: 2026-12-24 架构按第三轮评审修订（reviews/review-r3-triage.md），AD 编号不变：补上恢复后的对账步骤、seal key 轮换步骤和写入方、`iac-admin` 证书有效期。
-- Decision: 2026-12-25 生产 VM 新建，不复用测试床，不等 WILL-29；测试床的去留仍按 2026-12-18 的决定。
+- Decision: 2026-12-25 生产 VM 新建，不复用测试床，不等 WILL-29。
 - Decision: 2026-12-25 seal key 与 recovery key 的备份改为存 Bitwarden 个人库和 Apple 密码，取代 age/YubiKey 离线托管；用户接受不再有离线的实体备份。
 - Decision: 2026-12-25 不在内网的 tailnet 设备解析规范名称，本期不做；8200 对获准的 tailnet 设备开放不变。
+- Decision: 2026-12-25 用户搁置 WILL-5（集中式认证与授权平台），等生产 OpenBao 上线后再决定是否继续；测试床 VM112/113 的去留随它定。取代 2026-12-18 关于 WILL-29 的两条决定：WILL-29 只是搭建测试床，2026-10-09 已完成，没有待做的测试。

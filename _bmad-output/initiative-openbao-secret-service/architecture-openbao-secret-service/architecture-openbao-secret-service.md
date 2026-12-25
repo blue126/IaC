@@ -335,7 +335,7 @@ flowchart TB
 - **Rule:**
   - 第一期 OpenBao 只存消费层服务的 secret。IaC 的 bootstrap 凭据继续放在 Ansible Vault（AGENTS.md）。
   - Hermes 的切换由 Hermes 项目执行，包括删除 N100 上 `API_SERVER_KEY` 的明文，并留下证据。
-  - 测试床的明文解封文件，在 WILL-29 结束后由用户处置。
+  - 测试床供 WILL-5（集中式认证与授权平台，2026-12-25 起搁置）使用。用户决定放弃 WILL-5 时，测试床和它的明文解封文件由用户一并处置。
   - `deploy-openbao.yml` 和 `deploy-openbao-ops.yml` 归 Jenkins 执行。CI-only 架构的 execution map 建成后，两者都要登记，否则会被拒绝执行。
 
 ## Consistency Conventions
@@ -425,7 +425,7 @@ docs/guides/openbao-operations.md          # 运维记录格式、seal key 轮�
 
 ## Deferred
 
-- **生产 VM 的 VMID 和 IP**：生产 VM 新建，不复用测试床，也不等 WILL-29；编号由 epic-openbao-server 建 VM 的 story 从空号里选。
+- **生产 VM 的 VMID 和 IP**：生产 VM 新建，不复用测试床；编号由 epic-openbao-server 建 VM 的 story 从空号里选。
   - 演练用的实例要用独立地址和 inventory。
 - **生产 VM 的 CPU、内存、磁盘**：由 epic-openbao-server 建 VM 的 story 决定，以测试床的 2 vCPU / 4 GB / 20 GB 为起点。定下后写在 `openbao.tf`，路径 B 照它建。
 - **`openbao.willfan.me` 的解析**：
@@ -434,5 +434,5 @@ docs/guides/openbao-operations.md          # 运维记录格式、seal key 轮�
   - 不变量是“所有客户端都用规范 URL”。
 - **pve0 整机故障时的告警**：等 Prometheus/Alertmanager 监控栈建成时再补。
 - **多节点 HA、更短的异地 RPO**：要等有第三台常开机器再说。
-- **其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、动态 secret 引擎、OIDC、secret_id 自动轮换**：确有需要再做。
+- **其他 IaC secret 迁入 OpenBao、RemoteCC 的 BWS 凭据迁移、动态 secret 引擎、SSH 证书签发（WILL-5 恢复时需要）、OIDC、secret_id 自动轮换**：确有需要再做。
 - **跨节点恢复后 vTPM 能否解密、PVE 9 备份带 TPM 的 VM 是否稳定**：没有官方文档明说，在第一个演练 story 里实测。
