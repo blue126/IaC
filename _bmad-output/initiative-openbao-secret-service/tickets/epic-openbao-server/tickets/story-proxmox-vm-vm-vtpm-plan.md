@@ -3,7 +3,7 @@ title: 'proxmox-vm 模块能按需给 VM 加 vTPM'
 type: 'feature'
 ticket: '2'
 created: '2026-12-26'
-status: 'built'
+status: done
 baseline_revision: '6b95efd83d7916429ea683627742290393a2018a'
 route: 'oneshot'
 route_source: 'auto'
@@ -52,3 +52,5 @@ context: []
 
 **Manual checks (if no CLI):**
 - 合并后看 Jenkins 对 `terraform/proxmox` 的 plan：现有 VM 没有因本改动产生的变更。
+
+合并后核对（2026-12-26）：homelab/IaC#462 合并为 `83bc2010`；Jenkins `IaC-Homelab-Pipeline` 第 351 次构建对整个 `terraform/proxmox` 的 plan 是 `No changes`，跳过了 apply。该构建最后显示 ABORTED，是因为与本 story 无关的 `deploy-pbs.yml` 部署被用户拒绝。
