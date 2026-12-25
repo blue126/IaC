@@ -10,7 +10,7 @@
 
 | 项目 | 线上情况（2026-11-05） |
 | --- | --- |
-| `gateway-backup.sh` | 2026-10-12 更新，sha256 为 `60c267ac586be7b72ae0f0b4f7ba5adbd767563ca3a33af715fdb3528204bf13`；仓库已同步为同一内容 |
+| `gateway-backup.sh` | 2026-10-12 更新，sha256 为 `60c267ac586be7b72ae0f0b4f7ba5adbd767563ca3a33af715fdb3528204bf13`；仓库在此基础上去掉了 `hermes-webui`（2026-12-25 停用），**尚未部署**。部署前不要删除网关上已停止的 `hermes-webui` 容器，否则线上脚本找不到它，Hermes 备份会失败 |
 | [控制器](#控制器接口) `gateway-backup-ctl.sh` | 2026-10 已上线，线上文件日期为 2026-10-06；与仓库只差 `pbs_repository`、`pbs_fingerprint` 两行部署配置，这两行部署时填写，不进仓库 |
 | metadata 变更检测 | 2026-10 已上线，线上脚本已使用 `--change-detection-mode=metadata` |
 | 失败后继续 | 已上线，批次为五项 |
@@ -101,7 +101,7 @@ P2V 整体保留现有 iStoreOS、Docker 镜像和容器记录、匿名卷及 bi
 | 业务名 | PBS 组 | 容器（启动顺序） | 原生归档与来源 |
 | --- | --- | --- | --- |
 | `xiaozhi` | `host/gateway-xiaozhi` | `xiaozhi-esp32-server-db`、`xiaozhi-esp32-server-redis`、`xiaozhi-esp32-server`、`xiaozhi-esp32-server-web`、`xz-mqtt-gw` | `xiaozhi.pxar` ← `/mnt/data/xiaozhi`；`mqtt.pxar` ← `/mnt/data/xiaozhi-mqtt-gateway`；`redis.pxar` ← Redis 的 `/data` volume |
-| `hermes` | `host/gateway-hermes` | `hermes`、`hermes-webui` | `hermes.pxar` ← `/mnt/data/hermes`；`hermes-source.pxar` ← `hermes` 的 `/opt/hermes` 共享源码 volume |
+| `hermes` | `host/gateway-hermes` | `hermes` | `hermes.pxar` ← `/mnt/data/hermes`；`hermes-source.pxar` ← `hermes` 的 `/opt/hermes` 共享源码 volume |
 | `open-webui` | `host/gateway-open-webui` | `open-webui` | `open-webui.pxar` ← `/mnt/data/open-webui` |
 | `codex-proxy` | `host/gateway-codex-proxy` | `codex-proxy` | `codex-proxy.pxar` ← `/mnt/data/codex-openai-proxy` |
 | `cn-proxy` | `host/gateway-cn-proxy` | `cn-proxy` | `cn-proxy.pxar` ← `/etc/sing-box`，包含 `ts-state` 节点身份 |

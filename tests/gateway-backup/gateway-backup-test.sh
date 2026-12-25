@@ -189,7 +189,7 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 businesses = {
     'xiaozhi': (['xiaozhi-esp32-server-db', 'xiaozhi-esp32-server-redis', 'xiaozhi-esp32-server', 'xiaozhi-esp32-server-web', 'xz-mqtt-gw'],
                 [('xiaozhi', '/mnt/data/xiaozhi'), ('mqtt', '/mnt/data/xiaozhi-mqtt-gateway')]),
-    'hermes': (['hermes', 'hermes-webui'], [('hermes', '/mnt/data/hermes')]),
+    'hermes': (['hermes'], [('hermes', '/mnt/data/hermes')]),
     'open-webui': (['open-webui'], [('open-webui', '/mnt/data/open-webui')]),
     'codex-proxy': (['codex-proxy'], [('codex-proxy', '/mnt/data/codex-openai-proxy')]),
     'cn-proxy': (['cn-proxy'], [('cn-proxy', '/etc/sing-box')]),
@@ -400,7 +400,7 @@ assert not mutations(r)
 unchanged(r)
 passed('running qnetd refuses automatic stop; stopped qnetd remains stopped after native backup')
 
-r = fixture('all', ('xiaozhi-esp32-server-web', 'hermes-webui', 'cn-proxy'))
+r = fixture('all', ('xiaozhi-esp32-server-web', 'cn-proxy'))
 result = run(r, 'all')
 unchanged(r)
 backups = [json.loads(line) for line in (r / 'backups.jsonl').read_text().splitlines()]
@@ -453,7 +453,7 @@ def continued_after_hermes(r, result, code):
     assert [b for b in backed_up if b != 'gateway-hermes'] == ['gateway-' + b for b in batch if b != 'hermes']
     assert not any(n in call for call in calls(r) for n in businesses['qnetd-witness'][0] + ['unrelated-container'])
 
-for flags, code in [({'FAIL_PBS': 1}, 11), ({'FAIL_METADATA': 1}, 18), ({'FAIL_STOP': 'hermes-webui'}, 17),
+for flags, code in [({'FAIL_PBS': 1}, 11), ({'FAIL_METADATA': 1}, 18), ({'FAIL_STOP': 'hermes'}, 17),
                     ({'FAIL_BACKUP': 1}, 23), ({'FAIL_START': 'hermes'}, 1), ({'FAIL_CLEANUP': 1}, 1),
                     ({'FAIL_BACKUP': 1, 'FAIL_START': 'hermes', 'FAIL_CLEANUP': 1}, 23)]:
     r = fixture('all')
