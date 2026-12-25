@@ -1,5 +1,7 @@
 # Jenkins Job Configuration: Webhook-Router
 
+> 2026-12：Jenkins 上的 `Webhook-Router` 作业已删除，本文只作历史参考。
+
 ## Prerequisites
 
 - **Generic Webhook Trigger Plugin** >= 1.86.0 (required for `tokenCredentialId` support)

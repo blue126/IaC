@@ -4,8 +4,8 @@
 Every job entry must reference an existing pipeline file and a node defined in
 the controller's jenkins_casc_nodes, and run as that node's user. Peer jobs stay
 disabled unless listed by name with recorded evidence, bind no HCP credential, carry no runner-era `profile` key, and a job
-running Jenkinsfile-peer records `lightweight_checkout: false`. Pull-request,
-oink and mirror-check jobs run only on iac-validate, deployment jobs never do,
+running Jenkinsfile-peer records `lightweight_checkout: false`. Pull-request
+and oink jobs run only on iac-validate, deployment jobs never do,
 and iac-validate jobs bind only the three lane tokens, each in the one stage the
 migration design names (D1, D9). Runs
 unconditionally in repo-validation, where PyYAML is not guaranteed, so the two
@@ -25,7 +25,6 @@ PEER_IDENTITIES = {"iac-deploy", "iac-apps", "iac-validate"}
 # Gitea migration lane (docs/planning/2026-12-18-iac-gitea-primary-migration.md D1).
 LANE_IDENTITY = "iac-validate"
 LANE_PREFIXES = ("pr/", "oink/")
-LANE_JOBS = {"mirror-check"}
 LANE_CREDENTIALS = {"claude-code-oauth-token", "claude-review-gitea-token", "oink-bot-gitea-token"}
 # The only stage of each lane job that binds a token (design §5, ci/agent-jobs.yml).
 EXPECTED_LANE_STAGES = {
@@ -34,10 +33,9 @@ EXPECTED_LANE_STAGES = {
     "pr/doc-discovery": {"discover": ["claude-code-oauth-token"]},
     "oink/doc-proposal": {"proposal": ["claude-code-oauth-token"]},
     "oink/doc-publisher": {"publish": ["oink-bot-gitea-token"]},
-    "mirror-check": {},
 }
 # Peer jobs that may be enabled: listed by name, and only with recorded evidence.
-ENABLED_PEER_EXCEPTIONS = {"n8n-rental", "pr/repo-validation", "pr/claude-review", "mirror-check"}
+ENABLED_PEER_EXCEPTIONS = {"n8n-rental", "pr/repo-validation", "pr/claude-review"}
 PEER_PIPELINE = "Jenkinsfile-peer"
 UNRECOGNISED = "credentials_by_stage_unrecognised"
 
@@ -136,7 +134,7 @@ def parse_nodes(text):
 
 
 def is_lane_job(name):
-    return name.startswith(LANE_PREFIXES) or name in LANE_JOBS
+    return name.startswith(LANE_PREFIXES)
 
 
 def problems(jobs, nodes, root=ROOT):
@@ -186,7 +184,7 @@ def problems(jobs, nodes, root=ROOT):
         if is_lane_job(name) and node != LANE_IDENTITY:
             found.append(f"{name}: lane job must run on {LANE_IDENTITY!r}, not {node!r}")
         if node == LANE_IDENTITY and not is_lane_job(name):
-            found.append(f"{name}: only pull-request, oink and mirror-check jobs may run on {LANE_IDENTITY!r}")
+            found.append(f"{name}: only pull-request and oink jobs may run on {LANE_IDENTITY!r}")
         if node == LANE_IDENTITY:
             for credential in credentials:
                 if credential not in LANE_CREDENTIALS:

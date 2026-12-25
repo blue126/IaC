@@ -20,7 +20,6 @@ GITEA_TF = "terraform/proxmox/gitea.tf"
 # Consumer file -> number of occurrences of the Gitea address.
 CONSUMERS = {
     "Jenkinsfile-peer": 1,
-    "ci/jenkins/Jenkinsfile-mirror-check": 1,
     "ci/jenkins/Jenkinsfile-oink-doc-proposal": 1,
     "ci/jenkins/Jenkinsfile-oink-doc-publisher": 2,
     "ci/jenkins/Jenkinsfile-pr-review": 1,

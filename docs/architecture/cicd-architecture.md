@@ -104,7 +104,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 |------|----------|----------|------------------|
 | `iac-deploy` | 本仓库 `main` 的部署（尚未启用） | 按阶段绑定 | Jenkins、`192.168.1.50` 和 `.52` 的 PVE API、CT106 SSH |
 | `iac-apps` | 私有应用部署，如 n8n-rental | 按阶段绑定 | Jenkins、Gitea（HTTP 和 SSH）、CT106 SSH、内部反向代理 443 |
-| `iac-validate` | PR 代码的检查、`mirror-check`；计划中还有 `oink/*` | **没有**；部分阶段会绑定 Claude token、`claude-review` token 或 `oink-bot` token | Jenkins、Gitea HTTP |
+| `iac-validate` | PR 代码的检查；计划中还有 `oink/*` | **没有**；部分阶段会绑定 Claude token、`claude-review` token 或 `oink-bot` token | Jenkins、Gitea HTTP |
 
 隔离措施：
 
@@ -127,11 +127,9 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | `IaC-Homelab-Pipeline` | Gitea `homelab/IaC` `main` | `Jenkinsfile` | controller | Gitea push（带令牌） | 生效 |
 | `pr/repo-validation` | Gitea `homelab/IaC` 的 PR | `ci/jenkins/Jenkinsfile-pr-validation` | `iac-validate` | Gitea PR webhook | 生效 |
 | `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | Gitea PR webhook | 生效 |
-| `mirror-check` | Gitea `homelab/IaC` `main` | `ci/jenkins/Jenkinsfile-mirror-check` | `iac-validate` | 每 15 分钟 | 生效 |
 | `n8n-rental` | Gitea `admin/n8n-rental` `main` | `Jenkinsfile-peer` | `iac-apps` | Gitea push（带令牌） | 生效 |
-| `Webhook-Router` | GitHub `master` | `Jenkinsfile-webhook-router` | controller | NetBox webhook | 旧作业，仍指向旧分支名 |
 
-`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery` 和 `oink/*` 的代码已在仓库里，作业还没启用。`mirror-check` 只按时间运行，不接推送 webhook：镜像本来就有最多一分钟的延迟，推送当时检查没有意义。
+`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery` 和 `oink/*` 的代码已在仓库里，作业还没启用。NetBox 用的 `Webhook-Router` 作业已在 2026-12 删除，`Jenkinsfile-webhook-router` 和 `Jenkinsfile-webhook-router-peer` 还留在仓库里，没有作业使用。
 
 ### 凭据
 
@@ -140,7 +138,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | 位置 | 凭据 | 用途 |
 |------|------|------|
 | 全局 | `gitea-webhook-token` | 校验 Gitea 推送 webhook 的令牌；原件是 Vault 的 `vault_jenkins_gitea_webhook_token` |
-| 全局 | `github-ssh-key` | 只有停用已久的 `Webhook-Router` 作业还引用；其他作业不用 |
+| 全局 | `github-ssh-key` | 原来只有 `Webhook-Router` 引用；该作业已删除，凭据待清理 |
 | 全局 | `ansible-vault-password` | 解密 Ansible Vault |
 | 全局 | `proxmox-deploy`、`ansible-deploy-ssh` | 为 `Jenkinsfile-peer` 准备的部署凭据 |
 | 全局 | `n8n-api-key`、`ct106-publish-ssh`、`google-clasp` 等 | 应用部署 |
@@ -185,10 +183,9 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 - 两项 Jenkins 检查必须通过。落后于 `main` 的 PR 可以合并，有冲突的不行；检查针对 PR 自己的 head，不包含之后合入 `main` 的改动。
 - 管理员仍可绕过（`gt pr merge --admin`），只用于应急，agent 未经逐次授权不得使用；“不强推 `main`”靠约定保证（迁移设计 Q6）。
 - CT119 上的定时器每分钟把 `main` 和标签推到 GitHub，方向只有这一个，不强推。它用 SSH 部署密钥，由 `gitea` role 下发；Gitea 自带的 push mirror 不支持 SSH，所以不用。
-- 推送连续失败满 10 分钟时，镜像服务自己发 Bark 通知；定时器停了或 CT119 关机时发不出。
+- 推送连续失败满 10 分钟时，镜像服务自己发 Bark 通知；两边分叉时推送会被拒，也算失败。定时器停了、CT119 关机或 Bark 不可用时发不出，没有别的检查会发现，这个风险已接受。
 - GitHub 规则集只允许这把部署密钥写入，本人直接推送也会被拒。
 - 未合并的 PR 分支只在 Gitea 上，不会同步到公开的 GitHub。
-- `mirror-check` 作业每 15 分钟比对两边的 `main`：两边分叉，或 GitHub 落后超过 10 分钟，就失败。
 - 关闭仓库的 Gitea Actions。导入的仓库默认开启它，会读取 `.github/workflows/`；这里没有 runner，PR 上会多出一批永远 pending 的检查。
 
 ## PR 验证
@@ -467,7 +464,7 @@ Proxmox 主机的 inventory 由 `cloud.terraform` 插件从复制来的 state �
 | PR 检查提示工具版本不符 | 分支太旧，先更新到最新 `main` |
 | 清理证明失败 | 先检查 CT110 上 `iac-validate` 的残留，再继续构建 |
 | 推送 `main` 后没有触发部署 | 查看 Gitea webhook 的投递记录和返回内容，重新投递 |
-| `mirror-check` 失败 | 看 CT119 上 `gitea-github-mirror.service` 的日志；两边分叉时停下来人工判断，不要强推 |
+| 收到“GitHub 镜像推送失败”的 Bark 通知 | 看 CT119 上 `gitea-github-mirror.service` 的日志；两边分叉时停下来人工判断，不要强推 |
 | 批准超时或部署失败 | 改动会在下一次构建里重新出现 |
 | `Jenkinsfile-peer` 提示保存了 `errored.tfstate` | 按[恢复 `errored.tfstate`](#恢复-erroredtfstate) 处理，恢复前不要删标记 |
 | Apply 拒绝执行 plan | 重新开始一次构建，不要重放或从中间重启 |
@@ -531,14 +528,14 @@ env.RESULT = items.toList().unique().join(',')
 - 只有生产环境，没有部署用的 staging。
 - 文档整理（`pr/doc-discovery`、`oink/*`）还没启用：需要 `oink-bot` 账号和它们自己的凭据。
 - PR 评论里的 `@claude` 没有替代；Gitea 只在局域网可用，云端会话无法向主仓库推送。
-- 构建失败没有主动通知。`mirror-check` 设置 `MIRROR_CHECK_MAIL_TO` 后会发邮件，其他作业都没有。架构要求审批前和失败时发邮件，尚未落实。
+- 构建失败没有主动通知。架构要求审批前和失败时发邮件，尚未落实。
 
 ## 相关文件
 
 ```
 Jenkinsfile                              # 现行部署流水线
 Jenkinsfile-peer                         # 迁到 iac-deploy 的部署流水线（未启用）
-ci/jenkins/                              # PR 检查、文档整理和镜像检查的流水线
+ci/jenkins/                              # PR 检查和文档整理的流水线
 ci/toolchain-bom.yml                     # 版本与校验值
 ci/agent-jobs.yml                        # 作业、节点和凭据登记
 ci/tfstate-writers.yml                   # Terraform state 写入方

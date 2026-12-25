@@ -439,7 +439,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 - 恢复演练已通过（切换前提），记录和步骤在[主仓库运维手册](../guides/gitea-primary-operations.md)。
 - `jenkins` role 里的 GitHub webhook 签名配置和检查不随 PR-B 删除，而是与第 8 步的插件卸载放在同一个 PR。插件还在而配置先删，`/github-webhook/` 会接受没有签名的请求；反过来，插件先删而配置还在，Jenkins 启动会失败。
 - Cloudflare Tunnel 保留运行，只把规则改成全部返回 404，回滚时改回一条规则即可。
-- `mirror-check` 只按时间运行，不接推送 webhook；“落后”按 `main` 的首父提交时间计算，否则合并进来的旧提交会被误判为已落后很久。
+- `mirror-check` 只按时间运行，不接推送 webhook；“落后”按 `main` 的首父提交时间计算，否则合并进来的旧提交会被误判为已落后很久。（2026-12-26：`mirror-check` 已删除，改由 CT119 的镜像服务在推送持续失败时发 Bark 通知。）
 - `.github/CODEOWNERS` 一并删除：Gitea 不读这个位置，GitHub 上也不再有 PR。
 
 ### P3 部署移交给 CT110（P2 验收之后，单独授权）

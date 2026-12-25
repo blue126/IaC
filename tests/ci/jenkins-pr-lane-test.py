@@ -37,15 +37,12 @@ LANE_STEP_PLUGINS.update({
     "unstash": ["workflow-basic-steps"], "archiveArtifacts": ["workflow-basic-steps"],
     "catchError": ["workflow-basic-steps"],
     "copyArtifacts": ["copyartifact"], "specific": ["copyartifact"],
-    "parameters": ["pipeline-model-definition"], "triggers": ["pipeline-model-definition"],
-    "cron": ["pipeline-model-definition"], "post": ["pipeline-model-definition"],
-    "failure": ["pipeline-model-definition"], "mail": ["workflow-basic-steps", "mailer"],
+    "parameters": ["pipeline-model-definition"],
 })
 # Plugins the job type needs whatever steps it calls (D2, D3, D5).
 JOB_PLUGINS = {
     "pr/": ["gitea", "remote-file", "workflow-multibranch", "branch-api", "scm-api"],
     "oink/": ["copyartifact"],
-    "mirror-check": ["generic-webhook-trigger"],
 }
 # Steps that would check out the PR through the Multibranch scan credential.
 CHECKOUT_STEPS = {"checkout", "git", "gitea", "readTrusted", "load", "library"}
@@ -206,7 +203,7 @@ class LanePipelineTests(unittest.TestCase):
         return lane_problems(name, self.jobs[name], text.replace(old, new, 1), self.bom)
 
     def test_every_lane_pipeline_passes(self):
-        self.assertEqual(len(self.jobs), 6)
+        self.assertEqual(len(self.jobs), 5)
         for name, text in self.texts.items():
             with self.subTest(job=name):
                 self.assertEqual(lane_problems(name, self.jobs[name], text, self.bom), [])
@@ -260,25 +257,26 @@ class LanePipelineTests(unittest.TestCase):
 
     def test_unbound_or_variable_credential_fails(self):
         self.assertTrue(self.refused("oink/doc-publisher", "credentialsId: 'oink-bot-gitea-token'", "credentialsId: tokenId"))
-        self.assertTrue(self.refused("mirror-check", "laneRun {", "sh \"echo ${credentials('claude-code-oauth-token')}\"\n                    laneRun {"))
+        self.assertTrue(self.refused("pr/repo-validation", "laneRun {", "sh \"echo ${credentials('claude-code-oauth-token')}\"\n                    laneRun {"))
 
     def test_lock_or_marker_fails(self):
-        self.assertTrue(self.refused("mirror-check", "laneRun {", "lock('iac-global') {}\n                    laneRun {"))
-        self.assertTrue(self.refused("mirror-check", "set -eu\n", "set -eu\ntouch /var/lib/jenkins-agent-markers/iac-validate/in-progress\n"))
+        self.assertTrue(self.refused("pr/repo-validation", "laneRun {", "lock('iac-global') {}\n                    laneRun {"))
+        self.assertTrue(self.refused("pr/repo-validation", "set -eu\n", "set -eu\ntouch /var/lib/jenkins-agent-markers/iac-validate/in-progress\n"))
 
     def test_divergent_helpers_fail(self):
         name = "oink/doc-proposal"
         changed = self.texts[name].replace("test \"$(id -un)\" = iac-validate", "true", 1)
         self.assertNotEqual(changed, self.texts[name])
-        blocks = {changed[changed.find(HELPERS_START):changed.find(HELPERS_END)], self.texts["mirror-check"][self.texts["mirror-check"].find(HELPERS_START):self.texts["mirror-check"].find(HELPERS_END)]}
+        other = self.texts["pr/repo-validation"]
+        blocks = {text[text.find(HELPERS_START):text.find(HELPERS_END)] for text in (changed, other)}
         self.assertEqual(len(blocks), 2)
 
     def test_missing_lane_plugin_pin_fails(self):
-        for plugin, job in [("gitea", "pr/repo-validation"), ("copyartifact", "oink/doc-proposal"), ("generic-webhook-trigger", "mirror-check")]:
+        for plugin, job in [("gitea", "pr/repo-validation"), ("copyartifact", "oink/doc-proposal")]:
             entry = re.search(r"\n    - id: " + plugin + r"\n(?:      .*\n)+", self.bom).group(0)
             with self.subTest(plugin=plugin):
                 self.assertTrue(plugin_problems(job, self.texts[job], self.bom.replace(entry, "\n")))
-        self.assertTrue(plugin_problems("mirror-check", self.texts["mirror-check"].replace("laneRun {", "junit 'x'\nlaneRun {", 1), self.bom))
+        self.assertTrue(plugin_problems("pr/repo-validation", self.texts["pr/repo-validation"].replace("laneRun {", "junit 'x'\nlaneRun {", 1), self.bom))
 
     def test_validation_reports_root_tests_as_not_run(self):
         text = code(self.texts["pr/repo-validation"])
