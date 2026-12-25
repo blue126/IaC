@@ -154,7 +154,10 @@ write_verdict "${renderer_verdict}" pass \
 run_script_validator "${renderer_verdict}" >/dev/null || fail "renderer fixture must validate"
 summary="$(bash "${VERDICT_SCRIPT}" summary "${renderer_verdict}" 0123456789abcdef0123456789abcdef01234567)"
 grep -Fq '&lt;img src=x&gt;' <<< "${summary}" || fail "review-verdict.sh summary must HTML-escape finding content"
-grep -Fq '&amp;#64;octocat' <<< "${summary}" || fail "review-verdict.sh summary must neutralize user mentions"
+grep -Fq ' &#64;octocat' <<< "${summary}" || fail "review-verdict.sh summary must neutralize user mentions"
+if grep -Fq '@' <<< "${summary}"; then
+  fail "review-verdict.sh summary must not contain a raw @"
+fi
 grep -Fq -- '- Status: `pass`' <<< "${summary}" || fail "review-verdict.sh summary must show the status"
 if bash "${VERDICT_SCRIPT}" summary "${renderer_verdict}" not-a-sha >/dev/null 2>&1; then
   fail "review-verdict.sh summary must refuse a malformed head SHA"

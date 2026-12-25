@@ -189,6 +189,9 @@ echo "jenkins_peer_pipeline_contract_status=passed"
 # only their stage tokens (ci/jenkins/Jenkinsfile-*).
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/jenkins-pr-lane-test.py"
 echo "jenkins_pr_lane_contract_status=passed"
+# Always run: how pr/claude-review posts its one PR comment.
+"${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/review-comment-test.py"
+echo "review_comment_status=passed"
 # Always run: a change to terraform/proxmox/gitea.tf alone must still be checked
 # against every Gitea address literal.
 "${PYTHON_BIN}" "${REPOSITORY_ROOT}/tests/ci/gitea-address-consistency-test.py"

@@ -6,7 +6,7 @@ the controller's jenkins_casc_nodes, and run as that node's user. Peer jobs stay
 disabled unless listed by name with recorded evidence, bind no HCP credential, carry no runner-era `profile` key, and a job
 running Jenkinsfile-peer records `lightweight_checkout: false`. Pull-request,
 oink and mirror-check jobs run only on iac-validate, deployment jobs never do,
-and iac-validate jobs bind only the two lane tokens, each in the one stage the
+and iac-validate jobs bind only the three lane tokens, each in the one stage the
 migration design names (D1, D9). Runs
 unconditionally in repo-validation, where PyYAML is not guaranteed, so the two
 simple files are parsed with the standard library only.
@@ -26,11 +26,11 @@ PEER_IDENTITIES = {"iac-deploy", "iac-apps", "iac-validate"}
 LANE_IDENTITY = "iac-validate"
 LANE_PREFIXES = ("pr/", "oink/")
 LANE_JOBS = {"mirror-check"}
-LANE_CREDENTIALS = {"claude-code-oauth-token", "oink-bot-gitea-token"}
+LANE_CREDENTIALS = {"claude-code-oauth-token", "claude-review-gitea-token", "oink-bot-gitea-token"}
 # The only stage of each lane job that binds a token (design §5, ci/agent-jobs.yml).
 EXPECTED_LANE_STAGES = {
     "pr/repo-validation": {},
-    "pr/claude-review": {"claude_review": ["claude-code-oauth-token"]},
+    "pr/claude-review": {"claude_review": ["claude-code-oauth-token"], "comment": ["claude-review-gitea-token"]},
     "pr/doc-discovery": {"discover": ["claude-code-oauth-token"]},
     "oink/doc-proposal": {"proposal": ["claude-code-oauth-token"]},
     "oink/doc-publisher": {"publish": ["oink-bot-gitea-token"]},
@@ -342,6 +342,9 @@ class AgentJobsContractTests(unittest.TestCase):
                 f"      claude_review: [claude-code-oauth-token, {credential}]\n",
             )
             with self.subTest(credential=credential):
+                self.assertTrue(problems(parse_jobs(text), self.nodes))
+            text = JOBS_FILE.read_text().replace("comment: [claude-review-gitea-token]", f"comment: [{credential}]")
+            with self.subTest(credential=credential, stage="comment"):
                 self.assertTrue(problems(parse_jobs(text), self.nodes))
 
     def test_enabled_unlisted_lane_job_is_refused(self):

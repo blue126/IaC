@@ -27,7 +27,7 @@ gt pr merge <编号> --squash --match-head-commit <SHA>
 
 - 必须通过的两项检查是 `pr/repo-validation/pipeline/pr-main` 和 `pr/claude-review/pipeline/pr-main`。
 - 落后于 `main` 不妨碍合并。放了很久的 PR，或与刚合入的改动相关的 PR，合并前先运行 `gt pr update-branch <编号>`，让检查在最新的 `main` 上重跑。
-- 评审内容在 Jenkins 构建的 `review-summary.md` 里，PR 页面上没有评论。
+- 评审内容由 `claude-review` 发在 PR 页面的一条评论里，重新评审后更新同一条；先核对评论里的提交 SHA 是不是当前 head。没有评论时，看 Jenkins 构建的 `review-summary.md` 和 Comment 阶段的日志。
 - `gt pr merge --admin` 会绕过检查，只用于应急或已核实的误报，并在 PR 里写明理由；agent 每次使用都要单独授权。
 
 ## GitHub 镜像
@@ -54,6 +54,26 @@ ssh root@192.168.1.119 journalctl -u gitea-github-mirror.service -n 20
 2. 更新 Jenkins 全局凭据 `gitea-webhook-token`。
 3. 更新 Gitea 仓库推送 webhook 的 Authorization 头，值为 `Bearer <令牌>`。
 4. 验证：不带令牌和令牌错误的 POST 都不触发构建，再从 Gitea 重新投递一次，应能触发。
+
+## 评审评论的令牌
+
+`claude-review` 是没有密码的 Bot 用户，不加入任何仓库或组织；公开仓库的读权限加上 `write:issue`，就能新建评论和修改自己的评论。令牌只存在 Jenkins `pr` 文件夹的凭据里，丢了重新签发，不需要备份。
+
+首次创建时，先在 CT119 上建账号：
+
+```bash
+ssh root@192.168.1.119 "runuser -u git -- env HOME=/home/git GITEA_WORK_DIR=/var/lib/gitea /usr/local/bin/gitea --config /etc/gitea/app.ini admin user create --user-type bot --username claude-review --email claude-review@noreply.invalid"
+```
+
+签发令牌，直接放进 Mac 的剪贴板，不在终端显示：
+
+```bash
+ssh root@192.168.1.119 "runuser -u git -- env HOME=/home/git GITEA_WORK_DIR=/var/lib/gitea /usr/local/bin/gitea --config /etc/gitea/app.ini admin user generate-access-token --username claude-review --token-name jenkins-pr-comment --scopes write:issue --raw" | tr -d '\n' | pbcopy
+```
+
+在 Jenkins 的 `pr` 文件夹 → Credentials 里新建 **Secret text**，ID 填 `claude-review-gitea-token`，值从剪贴板粘贴，然后清空剪贴板。
+
+轮换时换一个 `--token-name` 签发新令牌，更新这个 Jenkins 凭据，再由管理员删除旧令牌。令牌失效不影响检查结果，只是 PR 上不再更新评论。
 
 ## 灾难恢复
 

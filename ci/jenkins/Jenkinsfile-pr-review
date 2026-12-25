@@ -4,8 +4,11 @@
 // checks (scripts/ci/review-verdict.sh) and the Claude Code CLI pin all come
 // from main. CLAUDE_CODE_OAUTH_TOKEN is bound in the Claude review stage only.
 // Gitea draft PRs (title starting with "WIP:") are refused, as GitHub skips
-// drafts. The verdict is archived and summarised on the build; there is no PR
-// comment (G4).
+// drafts. The verdict is archived and posted as one PR comment, which later
+// builds update (G4). The comment token belongs to the bot account
+// claude-review, which has no write access to the repository; it is bound in
+// the Comment stage only. A missing token or a failed post is a warning and
+// never changes the check result.
 
 // --- iac-validate lane helpers (identical in every ci/jenkins/Jenkinsfile-*; tests/ci/jenkins-pr-lane-test.py) ---
 // Every lane job runs on iac-validate (migration design D1): no deployment
@@ -278,6 +281,7 @@ pipeline {
                             }
                             env.REVIEW_RESULT = reviewStatus == 0 ? 'success' : 'failure'
                         }
+                        String verdictStatus
                         stage('Verdict') {
                             sh '''
                                 set -eu
@@ -290,12 +294,28 @@ pipeline {
                                 trusted/scripts/ci/review-verdict.sh summary verdict.json "$HEAD_SHA" > review-summary.md
                             '''
                             archiveArtifacts artifacts: 'verdict.json,review-summary.md', allowEmptyArchive: false
-                            String status = sh(returnStdout: true, script: 'jq -er .status verdict.json').trim()
-                            currentBuild.description = "review-policy-gate: ${status} (${env.HEAD_SHA})"
+                            verdictStatus = sh(returnStdout: true, script: 'jq -er .status verdict.json').trim()
+                            currentBuild.description = "review-policy-gate: ${verdictStatus} (${env.HEAD_SHA})"
                             laneHeadUnchanged(repositoryUrl)
+                        }
+                        stage('Comment') {
+                            // Interruptions still abort the build; every other error only marks this stage.
+                            catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', catchInterruptions: false,
+                                message: 'WARNING: the review comment was not posted; the check result is not affected.') {
+                                withCredentials([string(credentialsId: 'claude-review-gitea-token', variable: 'CLAUDE_REVIEW_GITEA_TOKEN')]) {
+                                    withEnv([
+                                        'GITEA_API=http://192.168.1.119:3000/api/v1/repos/homelab/IaC',
+                                        'REVIEW_GITEA_USER=claude-review',
+                                    ]) {
+                                        sh 'trusted/scripts/ci/post-review-comment.sh review-summary.md'
+                                    }
+                                }
+                            }
+                        }
+                        stage('Gate') {
                             def gate = sh(returnStatus: true, script: 'trusted/scripts/ci/review-verdict.sh evaluate verdict.json')
                             if (gate != 0) {
-                                error "Claude review verdict is ${status}; see review-summary.md."
+                                error "Claude review verdict is ${verdictStatus}; see the pull-request comment or review-summary.md."
                             }
                         }
                     }

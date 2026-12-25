@@ -4,7 +4,7 @@
 #   review-verdict.sh validate VERDICT_FILE   upstream state + schema checks
 #   review-verdict.sh evaluate VERDICT_FILE   exit 0 pass, 10 needs_fix, 11 human_required
 #   review-verdict.sh summary VERDICT_FILE HEAD_SHA
-#                                             Markdown for the Jenkins build summary
+#                                             Markdown for the build artifact and the PR comment
 #
 # validate also requires REVIEW_RESULT=success and REVIEW_CONCLUSION=success.
 # There is no override: human_required and needs_fix fail the check, and a false
@@ -72,12 +72,13 @@ summary() {
   local head_sha="$2"
 
   [[ "${head_sha}" =~ ^[0-9a-f]{40}$ ]] || fail "summary needs a 40-character head SHA"
-  # Escaped because the summary is shown as HTML.
+  # Escaped because the summary is shown as HTML. "@" becomes an entity after
+  # @html, so it reads as "@" but the source holds no user mention.
   jq -r --arg sha "${head_sha}" '
     def safe:
       gsub("[\\r\\n]+"; " ")
-      | gsub("@"; "&#64;")
-      | @html;
+      | @html
+      | gsub("@"; "&#64;");
     [
       "## Claude Review",
       "",

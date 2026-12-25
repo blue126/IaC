@@ -54,7 +54,7 @@ flowchart LR
 
 | 身份 | 运行 PR 代码 | 凭据 | 出站（与 CT110 现有身份同一 nftables 模板） |
 | --- | --- | --- | --- |
-| `iac-validate`（新） | 是：repo-validation、gitleaks、Hugo 构建、doc-discovery 的 prepare | 不持有任何部署凭据。只有两处按阶段绑定、不是部署凭据的 token：Claude 审查阶段的 `CLAUDE_CODE_OAUTH_TOKEN`（Q3），`oink/doc-publisher` 推送阶段的 `oink-bot` token（D9） | DNS 192.168.1.1、107:8080（agent 连接）、119:3000（Gitea HTTP），公网 TCP 443；其余内网一律拒绝 |
+| `iac-validate`（新） | 是：repo-validation、gitleaks、Hugo 构建、doc-discovery 的 prepare | 不持有任何部署凭据。只有三处按阶段绑定、不是部署凭据的 token：Claude 审查阶段的 `CLAUDE_CODE_OAUTH_TOKEN`（Q3），同一作业 Comment 阶段的 `claude-review` token（G4），`oink/doc-publisher` 推送阶段的 `oink-bot` token（D9） | DNS 192.168.1.1、107:8080（agent 连接）、119:3000（Gitea HTTP），公网 TCP 443；其余内网一律拒绝 |
 | `iac-deploy`、`iac-apps` | 否，仍只运行 `main` | 不变 | 不变（§8） |
 
 **威胁模型（用户 2026-12-21 确认）**：Gitea 只在局域网，外人开不了 PR，PR 作者只有本人和本人的 agent。真实风险只有三类：agent 被提示注入、依赖投毒、测试失误。对这三类，关键在于跑验证的身份拿不到部署凭据（`AGENTS.md`：验证不得使用生产凭据，不得写外部系统），也到不了部署身份的内网目标。原设计照搬了公开仓库的威胁模型（专用 LXC、宿主侧和容器内两层防火墙、三个身份、Job Restrictions、rootless Podman），在这个前提下成本大于收益，已作废。
@@ -64,6 +64,7 @@ flowchart LR
 1. **同一 LXC、UID 0**：AD-10 已写明 nftables 管不住 UID 0。PR 代码若在 CT110 内提权到 root，能碰到 `iac-deploy`、`iac-apps` 运行时绑定的凭据。CT110 是非特权 LXC，`iac-validate` 不在 sudo 组；在上面的威胁模型下接受。
 2. **两个 token 与 PR 代码同一 UID**：PR 代码可以在 `iac-validate` 的家目录留下东西，影响之后的审查或发布阶段，从而读到 token。两者都不是部署凭据：Claude token 泄露最坏是额度被消耗；`oink-bot` 碰不到 `main`（D9）。每个作业结束照 AD-10 证明进程、工作区、临时文件清理；泄露时在 Jenkins、Gitea 上撤销重发。
    用户 2026-12-21 确认：`CLAUDE_CODE_OAUTH_TOKEN` 和 `oink-bot` token 只在各自的 stage 绑定到 `iac-validate`，接受这一风险。
+   2026-12-25 增加 `claude-review` token（G4），同样只在一个 stage 绑定；泄露最坏是有人以它的名义发 issue 和评论。
 3. **公网 443 外泄**：`iac-validate` 上没有部署凭据可外泄。
 
 Gitea 的 status token 不发到任何 agent。Gitea 插件在 controller 上用 Multibranch 的扫描凭据回写 commit status，token 只存在 controller 上 PR 文件夹的凭据里。为此建一个 Gitea 机器人账号 `jenkins-ci`：对 IaC 仓库只有写权限（Gitea 写 commit status 需要仓库写权限），不在 `main` 的推送白名单里。
@@ -100,7 +101,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 
 `Jenkinsfile-pr-validation` 做的事和现在的 `repo-validation.yml` 一样：按 PR 的 base/head SHA 调 `scripts/ci/classify-pr.sh` 和 `scripts/ci/validate-repository.sh`，再跑 gitleaks（D6）。它照样执行 PR head 的脚本，所以仍然是质量检查，不是安全边界；安全边界靠 D1 的隔离。
 
-`Jenkinsfile-pr-review` 拉 PR head 进新工作区，只当数据读，不执行 PR 的任何脚本；用固定版本的 Claude Code CLI（以 `CLAUDE_CODE_OAUTH_TOKEN` 认证）和现在相同的 prompt、`--allowedTools`、JSON schema 生成结论，再用仓库里的 `jq` 校验和判定（`pass` 成功，`needs_fix`、`human_required` 和任何畸形都失败）。标题以 `WIP:` 开头的 Gitea 草稿 PR 不审，与现在跳过 Draft 一致。现在由 `review-policy-gate` 渲染的 PR 评论改成 Jenkins 构建摘要，status 的 target URL 指向该构建；PR 页面上不再有评论（缺口 G4）。
+`Jenkinsfile-pr-review` 拉 PR head 进新工作区，只当数据读，不执行 PR 的任何脚本；用固定版本的 Claude Code CLI（以 `CLAUDE_CODE_OAUTH_TOKEN` 认证）和现在相同的 prompt、`--allowedTools`、JSON schema 生成结论，再用仓库里的 `jq` 校验和判定（`pass` 成功，`needs_fix`、`human_required` 和任何畸形都失败）。标题以 `WIP:` 开头的 Gitea 草稿 PR 不审，与现在跳过 Draft 一致。现在由 `review-policy-gate` 渲染的 PR 评论改成 Jenkins 构建摘要，status 的 target URL 指向该构建；评审内容另由 Comment 阶段发成 PR 评论（G4，2026-12-25 补上）。
 
 ### D3 — 主线触发改用 Gitea push webhook 和 `$.after`
 
@@ -181,7 +182,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
 | 规则集 `Protect main` | Gitea `main` 分支保护（D5） | 管理员可以绕过；“不强推 `main`”是约定（Q6） |
 | `repo-validation.yml` | `pr/repo-validation` + `Jenkinsfile-pr-validation` 跑在 CT110 `iac-validate` | G1 需要 root 的测试；G2 依赖下载 |
 | `claude-review.yml` → `claude-review` | `pr/claude-review` + `Jenkinsfile-pr-review` 跑在 CT110 `iac-validate` | 沿用 `CLAUDE_CODE_OAUTH_TOKEN`（Q3）；它能否用在自托管 CI 上，要按 Anthropic 条款核实 |
-| `claude-review.yml` → `review-policy-gate` | 同一 pipeline 内的 `jq` 校验和判定，回写 status `pr/claude-review/pipeline/pr-main` | G4 没有 PR 评论 |
+| `claude-review.yml` → `review-policy-gate` | 同一 pipeline 内的 `jq` 校验和判定，回写 status `pr/claude-review/pipeline/pr-main` | PR 评论见 G4 |
 | GitGuardian App | gitleaks（合并前）+ 在镜像上保留 GitGuardian（事后） | 无 |
 | `docs-pages.yml` | 留在 GitHub，由镜像推送触发（D7） | 依赖 GitHub Actions 继续可用 |
 | `refresh-ansible-collections-cache.yml` | 退役：它只为 Actions 缓存保温 | 无 |
@@ -200,7 +201,7 @@ pipeline 文件本身改动时，要合并到 `main` 才生效，和现在 workf
   - CT110 仍不装 Docker 或 Podman（AD-10）。
 - **G2 依赖下载**：GitHub runner 每次都从网上拉工具链。`iac-validate` 允许公网 443，可以照样下载；AD-10 的“运行时不下载”只约束部署身份。下载慢或被墙时，构建就慢或失败；可以在 CT110 上为 `iac-validate` 做 pip、Galaxy、Terraform provider 的本地缓存，缓存按 PR 的锁文件寻址，只有 `iac-validate` 能写。
 - **G3 并发**：每个身份只有一个 executor，PR 排队执行。单人仓库可以接受。
-- **G4 PR 评论**：评论要在 agent 上放一个能写 issue 评论的 Gitea token，违背 D1。暂时只在 Jenkins 构建摘要里提供结论，status 链接过去；Jenkins 只在内网可见。
+- **G4 PR 评论（2026-12-25 补上）**：迁移时没有做，因为要在 agent 上放一个能写评论的 Gitea token，违背 D1，结论只在 Jenkins 构建摘要里。后来 `oink-bot` token 已获准只在单个 stage 绑定到 `iac-validate`，G4 照此处理，而且权限更小：独立机器人账号 `claude-review` 没有仓库写权限，token 只有 `write:issue`，只在 `pr/claude-review` 的 Comment 阶段绑定。能写检查结果的 `jenkins-ci` token 仍只留在 controller。发评论失败不影响检查结果。
 - **G5 `@claude`**：没有对应功能。
 - **G6 oink 文档整理流程**：已由 D9 迁到 Jenkins，不再是缺口。
 - **G7 桌面 PR 工具**：Claude Code 桌面版的 PR 绑定、CI 监控和 Auto-fix 只支持 GitHub。迁移后 agent 用 `gt` 和 Gitea API 自己查看状态。
@@ -381,7 +382,7 @@ Gitea 搬迁后，两台各自重建：只丢 Gitea LXC 时做第 1、2（重建
 - 资源（Q2）：PVE 记录的 CT110 24 小时峰值（1 分钟粒度，含完整构建）为内存 417 MiB / 2 GiB、磁盘 2.9 GiB / 16 GiB，不需要扩容。完整的 Ansible 或文档检查约 10～13 分钟，只改 Terraform 约 5 分钟，Claude 评审约 1 分钟。
 - 第 5 步：两个 context 都已确认，回写的 SHA 就是被检查的 PR head。
 - 遗留，不挡 P2：
-  - 评审意见只在 Jenkins 的构建产物 `review-summary.md` 里，Gitea 的 PR 页面只显示通过或失败。
+  - 评审意见只在 Jenkins 的构建产物 `review-summary.md` 里，Gitea 的 PR 页面只显示通过或失败（2026-12-25 已补上，见 G4）。
   - 临时仓库没有配 webhook，构建都由手动扫描触发；PR webhook 自动触发要在 P2 第 3 步配置后验证。
   - `oink/*` 作业的凭据要放在自己的文件夹里，P2 之前随 `oink-bot` 一起建。
 - 收尾：测试 PR 已关闭，演练分支已删除，临时仓库的 Gitea Actions 已关闭。`IaC-staging` 保留到 P2 第 8 步。

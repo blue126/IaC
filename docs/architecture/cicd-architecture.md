@@ -104,7 +104,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 |------|----------|----------|------------------|
 | `iac-deploy` | 本仓库 `main` 的部署（尚未启用） | 按阶段绑定 | Jenkins、`192.168.1.50` 和 `.52` 的 PVE API、CT106 SSH |
 | `iac-apps` | 私有应用部署，如 n8n-rental | 按阶段绑定 | Jenkins、Gitea（HTTP 和 SSH）、CT106 SSH、内部反向代理 443 |
-| `iac-validate` | PR 代码的检查、`mirror-check`；计划中还有 `oink/*` | **没有**；部分阶段会绑定 Claude token 或 `oink-bot` token | Jenkins、Gitea HTTP |
+| `iac-validate` | PR 代码的检查、`mirror-check`；计划中还有 `oink/*` | **没有**；部分阶段会绑定 Claude token、`claude-review` token 或 `oink-bot` token | Jenkins、Gitea HTTP |
 
 隔离措施：
 
@@ -116,7 +116,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 接受的风险（迁移设计 D1，前提是只有本人和本人的 agent 能开 PR）：
 
 - **共用一个 LXC**：PR 代码如果能提权到 root，就能碰到另外两个身份的部署凭据。
-- **共用 `iac-validate` 身份**：PR 代码不提权，也可能留下文件影响后面的作业，从而读到 Claude token 或 `oink-bot` token。最坏的结果是 Claude 额度被消耗，或多出一些分支和草稿 PR；两者都改不了 `main`，也不能部署。
+- **共用 `iac-validate` 身份**：PR 代码不提权，也可能留下文件影响后面的作业，从而读到 Claude token、`claude-review` token 或 `oink-bot` token。最坏的结果是 Claude 额度被消耗、有人以 `claude-review` 的名义发 issue 和评论，或多出一些分支和草稿 PR；三者都改不了 `main` 和检查结果，也不能部署。
 - **节点连接密钥**：agent 自己的连接密钥也能被 PR 代码读到，拿到它就能冒充 `iac-validate` 节点，而且清理工作区不会更换它。怀疑泄露时要重新生成。
 - **公网 443**：可能被用来外传数据，但 `iac-validate` 上没有部署凭据。
 
@@ -146,6 +146,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | 全局 | `n8n-api-key`、`ct106-publish-ssh`、`google-clasp` 等 | 应用部署 |
 | `pr/` 文件夹 | `jenkins-ci-gitea` | 发现 PR、回写检查结果；只在 controller 上使用，不发给 agent |
 | `pr/` 文件夹 | `claude-code-oauth-token` | AI 评审，只在评审那一步绑定 |
+| `pr/` 文件夹 | `claude-review-gitea-token` | 把评审内容发到 PR，只在 Comment 阶段绑定；Gitea token 只有 `write:issue` 权限 |
 
 `pr/` 里的凭据只有该文件夹的作业能用。反过来，**全局凭据对所有作业可见**，包括 `pr/`。目前的防线是 PR 作业的 pipeline 只从 `main` 加载，PR 改不了它绑定哪些凭据。AD-5 要求把部署凭据移进部署作业自己的文件夹，这一步还没做。
 
@@ -173,6 +174,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | `admin/n8n-rental` | 仓库 | 私有应用，已在使用 |
 | `admin` | 用户 | 管理员 |
 | `jenkins-ci` | 机器人 | 回写检查结果；对仓库可写、非管理员，不能登录网页 |
+| `claude-review` | 机器人 | 在 PR 上发评审评论；不是仓库协作者，没有写权限，不能登录网页 |
 | `oink-bot` | 机器人（计划） | 只用于推送文档整理分支 |
 
 开发者用官方命令行工具 `gt` 操作 PR，用 SSH 端口 2222 推送代码。
@@ -201,7 +203,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 
 1. **Pipeline 只从 `main` 读取。** 由 Remote Jenkinsfile Provider 插件实现，PR 不能修改 Jenkinsfile、运行节点、凭据绑定和 gitleaks 配置，这些改动合并后才生效。但 `scripts/ci/`、`tests/ci/` 和 `requirements.txt` 用的是 PR 自己的版本，所以绿灯只说明质量检查通过，不是安全保证；PR 改了这些文件时，要人工细看。
 2. **PR 代码只在 `iac-validate` 上运行**，那里没有部署凭据，也到不了 PVE 等部署目标。
-3. **检查结果由 controller 回写。** Gitea token 不发给 agent。
+3. **检查结果由 controller 回写。** 能写检查结果的 Gitea token 不发给 agent；agent 上的 `claude-review` token 只能发 issue 和评论。
 4. **gitleaks、Go、Hugo 和 Claude Code 按 BOM 下载并核对 SHA-256**，每次构建放进临时目录，用完删除。Python 依赖按 PR 的 `requirements.txt` 安装，不核对哈希。
 5. **检查的是 PR 分支本身**，不是与 `main` 合并后的结果。分支太旧时，可能因工具版本不同而失败，应先更新分支。
 
@@ -233,13 +235,20 @@ flowchart LR
 
 #### `pr/claude-review` 的步骤
 
-PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。PR 页面上没有评论，评审内容只在 Jenkins 里。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审。
+PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审。
+
+校验通过、并确认 PR 没有新提交之后，Comment 阶段运行 `main` 上的 `scripts/ci/post-review-comment.sh`，以 `claude-review` 的身份把结论、提交 SHA、各条发现和构建链接发到 PR 页面，三种结论都发：
+
+- 每个 PR 只有一条评论。脚本按首行的隐藏标记和作者查找，有就更新，没有就新建。
+- 发评论失败或没有配置凭据时，只把 Comment 阶段标为不稳定并在日志里警告，检查结果不变。
+- 模型输出按不可信内容转义后才写进评论，不会触发 @ 通知。
+- 评审没有得出有效结论时（例如 Claude 运行失败），不发评论，旧评论保持原样；以评论里的提交 SHA 判断它对应哪个版本。
 
 结论的含义：`needs_fix` 要修复后重新评审；`human_required` 表示模型无法可靠完成审查，例如 PR 只改了加密的 Vault 文件。两者都会挡住合并，没有单独的放行按钮：确认是误报，或人工核实过内容后，由管理员在 Gitea 上绕过检查合并，并在 PR 里写明理由。
 
 #### 怎么看结果
 
-1. 在 Gitea 的 PR 页面底部看检查是否通过，点“详情”进入对应的 Jenkins 构建。
+1. 在 Gitea 的 PR 页面看 `claude-review` 的评论；在页面底部看检查是否通过，点“详情”进入对应的 Jenkins 构建。
 2. 在 Jenkins 构建页点 **Stages**，看是哪一步失败。
 3. 点 **Console Output** 看完整日志。
 

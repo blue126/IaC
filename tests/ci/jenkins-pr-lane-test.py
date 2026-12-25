@@ -4,8 +4,8 @@
 Design: docs/planning/2026-12-18-iac-gitea-primary-migration.md D1, D2, D6, D9, G1.
 Every lane pipeline runs on iac-validate, skips the default checkout, takes no
 lock and writes no marker. A pull-request pipeline names no deployment or
-Multibranch scan credential; the Claude and oink-bot tokens are bound only in
-the stage ci/agent-jobs.yml names for that job. The shared lane helpers are
+Multibranch scan credential; the Claude, claude-review and oink-bot tokens are
+bound only in the stage ci/agent-jobs.yml names for that job. The shared lane helpers are
 byte-identical in every file, and every step's plugin is pinned in
 ci/toolchain-bom.yml. Reads repository files only; negative cases run the same
 checks on modified copies.
@@ -35,6 +35,7 @@ LANE_STEP_PLUGINS.update({name: None for name in LOCAL_FUNCTIONS | {"return", "e
 LANE_STEP_PLUGINS.update({
     "writeFile": ["workflow-basic-steps"], "stash": ["workflow-basic-steps"],
     "unstash": ["workflow-basic-steps"], "archiveArtifacts": ["workflow-basic-steps"],
+    "catchError": ["workflow-basic-steps"],
     "copyArtifacts": ["copyartifact"], "specific": ["copyartifact"],
     "parameters": ["pipeline-model-definition"], "triggers": ["pipeline-model-definition"],
     "cron": ["pipeline-model-definition"], "post": ["pipeline-model-definition"],
@@ -300,6 +301,58 @@ class LanePipelineTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r"([\w.]+)/scripts/ci/review-verdict\.sh", text)), {"trusted"})
         self.assertTrue("--setting-sources user --strict-mcp-config" in text)
         self.assertTrue("startsWith('WIP:')" in text)
+
+    def comment_problems(self, text):
+        """The Comment stage runs between the head check and the gate, and cannot change the result."""
+        text, found = code(text), []
+        masked = mask(text)
+        order = [text.find(item) for item in ["review-verdict.sh summary", "laneHeadUnchanged(repositoryUrl)\n",
+                                              "stage('Comment')", "post-review-comment.sh", "review-verdict.sh evaluate"]]
+        if -1 in order or order != sorted(order):
+            found.append("the comment must follow the summary and head check and precede the gate")
+        catches = calls(text, masked, "catchError")
+        if len(catches) != 1:
+            return found + ["exactly one catchError"]
+        span = block_after(masked, catches[0])
+        arguments = text[catches[0]:span[0]]
+        for argument in ["buildResult: 'SUCCESS'", "catchInterruptions: false"]:
+            if argument not in arguments:
+                found.append(f"catchError needs {argument}")
+        # The binding itself is inside, so a missing credential is caught too.
+        for item in ["claude-review-gitea-token", "post-review-comment.sh"]:
+            if not span[0] < text.find(item) < span[1]:
+                found.append(f"{item} must be inside catchError")
+        for item in ["laneHeadUnchanged", "review-verdict.sh", "claude-code-oauth-token"]:
+            if item in text[span[0]:span[1]]:
+                found.append(f"{item} must not be inside catchError")
+        if set(re.findall(r"([\w./]+)/scripts/ci/post-review-comment\.sh", text)) != {"trusted"}:
+            found.append("the comment script must come from main")
+        return found
+
+    def test_review_comment_cannot_change_the_check(self):
+        text = self.texts["pr/claude-review"]
+        self.assertEqual(self.comment_problems(text), [])
+        for old, new in [
+            ("buildResult: 'SUCCESS'", "buildResult: 'FAILURE'"),
+            ("catchInterruptions: false", "catchInterruptions: true"),
+            ("catchError(", "echo("),
+            ("trusted/scripts/ci/post-review-comment.sh", "src/scripts/ci/post-review-comment.sh"),
+            ("                            laneHeadUnchanged(repositoryUrl)\n", ""),
+        ]:
+            with self.subTest(old=old):
+                self.assertTrue(old in text, old)
+                self.assertTrue(self.comment_problems(text.replace(old, new, 1)))
+
+    def test_comment_token_stays_in_its_stage(self):
+        # The Claude stage must not see the comment token, nor the Comment stage the Claude token.
+        comment, claude = "credentialsId: 'claude-review-gitea-token'", "credentialsId: 'claude-code-oauth-token'"
+        self.assertTrue(self.refused("pr/claude-review", claude, comment))
+        self.assertTrue(self.refused("pr/claude-review", comment, claude))
+        self.assertTrue(self.refused("pr/claude-review", comment, "credentialsId: 'jenkins-ci-gitea-token'"))
+        self.assertTrue(self.refused(
+            "pr/repo-validation", "laneTool('gitleaks')",
+            "withCredentials([string(" + comment + ", variable: 'T')]) { laneTool('gitleaks') }",
+        ))
 
     def test_review_schema_bounds_the_verdict(self):
         text = self.texts["pr/claude-review"]

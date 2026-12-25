@@ -73,6 +73,7 @@ jobs:
     status_context: pr/claude-review/pipeline/pr-main
     credentials_by_stage:
       claude_review: [claude-code-oauth-token]
+      comment: [claude-review-gitea-token]
     enabled: true
     evidence: 'P1 rehearsal on homelab/IaC-staging (2026-12-24): PR-438 #1 passed and PR-439 #1 failed with needs_fix as intended, both on iac-validate with cleanup proven and the status written back'
   pr/doc-discovery:

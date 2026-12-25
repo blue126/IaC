@@ -23,6 +23,7 @@ CONSUMERS = {
     "ci/jenkins/Jenkinsfile-mirror-check": 1,
     "ci/jenkins/Jenkinsfile-oink-doc-proposal": 1,
     "ci/jenkins/Jenkinsfile-oink-doc-publisher": 2,
+    "ci/jenkins/Jenkinsfile-pr-review": 1,
     "ansible/playbooks/deploy-jenkins-agent.yml": 5,
     "ansible/roles/homepage/templates/services.yaml.j2": 2,
     "ansible/roles/jenkins-agent/defaults/main.yml": 3,
