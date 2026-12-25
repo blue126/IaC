@@ -235,7 +235,7 @@ flowchart LR
 
 #### `pr/claude-review` 的步骤
 
-PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审。
+PR 代码只作为数据读取，不执行。Claude 只能读文件和运行只读的 Git 命令；对比起点是 PR 分支与 `main` 的共同祖先，分支落后时不会把 `main` 的新提交当成 PR 的改动；结论由 `scripts/ci/review-verdict.sh` 校验格式并判定；`review-summary.md` 和 `verdict.json` 作为构建产物归档，构建描述只显示结论和提交 SHA。标题以 `WIP:` 开头的草稿 PR 不调用 Claude，检查直接失败，去掉前缀后再重新评审。
 
 校验通过、并确认 PR 没有新提交之后，Comment 阶段运行 `main` 上的 `scripts/ci/post-review-comment.sh`，以 `claude-review` 的身份把结论、提交 SHA、各条发现和构建链接发到 PR 页面，三种结论都发：
 

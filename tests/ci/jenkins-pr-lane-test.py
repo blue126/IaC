@@ -302,6 +302,31 @@ class LanePipelineTests(unittest.TestCase):
         self.assertTrue("--setting-sources user --strict-mcp-config" in text)
         self.assertTrue("startsWith('WIP:')" in text)
 
+    def review_base_problems(self, text):
+        """The review compares with the merge base, not with the tip of main."""
+        text, found = code(text), []
+        resolve = """String mergeBase = sh(returnStdout: true, script: 'git -C src merge-base "$BASE_SHA" "$HEAD_SHA"').trim()"""
+        order = [text.find(item) for item in ["laneSources(repositoryUrl, true)", resolve, "if (!(mergeBase ==~ /[0-9a-f]{40}/)) {\n"
+                                              "                                error ", "reviewPrompt(env.HEAD_SHA, mergeBase)"]]
+        if -1 in order or order != sorted(order):
+            found.append("the merge base must be resolved and checked before the prompt is written")
+        if re.findall(r"text: reviewPrompt\(([^)]*)\)", text) != ["env.HEAD_SHA, mergeBase"]:
+            found.append("the prompt must name the merge base as its base commit")
+        return found
+
+    def test_review_base_is_the_merge_base(self):
+        text = self.texts["pr/claude-review"]
+        self.assertEqual(self.review_base_problems(text), [])
+        for old, new in [
+            ("reviewPrompt(env.HEAD_SHA, mergeBase)", "reviewPrompt(env.HEAD_SHA, env.BASE_SHA)"),
+            ("git -C src merge-base ", "git -C src rev-parse "),
+            ("sh(returnStdout: true, script: 'git -C src merge-base", "sh(returnStatus: true, script: 'git -C src merge-base"),
+            ("error 'Could not resolve the merge base", "echo 'Could not resolve the merge base"),
+        ]:
+            with self.subTest(old=old):
+                self.assertTrue(old in text, old)
+                self.assertTrue(self.review_base_problems(text.replace(old, new, 1)))
+
     def comment_problems(self, text):
         """The Comment stage runs between the head check and the gate, and cannot change the result."""
         text, found = code(text), []

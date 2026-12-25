@@ -260,7 +260,13 @@ pipeline {
                         stage('Source') {
                             laneSources(repositoryUrl, true)
                             laneTool('claude_code')
-                            writeFile file: "${env.RUN_ROOT}/prompt.md", text: reviewPrompt(env.HEAD_SHA, env.BASE_SHA)
+                            // BASE_SHA is the tip of main: against it, a branch behind main appears to undo main's newer commits.
+                            String mergeBase = sh(returnStdout: true, script: 'git -C src merge-base "$BASE_SHA" "$HEAD_SHA"').trim()
+                            if (!(mergeBase ==~ /[0-9a-f]{40}/)) {
+                                error 'Could not resolve the merge base of main and the pull-request head.'
+                            }
+                            echo "review base ${mergeBase}"
+                            writeFile file: "${env.RUN_ROOT}/prompt.md", text: reviewPrompt(env.HEAD_SHA, mergeBase)
                             writeFile file: "${env.RUN_ROOT}/schema.json", text: reviewSchema()
                         }
                         stage('Claude review') {
