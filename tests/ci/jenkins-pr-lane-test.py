@@ -368,9 +368,10 @@ class LanePipelineTests(unittest.TestCase):
 
     def test_agent_role_installs_lane_tools(self):
         # Both pr/ lanes call jq, and the jenkins role tests call unzip; CT110 had neither.
+        # Pipelines under ci/jenkins/ call curl.
         runtime = (ROOT / "ansible/roles/jenkins-agent/tasks/runtime.yml").read_text()
         packages = re.search(r"ansible\.builtin\.apt:\n(?:    #.*\n)*    name:\n\s+\[([^\]]+)\]", runtime).group(1)
-        self.assertLessEqual({"jq", "unzip"}, {name.strip() for name in packages.split(",")})
+        self.assertLessEqual({"curl", "jq", "unzip"}, {name.strip() for name in packages.split(",")})
 
     def test_lane_tools_are_pinned(self):
         for tool in ["gitleaks", "claude_code", "go", "hugo"]:

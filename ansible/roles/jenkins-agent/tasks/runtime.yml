@@ -2,9 +2,9 @@
 - name: Install Debian runtime prerequisites after authorization
   ansible.builtin.apt:
     # The last line is the Debian runtime the Temurin JRE package depends on.
-    # jq, unzip: the pull-request lanes (ci/jenkins/Jenkinsfile-pr-*) and their tests.
+    # curl, jq, unzip: the Jenkins pipelines under ci/jenkins/ and their tests.
     name:
-      [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv, jq, unzip,
+      [ca-certificates, openssl, git, openssh-client, rsync, iproute2, nftables, util-linux, python3, python3-venv, curl, jq, unzip,
        java-common, libasound2, libfontconfig1, libfreetype6, libx11-6, libxext6, libxi6, libxrender1, libxtst6]
     state: present
     update_cache: false
