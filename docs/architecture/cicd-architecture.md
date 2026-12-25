@@ -185,6 +185,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 - 两项 Jenkins 检查必须通过。落后于 `main` 的 PR 可以合并，有冲突的不行；检查针对 PR 自己的 head，不包含之后合入 `main` 的改动。
 - 管理员仍可绕过（`gt pr merge --admin`），只用于应急，agent 未经逐次授权不得使用；“不强推 `main`”靠约定保证（迁移设计 Q6）。
 - CT119 上的定时器每分钟把 `main` 和标签推到 GitHub，方向只有这一个，不强推。它用 SSH 部署密钥，由 `gitea` role 下发；Gitea 自带的 push mirror 不支持 SSH，所以不用。
+- 推送连续失败满 10 分钟时，镜像服务自己发 Bark 通知；定时器停了或 CT119 关机时发不出。
 - GitHub 规则集只允许这把部署密钥写入，本人直接推送也会被拒。
 - 未合并的 PR 分支只在 Gitea 上，不会同步到公开的 GitHub。
 - `mirror-check` 作业每 15 分钟比对两边的 `main`：两边分叉，或 GitHub 落后超过 10 分钟，就失败。

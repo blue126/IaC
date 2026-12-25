@@ -19,6 +19,7 @@
 | 内容 | 位置 |
 |------|------|
 | 镜像定时器、密钥、GitHub 主机公钥 | `tasks/github-mirror.yml`，变量 `gitea_github_mirror_*` |
+| 镜像失败报警 | `files/gitea-github-mirror-alert.sh`，由镜像服务的 `ExecStopPost` 调用；Bark key 是 Vault 的 `vault_gitea_github_mirror_bark_key` |
 | 允许的 webhook 目标 | `app.ini.j2` 的 `ALLOWED_HOST_LIST`（`loopback, private`） |
 | 分支保护、webhook、账号的当前设置 | [CI/CD 架构](./cicd-architecture.md)的“Gitea 设计与配置” |
 | 恢复与对账步骤 | [主仓库运维手册](../guides/gitea-primary-operations.md) |

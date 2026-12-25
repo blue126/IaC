@@ -39,6 +39,8 @@ ssh root@192.168.1.119 systemctl list-timers gitea-github-mirror.timer
 ssh root@192.168.1.119 journalctl -u gitea-github-mirror.service -n 20
 ```
 
+推送连续失败满 10 分钟，CT119 会向手机发 Bark 通知，之后每 4 小时重复一次，恢复时再发一条。短暂的网络故障不通知。定时器停了、CT119 关机或 Bark 本身不可用时，不会有通知。
+
 `mirror-check` 每 15 分钟比对两边的 `main`，失败时：
 
 - **落后**：看上面的日志，常见原因是网络、部署密钥被删或规则集变化。

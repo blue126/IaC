@@ -14,6 +14,11 @@ User={{ gitea_user }}
 Group={{ gitea_group }}
 Environment="GIT_SSH_COMMAND=ssh -i {{ gitea_github_mirror_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ gitea_config_dir }}/github_known_hosts"
 ExecStart=/usr/bin/git --git-dir={{ gitea_work_dir }}/data/repositories/{{ gitea_github_mirror_source | lower }}.git push --quiet {{ gitea_github_mirror_target }} refs/heads/main:refs/heads/main refs/tags/*:refs/tags/*
+# Runs after every push, failed or not; it decides when to alert
+ExecStopPost=-/usr/local/bin/gitea-github-mirror-alert
+EnvironmentFile={{ gitea_config_dir }}/github-mirror-alert.env
+StateDirectory=gitea-github-mirror
+StateDirectoryMode=0700
 TimeoutStartSec=300
 # One run a minute: keep git errors and unit failures, drop the start/stop lines
 SyslogLevel=notice

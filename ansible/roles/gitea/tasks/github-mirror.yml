@@ -28,6 +28,24 @@
     group: "{{ gitea_group }}"
     mode: '0640'
 
+- name: Deploy the GitHub mirror alert script
+  ansible.builtin.copy:
+    src: gitea-github-mirror-alert.sh
+    dest: /usr/local/bin/gitea-github-mirror-alert
+    owner: root
+    group: root
+    mode: '0755'
+
+# Read by systemd as root before it switches to the Gitea user
+- name: Deploy the Bark key of the GitHub mirror alert
+  ansible.builtin.copy:
+    content: "BARK_KEY={{ gitea_github_mirror_bark_key }}\n"
+    dest: "{{ gitea_config_dir }}/github-mirror-alert.env"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+
 - name: Deploy the GitHub mirror units
   ansible.builtin.template:
     src: "{{ item }}.j2"

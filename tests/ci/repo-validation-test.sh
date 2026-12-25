@@ -568,6 +568,8 @@ if MOCK_CLASSIFICATION="${python_classification}" \
   "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
   fail "review comment test failure must propagate through repository validation"
 fi
+grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/gitea-mirror-alert-test.py" "${MOCK_LOG}" || \
+  fail "validator did not execute gitea-mirror-alert-test.py"
 grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/gitea-address-consistency-test.py" "${MOCK_LOG}" || \
   fail "validator did not execute gitea-address-consistency-test.py"
 if MOCK_CLASSIFICATION="${python_classification}" \

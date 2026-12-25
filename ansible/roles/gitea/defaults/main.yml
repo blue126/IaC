@@ -41,3 +41,5 @@ gitea_github_mirror_target: ssh://git@github.com/blue126/IaC.git
 gitea_github_mirror_key_path: "{{ gitea_config_dir }}/github-mirror-ed25519"
 # Published at https://api.github.com/meta (ssh_keys)
 gitea_github_mirror_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+# Bark device key for the alert when the mirror fails for 10 minutes or longer
+gitea_github_mirror_bark_key: "{{ vault_gitea_github_mirror_bark_key }}"
