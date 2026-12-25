@@ -156,7 +156,7 @@ for business in "${businesses[@]}"; do
             backup_options=(--exclude /youtube-mcp)
             ;;
         hermes)
-            containers=(hermes hermes-webui)
+            containers=(hermes)
             sources=(hermes.pxar:/mnt/data/hermes)
             volume_mount=(hermes-source hermes /opt/hermes)
             ;;
