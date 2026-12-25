@@ -1,0 +1,61 @@
+---
+- name: Read the installed PVE manager version
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/dpkg-query
+      - -W
+      - -f=${Version}
+      - pve-manager
+  register: pve_host_upgrade_current_pve_manager
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require an installed PVE manager version for major-version comparison
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_current_pve_manager.rc == 0
+      - pve_host_upgrade_current_pve_manager.stdout | trim | length > 0
+    fail_msg: >-
+      Refusing package simulation on {{ inventory_hostname }} because the current
+      pve-manager version could not be read safely.
+
+- name: Simulate the PVE distribution upgrade
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/apt-get
+      - -s
+      - dist-upgrade
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    LANG: C
+    LC_ALL: C
+  register: pve_host_upgrade_simulation
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require a successful apt simulation
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_simulation.rc == 0
+    fail_msg: >-
+      Refusing package upgrade on {{ inventory_hostname }} because apt-get simulation failed.
+
+- name: Parse the simulated PVE upgrade plan
+  ansible.builtin.set_fact:
+    pve_host_upgrade_plan: >-
+      {{ pve_host_upgrade_simulation.stdout
+         | pve_host_upgrade_parse_apt_plan(
+             pve_host_upgrade_protected_packages,
+             pve_host_upgrade_current_pve_manager.stdout | trim
+           ) }}
+  changed_when: false
+
+- name: Refuse unsafe or cross-major PVE package plans
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_plan.safe
+    fail_msg: >-
+      Refusing package upgrade on {{ inventory_hostname }}:
+      {{ pve_host_upgrade_plan.reasons | join('; ') }}.

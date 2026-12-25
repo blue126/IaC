@@ -1,0 +1,18 @@
+---
+- name: Configure PVE host network identity
+  hosts: proxmox_cluster
+  become: true
+  gather_facts: true
+  roles:
+    - pve-host-config
+
+- name: Verify PVE host network identity
+  hosts: proxmox_cluster
+  become: true
+  gather_facts: true
+  tags: [verify]
+  tasks:
+    - name: Verify configured PVE host network identity
+      ansible.builtin.import_role:
+        name: pve-host-config
+        tasks_from: verify

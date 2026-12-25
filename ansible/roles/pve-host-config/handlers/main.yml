@@ -1,0 +1,7 @@
+---
+- name: Update initramfs for PVE NIC link changes
+  ansible.builtin.command:
+    argv:
+      - update-initramfs
+      - -u
+  changed_when: true

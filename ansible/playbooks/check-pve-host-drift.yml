@@ -1,0 +1,10 @@
+---
+- name: Check PVE host drift
+  hosts: proxmox_cluster
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Run read-only PVE host drift checks
+      ansible.builtin.import_role:
+        name: pve-host-config
+        tasks_from: drift

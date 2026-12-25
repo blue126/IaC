@@ -1,0 +1,14 @@
+---
+- name: Validate requested PVE upgrade workflow phase
+  ansible.builtin.assert:
+    that:
+      - pve_host_upgrade_phase | default('') in ['upgrade', 'verify']
+    fail_msg: "Set pve_host_upgrade_phase to upgrade or verify."
+
+- name: Run guarded PVE host upgrade workflow
+  ansible.builtin.import_tasks: upgrade.yml
+  when: pve_host_upgrade_phase == 'upgrade'
+
+- name: Run PVE host post-upgrade verification
+  ansible.builtin.import_tasks: verify.yml
+  when: pve_host_upgrade_phase == 'verify'

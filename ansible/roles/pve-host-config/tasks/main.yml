@@ -1,0 +1,41 @@
+---
+- name: Validate manual link file mapping
+  ansible.builtin.assert:
+    that:
+      - pve_host_pinning.files | length == pve_host_nics | length
+    fail_msg: >-
+      manual-link requires one pve_host_pinning.files entry for each
+      pve_host_nics entry on {{ inventory_hostname }}.
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Build manual link targets
+  ansible.builtin.set_fact:
+    pve_host_link_targets: >-
+      {{ pve_host_nics | pve_host_link_targets(pve_host_pinning.files, pve_host_pinning.method) }}
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Assert configured MACs exist under their current interface names
+  ansible.builtin.assert:
+    that:
+      - item.mac | pve_host_has_nic_mac(item.name, ansible_facts)
+    fail_msg: >-
+      Refusing to manage {{ item.path }} on {{ inventory_hostname }}:
+      expected MAC {{ item.mac }} must exist in Ansible facts under its current
+      name {{ item.name }}.
+  loop: "{{ pve_host_link_targets | default([]) }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.mac }})"
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Deploy manual PVE NIC link files
+  ansible.builtin.template:
+    src: manual-link.link.j2
+    dest: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ pve_host_link_targets | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  notify: Update initramfs for PVE NIC link changes
+  when: pve_host_pinning.method == 'manual-link'

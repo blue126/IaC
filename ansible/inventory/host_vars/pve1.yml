@@ -1,0 +1,38 @@
+# Read-only observations reported on 2026-12-17; confirm on site before relying on unknown fields.
+pve_host_nics:
+  - name: eno1
+    mac: 8c:16:45:f1:45:6c
+    driver: e1000e
+    purpose: vmbr0 bridge port
+  - name: enp1s0
+    mac: f4:52:14:55:66:10
+    driver: mlx4
+    purpose: vmbr1 bridge port (CX-3)
+
+pve_host_bridges:
+  - name: vmbr0
+    type: null # "待现场确认": bridge type was not reported.
+    ports:
+      - eno1
+    purpose: null # "待现场确认": bridge purpose was not reported.
+  - name: vmbr1
+    type: linux
+    ports:
+      - enp1s0
+    purpose: null # "待现场确认": bridge purpose was not reported.
+
+pve_host_boot:
+  loader: GRUB
+  root_fs: ext4
+  boot_on_lvm: true
+  one_shot_rollback: unsupported
+  rollback_method: null # "待现场确认": no supported one-shot method is recorded.
+
+pve_host_pinning:
+  method: manual-link
+  files:
+    - /etc/systemd/network/10-pve1-eno1.link
+    - /etc/systemd/network/10-pve1-cx3.link
+
+# Populate every configured bridge with its confirmed global address list before upgrades.
+pve_host_upgrade_bridge_addresses: null

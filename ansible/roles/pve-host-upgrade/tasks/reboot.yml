@@ -1,0 +1,13 @@
+---
+- name: Reboot the PVE host after a successful upgrade
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ pve_host_upgrade_reboot_timeout }}"
+    connect_timeout: 10
+    post_reboot_delay: 45
+    test_command: /usr/bin/true
+  when:
+    - pve_host_upgrade_preflight.approved
+    - pve_host_upgrade_plan.safe
+    - pve_host_upgrade_plan.has_changes
+    - pve_host_upgrade_systemd_result is defined
+    - pve_host_upgrade_systemd_result.ok | default(false)

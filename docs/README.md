@@ -25,6 +25,7 @@ Homelab IaC 文档导航中心。文档按**类型/生命周期**组织：架构
 
 - **[homelab-iac-architecture.md](./architecture/homelab-iac-architecture.md)** — 系统总体架构（Terraform + Ansible + Proxmox/OCI/Netbox）。
 - **[proxmox-qdevice-architecture.md](./architecture/proxmox-qdevice-architecture.md)** — Proxmox 双节点与 N100 外部见证的当前架构、启动与安全回滚。
+- **[2026-12-17-pve-cold-standby-architecture.md](./architecture/2026-12-17-pve-cold-standby-architecture.md)** — pve1 冷备决策、恢复优先级、节点硬件/启动差异、host_vars 结构与 PVE 升级策略。
 - **[hindsight-memory-architecture.md](./architecture/hindsight-memory-architecture.md)** — pve1 LXC 118 上的 Hindsight 共享记忆服务：拓扑、Codex 登录、端口与认证（含无登录的网页控制台）、资源与重排性能、逻辑导出方法、网络依赖与已知事故、网关旧部署的经验教训与未完成项。
 - **[hindsight-multilingual-reranker-evaluation.md](./architecture/hindsight-multilingual-reranker-evaluation.md)** — Hindsight 多语言重排模型评估与换成 mmarco-mMiniLMv2-L12 的记录（2026-10-10，第一轮）。
 - **[hindsight-rerank-embedding-evaluation-2026-10-19.md](./architecture/hindsight-rerank-embedding-evaluation-2026-10-19.md)** — Hindsight 重排与嵌入第二轮评估：托管与本地重排、候选池大小、多语言嵌入，以及上线的 Mac → Voyage → mmarco 回退链和 bge-m3 迁移（2026-10-19）。
@@ -46,6 +47,7 @@ Homelab IaC 文档导航中心。文档按**类型/生命周期**组织：架构
 
 - **[netbox-deployment.md](./guides/netbox-deployment.md)** — NetBox 容器化部署 + Terraform Provider 初始化。
 - **[proxmox-vm-deployment.md](./guides/proxmox-vm-deployment.md)** — 用 Terraform 管理 Proxmox VM。
+- **[2026-12-17-pve-cold-standby-recovery.md](./guides/2026-12-17-pve-cold-standby-recovery.md)** — pve0 故障时从 PBS 人工恢复到 pve1、仲裁/网络检查与回切原则。
 - **[immich-deployment.md](./guides/immich-deployment.md)** — Immich 照片栈部署（Postgres/Redis/ML）。
 - **[immich-upgrade-mop.md](./guides/immich-upgrade-mop.md)** — Immich 六步升级流程（agent 向）。
 - **[n8n-upgrade-mop.md](./guides/n8n-upgrade-mop.md)** — n8n 六步升级流程。

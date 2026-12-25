@@ -1,0 +1,180 @@
+---
+- name: Read PVE network interface facts
+  ansible.builtin.command: ip -d -j link show
+  register: pve_host_link_dump
+  changed_when: false
+  failed_when: false
+
+- name: Read configured bridge link details
+  ansible.builtin.command: "ip -d -j link show dev {{ item.name }}"
+  loop: "{{ pve_host_bridges | selectattr('name', 'defined') | selectattr('name', 'ne', none) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: pve_host_bridge_details
+  changed_when: false
+  failed_when: false
+
+- name: Check whether configured bridges are OVS bridges
+  ansible.builtin.command: "ovs-vsctl br-exists {{ item.name }}"
+  loop: "{{ pve_host_bridges | selectattr('name', 'defined') | selectattr('name', 'ne', none) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: pve_host_ovs_bridge_checks
+  changed_when: false
+  failed_when: false
+
+- name: Read Linux bridge member interfaces
+  ansible.builtin.command: "ip -j link show master {{ item.name }}"
+  loop: "{{ pve_host_bridges | selectattr('name', 'defined') | selectattr('name', 'ne', none) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: pve_host_linux_bridge_members
+  changed_when: false
+  failed_when: false
+
+- name: Read OVS bridge member interfaces
+  ansible.builtin.command: "ovs-vsctl list-ports {{ item.name }}"
+  loop: "{{ pve_host_bridges | selectattr('name', 'defined') | selectattr('name', 'ne', none) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: pve_host_ovs_bridge_members
+  changed_when: false
+  failed_when: false
+
+- name: Build manual link verification targets
+  ansible.builtin.set_fact:
+    pve_host_drift_link_targets: >-
+      {{ pve_host_nics | pve_host_link_targets(pve_host_pinning.files, pve_host_pinning.method) }}
+  when: pve_host_pinning.method == 'manual-link'
+  changed_when: false
+
+- name: Read expected manual link files
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ pve_host_drift_link_targets | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: pve_host_manual_link_files
+  failed_when: false
+  when: pve_host_pinning.method == 'manual-link'
+
+- name: Find native pinning files declared in host_vars
+  ansible.builtin.find:
+    paths: "{{ item | dirname }}"
+    patterns: "{{ item | basename }}"
+    file_type: file
+  loop: "{{ pve_host_pinning.files | default([]) }}"
+  loop_control:
+    label: "{{ item }}"
+  register: pve_host_native_link_files
+  failed_when: false
+  when: pve_host_pinning.method == 'native'
+
+- name: Read native pinning link files
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ pve_host_native_link_files.results | default([]) | map(attribute='files') | flatten }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: pve_host_native_link_contents
+  failed_when: false
+  when: pve_host_pinning.method == 'native'
+
+- name: Check reboot-required marker
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: pve_host_reboot_marker
+
+- name: Find installed PVE kernel images
+  ansible.builtin.find:
+    paths: /boot
+    patterns: vmlinuz-*
+    file_type: file
+    follow: true
+  register: pve_host_kernel_images
+  failed_when: false
+
+- name: Read failed systemd units  # noqa: command-instead-of-module
+  # The systemd module cannot enumerate all failed units, so this read-only query is required.
+  ansible.builtin.command: systemctl --failed --no-legend --plain
+  register: pve_host_failed_units
+  changed_when: false
+  failed_when: false
+
+- name: Read PVE version
+  ansible.builtin.command: pveversion
+  register: pve_host_pve_version
+  changed_when: false
+  failed_when: false
+
+- name: Read PVE boot tool status
+  ansible.builtin.command: proxmox-boot-tool status
+  register: pve_host_boot_tool_status
+  changed_when: false
+  failed_when: false
+
+- name: Check UEFI firmware facts
+  ansible.builtin.stat:
+    path: /sys/firmware/efi
+  register: pve_host_efi_directory
+
+- name: Check GRUB configuration presence
+  ansible.builtin.stat:
+    path: /boot/grub/grub.cfg
+  register: pve_host_grub_config
+
+- name: Read boot filesystem source
+  ansible.builtin.command: findmnt --noheadings --output SOURCE --target /boot
+  register: pve_host_boot_mount_source
+  changed_when: false
+  failed_when: false
+
+- name: Build observed PVE host state
+  ansible.builtin.set_fact:
+    pve_host_runtime:
+      pve_version: "{{ pve_host_pve_version.stdout | default('unknown') | trim }}"
+      kernel: "{{ ansible_facts.kernel | default('unknown') }}"
+    pve_host_drift_observed:
+      interfaces: "{{ pve_host_link_dump.stdout | default('') }}"
+      bridge_details: "{{ pve_host_bridge_details.results | default([]) }}"
+      ovs_bridge_checks: "{{ pve_host_ovs_bridge_checks.results | default([]) }}"
+      linux_bridge_members: "{{ pve_host_linux_bridge_members.results | default([]) }}"
+      ovs_bridge_members: "{{ pve_host_ovs_bridge_members.results | default([]) }}"
+      manual_link_files: "{{ pve_host_manual_link_files.results | default([]) }}"
+      native_link_files: "{{ pve_host_native_link_files.results | default([]) }}"
+      native_link_contents: "{{ pve_host_native_link_contents.results | default([]) }}"
+      reboot_required_marker: "{{ pve_host_reboot_marker.stat.exists | default(false) }}"
+      running_kernel: "{{ ansible_facts.kernel | default('') }}"
+      installed_kernels: "{{ pve_host_kernel_images.files | default([]) | map(attribute='path') | map('basename') | list }}"
+      failed_units: "{{ pve_host_failed_units.stdout_lines | default([]) }}"
+      systemctl_rc: "{{ pve_host_failed_units.rc | default(1) }}"
+      boot_facts: >-
+        {{ pve_host_boot_tool_status
+           | pve_host_boot_facts(pve_host_efi_directory.stat.exists | default(false),
+                                ansible_facts.mounts | default([]),
+                                pve_host_boot_mount_source.stdout | default('') | trim,
+                                pve_host_grub_config.stat.exists | default(false)) }}
+  changed_when: false
+
+- name: Compare observed host state with frozen host_vars
+  ansible.builtin.set_fact:
+    pve_host_drift_report: >-
+      {{ pve_host_drift_observed
+         | pve_host_state_drift(pve_host_nics, pve_host_bridges, pve_host_boot, pve_host_pinning) }}
+  changed_when: false
+
+- name: Report PVE and kernel versions across the cluster
+  ansible.builtin.debug:
+    msg: "{{ hostvars | pve_host_version_spread(groups['proxmox_cluster']) }}"
+  run_once: true
+
+- name: Report PVE host drift and unverified inventory fields
+  ansible.builtin.debug:
+    msg:
+      - "{{ inventory_hostname }} drift: {{ pve_host_drift_report.drift | join('; ') if pve_host_drift_report.drift else 'none' }}"
+      - "{{ inventory_hostname }} unverified: {{ pve_host_drift_report.unverified | join('; ') if pve_host_drift_report.unverified else 'none' }}"
+
+- name: Fail when PVE host drift is detected
+  ansible.builtin.fail:
+    msg: "PVE host drift on {{ inventory_hostname }}: {{ pve_host_drift_report.drift | join('; ') }}"
+  when: pve_host_drift_report.drift | length > 0

@@ -68,5 +68,8 @@ risk: high
 
 - 高风险，额外检查：窗口开始前，在 `tfstate_acceptance` 上用 state 副本演练一次迁移和回退。
 - Unknown: 移交时一次放行现有全部部署目标的 SSH，还是分批放行、未放行的先从 Mac 部署？建议一次放行局域网内的全部目标：`iac-deploy` 只运行 `main`，分批会让一部分服务暂时失去 Jenkins 部署。OCI 主机要走公网 SSH，而 CT110 的公网只放行 443，需要另行决定。
+- Open question: 移交后，涉及 CT107 或 CT110 的 Terraform 改动由谁写 state？AD-1 要求从 Mac 执行，AD-4 又规定写入密码只在 CT110 手里、pg 也只允许它连接，两条不能同时满足。建议按 AD-9 临时把写入方换成 Mac，做完换回；细化本票时由用户决定。
+- Open question: proxmox 的 state 在网关之外的备份放哪里？oci 每次 apply 后由 Mac 备份，proxmox 目前只有 pg 里的历史表，和 state 在同一台机器上。AD-5 又不允许在 agent 上长期保存 state 备份。建议由 Mac 用只读角色定期导出；细化本票时由用户决定。
+- 窗口里要写入 6 所需的初始 lineage 和 serial 记录，否则流水线会拒绝运行。Jenkins 里除了写入密码，还要录入 6 刷新 inventory 用的 `tf_reader` 凭据。
 - 现状：pg 的 `tf_proxmox_writer` 目前只允许从 CT107 连接，要改为 CT110。这是网关改动，需要单独授权。
 - Decision: 2026-12-23 用户同意 Gitea 切换时部署仍由 CT107 执行，移交在切换之后单独做。

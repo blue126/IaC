@@ -1,0 +1,16 @@
+---
+pve_host_upgrade_backup_dir: /var/backups/pve-upgrade
+pve_host_upgrade_protected_packages:
+  - proxmox-ve
+  - pve-manager
+  - pve-cluster
+  - pve-container
+  - pve-ha-manager
+  - qemu-server
+  - libpve-storage-perl
+pve_host_upgrade_wait_retries: 720
+pve_host_upgrade_wait_delay: 10
+pve_host_upgrade_reboot_timeout: 1800
+pve_host_upgrade_console_or_onsite_confirmed: false
+pve_host_upgrade_pve0_maintenance_confirmed: false
+pve_host_upgrade_pve2_backup_window_clear: false

@@ -2,3 +2,40 @@
 # Bootstrap-only connection fallback for the standalone PVE node.
 # The encrypted value stays in group_vars/all/vault.yml.
 ansible_ssh_pass: "{{ vault_proxmox_password }}"
+
+# Read-only observations reported on 2026-12-17; confirm on site before relying on unknown fields.
+pve_host_nics:
+  - name: nic0
+    mac: d8:9e:f3:10:db:a1
+    driver: null # "待现场确认": driver was not reported.
+    purpose: null # "待现场确认": NIC purpose was not reported.
+  - name: nic1
+    mac: d8:9e:f3:10:db:a3
+    driver: null # "待现场确认": driver was not reported.
+    purpose: vmbr physical port (exact bridge assignment unknown)
+  - name: nic2
+    mac: 34:a2:a2:8c:47:fb
+    driver: mlx5
+    purpose: vmbr physical port (exact bridge assignment unknown)
+
+pve_host_bridges:
+  - name: vmbr0
+    type: null # "待现场确认": bridge type was not reported.
+    ports: null # "待现场确认": nic1/nic2 assignment to vmbr0 was not reported.
+    purpose: Management IP is configured on this bridge.
+
+pve_host_boot:
+  loader: GRUB
+  root_fs: ext4
+  boot_on_lvm: null # "待现场确认": /boot placement was not reported.
+  one_shot_rollback: unsupported
+  rollback_method: null # "待现场确认": no supported one-shot method is recorded.
+
+pve_host_pinning:
+  method: native
+  files:
+    - /usr/local/lib/systemd/network/50-pmx-nic*.link
+
+# Populate after confirming bridge addressing and the maintenance window with Will.
+pve_host_upgrade_bridge_addresses: null
+pve_host_upgrade_backup_window: null

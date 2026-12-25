@@ -1,0 +1,15 @@
+---
+- name: Check upgrade preflight gates
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Back up approved PVE host configuration
+  ansible.builtin.import_tasks: backup.yml
+
+- name: Simulate and validate package upgrade plan
+  ansible.builtin.import_tasks: simulate.yml
+
+- name: Run approved package upgrade asynchronously
+  ansible.builtin.import_tasks: run-upgrade.yml
+
+- name: Reboot after successful package upgrade
+  ansible.builtin.import_tasks: reboot.yml
