@@ -54,17 +54,17 @@ secret 服务是“基础设施的基础设施”，最容易出现的问题是�
 - recovery key 丢了不能补发，因为换新 key 必须先提供旧 key。所以每次演练都要核对两份备份仍能取出且一致。
 - `iac-admin` 用自签的客户端证书，有效期 1 年，和对外的 Let's Encrypt 证书是两回事。剩余不到 60 天时，部署后的检查会失败，提醒你轮换。
 
-**seal key 轮换（AD-3）。** 由你来做，按这个顺序：
+**seal key 轮换（AD-3）。** 前提是 recovery key 已经生效。没有它时，OpenBao 照常启动，但不会改用新 key，这时撤掉旧 key 就解不开封（2026-12-25 实测）。由你来做，按这个顺序：
 
 1. 生成新的一对（key 和 key id），写入 Ansible Vault，旧的留着；
 2. 更新 Bitwarden 和 Apple 密码里的两份备份，分别取出核对；
 3. 用 Ansible 部署新的一对，刚换下的一对作为 previous；
-4. 重启，确认自动解封，且日志显示存储的密钥已改用新 key 加密；
+4. 重启，确认自动解封，且日志显示存储的密钥已改用新 key 加密；再重启一次，确认不再出现升级或失败记录，之后才能删旧 key；
 5. 记入运维记录。
 
 OpenBao 的配置只放得下一对旧 key，所以常规轮换要等上一对的快照全部过期。怀疑泄露时可以立即再换。
 
-**应急路径。** OpenBao 2.6 起，`generate-root` 默认要先登录，光有 recovery key 不够用。应急时的做法是：
+**应急路径。** OpenBao 2.5.3 起，`generate-root` 默认要先登录，光有 recovery key 不够用。应急时的做法是：
 
 1. 在 VM 本机放一个单独的 `emergency.hcl`，里面是只监听 `127.0.0.1` 的 listener，只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`，然后重启 OpenBao；
 2. 用 recovery key 生成临时 root token；

@@ -102,15 +102,16 @@ flowchart TB
 - **Rule:**
   - VM 必须配 vTPM（v2.0）。模块变量必须显式传 `datastore_id`（provider 默认是 `local-lvm`）。
   - seal key 是 32 字节原始数据，Ansible Vault 里以 base64 存放，只在目标机上解码。
-  - 加密命令：`systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=openbao-seal-key`。
-  - systemd 通过 `LoadCredentialEncrypted=openbao-seal-key` 解密，路径为 `seal "static" { current_key_id = "<YYYYMMDD-n>", current_key = "file:///run/credentials/openbao.service/openbao-seal-key" }`。
+  - 加密命令：`systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=openbao-seal-key-<key id>`。credential 按 key id 命名，因为加密文件绑定了名称，改名后会拒绝加载。
+  - systemd 通过 `LoadCredentialEncrypted=openbao-seal-key-<key id>` 解密，路径为 `seal "static" { current_key_id = "<YYYYMMDD-n>", current_key = "file:///run/credentials/openbao.service/openbao-seal-key-<key id>" }`。
   - key 和 key id 始终成对保存、成对使用，不能只存 key。
   - 旧的密钥对要保留到用它生成的快照在 pve0 和 pve2 上都已过期。快照用的是哪一对，按快照时间对照运维记录里的轮换时间判断。恢复快照时，节点的 current 或 previous 必须包含它用的 key id；更早的一对从 bootstrap 层取出，临时配成 previous。
+  - **轮换 seal key 之前必须已有生效的 recovery key**（AD-4）。没有时 OpenBao 照常启动，但不会改用新 key，撤掉旧 key 就解不开封。
   - **seal key 轮换**由运维者负责，按顺序做：
     1. 生成新的一对，写入 Ansible Vault，旧的一对留在保留列表里。
     2. 更新两份密码管理器备份，分别取出核对（AD-5）。
     3. 用 `deploy-openbao.yml` 部署：新的一对为 current，刚换下的一对为 `previous_key*`。
-    4. 重启 OpenBao，确认自动解封，并且日志里有 `upgrading stored keys`、没有随后的失败记录。
+    4. 重启 OpenBao，确认自动解封，并且日志里 `acquired lock, enabling active operation` 之后有 `upgrading stored keys`、再没有 `upgrade seal keys failed`（选主之前那次 `node is not the leader` 失败是正常的）。然后再重启一次，确认两种记录都不再出现；确认之前不得删除旧 key。
     5. 记入运维记录。
   - `previous_key*` 只放得下一对，所以常规轮换要等上一对的快照全部过期。怀疑泄露时可以立即再换。
   - Ubuntu 24.04 的 systemd 255 靠动态加载 tss2 库使用 TPM。角色必须显式安装 `libtss2` 的 esys、mu、rc、tcti-device 四个包，并在加密前确认 `systemd-creds has-tpm2` 通过。
@@ -121,18 +122,18 @@ flowchart TB
 - **Binds:** R1, R4
 - **Prevents:** 某处长期留着 root token；所有管理身份都丢了以后拿不回控制权；recovery key 已生效却没人存下来。
 - **Rule:**
-  - 只用声明式 self-init 初始化，root token 用后即被吊销。
+  - 只用声明式 self-init 初始化，root token 用后即被吊销。self-init 失败后，要清空数据目录才能重来。
   - 自动化一律以 cert auth 的 `iac-admin` 身份调用 API；运维者本人用 userpass 的 `operator` 身份。
-  - TCP listener 不强制客户端出示证书，只有 cert auth 登录才需要证书。
+  - TCP listener 不强制客户端出示证书，只有 cert auth 登录才需要证书。`iac-admin` 证书必须带客户端认证用途（`extendedKeyUsage=clientAuth`）。
   - **recovery key 首次签发**，由运维者在 Mac 上以 `iac-admin` 身份完成，1 份、门限 1：
     1. 调用 `sys/rotate/recovery/init`，带 `require_verification=true`。此时新 key 已返回，但还没生效。
     2. 存进 AD-5 的两份密码管理器备份，不写磁盘。
     3. 从两处分别取出，结果一致后，用取出来的值调用 `sys/rotate/recovery/verify`，新 key 才生效。
   - **recovery key 轮换**必须提供旧 key：`init` 之后用旧 key 调 `sys/rotate/recovery/update`，再走同样的备份和验证。**key 丢了不能补发**，只能新建实例并重新写入 secret，所以每次演练都要核对两份备份仍能取出且一致。
   - **应急路径**（所有管理身份都失效时）：
-    1. OpenBao 以目录方式加载配置（`-config=/etc/openbao/`），角色只管理其中的 `server.hcl`。应急时另放一个 `emergency.hcl`，里面只有一个监听 `127.0.0.1:8210` 的 listener，沿用现有证书，并且只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`。
+    1. OpenBao 以目录方式加载配置（`-config=/etc/openbao/`），角色只管理其中的 `server.hcl`，并删除安装包自带的 `openbao.hcl`。目录属主是 `root:openbao`、权限 0750，服务进程不能写。应急时另放一个 `emergency.hcl`，里面只有一个监听 `127.0.0.1:8210` 的 listener，沿用现有证书，并且只在这个 listener 里设 `disable_unauthed_generate_root_endpoints=false`。
     2. 重启 OpenBao（SIGHUP 不会新建 listener）。审计必须可写，否则这些端点也会拒绝请求。
-    3. 在 VM 本机用 recovery key 调 `/sys/generate-root/*`，用 `curl --resolve` 保持规范主机名，照常校验证书。
+    3. 在 VM 本机用 curl 和 recovery key 调 `/sys/generate-root/*`（`bao operator generate-root` 走的是要登录的新接口，此时不能用），用 `curl --resolve` 保持规范主机名，照常校验证书。
     4. 修复管理身份。
     5. 吊销 root token，删除 `emergency.hcl`，再重启一次。
     - 整个过程中不跑 `deploy-openbao.yml`。它的 Verify play 要检查 `emergency.hcl` 不存在，存在就失败。
@@ -188,6 +189,7 @@ flowchart TB
     - VM 的内网地址，nftables 只对 `192.168.1.0/24` 放行 8200 端口（22 端口同样只对这个网段放行）；
     - VM 自己的 `tailscale0`，打 `tag:openbao`，由 tailnet ACL 决定谁能访问 8200。
   - 不做端口转发，不接 cloudflared，不依赖网关的子网路由。
+  - 集群端口 8201 只监听本机（`cluster_address = "127.0.0.1:8201"`）。
   - 服务清单里的 CIDR，一律填 **OpenBao 实际看到的源地址**：
     - Hermes 填 `192.168.1.1/32`（经网关 Docker NAT；网关继续使用 OpenWrt，Hermes 不迁出网关）；
     - tailnet 客户端填它的 `100.x` 地址；
