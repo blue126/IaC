@@ -63,8 +63,13 @@ while IFS= read -r -d '' changed_file; do
     tests/oci-ingress/*)
       terraform_oci=true
       ;;
-    # Runs the terraform/oci mock tests, so a change to it alone still runs them.
+    # The proxmox-vm module mock-provider tests.
+    tests/proxmox-vm/*)
+      terraform_proxmox=true
+      ;;
+    # Runs the mock tests, so a change to it alone still runs them.
     scripts/ci/validate-terraform.sh)
+      terraform_proxmox=true
       terraform_oci=true
       ;;
     terraform/oci/*)

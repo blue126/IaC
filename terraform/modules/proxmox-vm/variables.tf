@@ -186,6 +186,20 @@ variable "efi_pre_enrolled_keys" {
   default     = true
 }
 
+variable "tpm_state" {
+  description = "Adds a vTPM (always v2.0) whose state disk is on datastore_id; null adds none. On an existing VM any change restarts it, and removing it destroys the TPM state and everything sealed to it"
+  type = object({
+    # Optional only so that the validation below reports a missing value.
+    datastore_id = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.tpm_state == null ? true : try(trimspace(var.tpm_state.datastore_id) != "", false)
+    error_message = "tpm_state requires datastore_id; the provider would otherwise silently use local-lvm."
+  }
+}
+
 variable "network_mac_address" {
   description = "Fixed MAC address for the VirtIO network device, or null to auto-generate"
   type        = string

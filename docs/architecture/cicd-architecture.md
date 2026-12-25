@@ -221,7 +221,7 @@ flowchart LR
 
 `scripts/ci/classify-pr.sh` 先判断改了什么，`scripts/ci/validate-repository.sh` 再只运行相关检查：
 
-- **Terraform**：格式检查、不连接 backend 的 `init` 和 `validate`，不运行 `plan`；`terraform/oci` 有改动时，还运行使用模拟 provider 的 `terraform test`。
+- **Terraform**：格式检查、不连接 backend 的 `init` 和 `validate`，不运行 `plan`；选中 `terraform/oci` 或 `terraform/proxmox` 时，还运行使用模拟 provider 的 `terraform test`；后者只测 `proxmox-vm` 模块。
 - **Shell 和 Python**：语法检查；有 Python 改动时，再加上 Jenkins agent 相关的回归测试。
 - **Ansible**：`ansible-lint` 和语法检查，使用 CI 专用 inventory，不读 Vault，不连接主机。
 - **文档**：文档一致性检查和 Hugo 构建。

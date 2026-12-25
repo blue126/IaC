@@ -28,9 +28,10 @@ for root in "$@"; do
   esac
 done
 
-# Mock-provider test fixtures are temporary roots built by tests/oci-ingress/prepare-oci-terraform.py
-# under the temp directory. Cleanup is registered before any of them is built and
-# removes only a non-empty <temp>/oci-* directory, never anything else.
+# Mock-provider test fixtures are temporary roots under the temp directory, built by
+# tests/oci-ingress/prepare-oci-terraform.py or run_mock_tests below. Cleanup is
+# registered before any of them is built and removes only a non-empty <temp>/oci-*
+# or <temp>/proxmox-vm-* directory, never anything else.
 temp_root="${TMPDIR:-/tmp}"
 temp_root="${temp_root%/}"
 fixture_dirs=()
@@ -38,7 +39,8 @@ fixture_dirs=()
 remove_fixture_dir() {
   local dir="$1"
   local name="${dir#"${temp_root}/"}"
-  if [[ -z "${dir}" || "${name}" == "${dir}" || "${name}" != oci-* || "${name}" == */* ]]; then
+  if [[ -z "${dir}" || "${name}" == "${dir}" || "${name}" == */* ]] ||
+    [[ "${name}" != oci-* && "${name}" != proxmox-vm-* ]]; then
     echo "Refusing to remove unexpected Terraform test fixture path: ${dir}" >&2
     return 0
   fi
@@ -66,6 +68,14 @@ run_mock_tests() {
       [[ -n "${output}" ]] || { echo "OCI test fixture path is empty" >&2; return 1; }
       fixture_dirs+=("${output}")
       fixture="${output}"
+      ;;
+    terraform/proxmox)
+      # The proxmox-vm module alone; the root's lock file pins the provider version.
+      fixture="$(mktemp -d "${temp_root}/proxmox-vm-XXXXXX")"
+      fixture_dirs+=("${fixture}")
+      mkdir "${fixture}/tests"
+      cp "${REPOSITORY_ROOT}"/terraform/modules/proxmox-vm/*.tf "${REPOSITORY_ROOT}/terraform/proxmox/.terraform.lock.hcl" "${fixture}/"
+      cp "${REPOSITORY_ROOT}"/tests/proxmox-vm/*.tftest.hcl "${fixture}/tests/"
       ;;
     *)
       return 0

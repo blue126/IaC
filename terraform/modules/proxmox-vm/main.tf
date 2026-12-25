@@ -115,6 +115,14 @@ resource "proxmox_virtual_environment_vm" "vm" {
     }
   }
 
+  dynamic "tpm_state" {
+    for_each = var.tpm_state != null ? [var.tpm_state] : []
+    content {
+      datastore_id = tpm_state.value.datastore_id
+      version      = "v2.0"
+    }
+  }
+
   serial_device {
     device = "socket"
   }
