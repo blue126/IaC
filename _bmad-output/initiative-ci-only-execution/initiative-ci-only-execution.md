@@ -42,8 +42,8 @@ risk: high
 - 移交完成前，本地执行和合并前真实 dry run 照旧（decisions 3）。
 - PR 验证是质量检查，不是安全边界；改动 workflow、`scripts/ci/`、`tests/ci/` 的 PR 在合并时审查；PR 不得获得 mutation 凭据、部署 SSH 身份或 controller 文件系统（SPEC Constraints, decisions-1106 #6）。
 - deploy、apps 使用独立非 root 身份、service 和私有 workspace，没有共享可写路径（SPEC Constraints, decisions-1106 #20）。
-- Terraform 和 Ansible 分别审批，绑定不可变 SHA、plan 或 inventory 摘要、审批人和全局锁；同一运维者可以完成两次审批，但必须是两条独立记录（SPEC Constraints, decisions 4, decisions-1106 #10）。
-- 每个 Terraform root 任一时刻只有一个写者；执行前核对写者、lineage 和 serial，不允许两份可写 state（architecture AD-4）。`pg` 主机在网关上，任何改动需用户明确授权（architecture AD-16）。
+- Terraform 和 Ansible 分别审批，绑定不可变 SHA、plan 摘要或 inventory 快照、审批人和全局锁；同一运维者可以完成两次审批，但必须是两条独立记录（SPEC Constraints, decisions 4, decisions-1106 #10）。
+- 每个 Terraform root 任一时刻只有一个写者；执行前核对写者和 lineage，不允许两份可写 state（architecture AD-4）。`pg` 主机在网关上，任何改动需用户明确授权（architecture AD-16）。
 - Secret、原始 plan、tfvars、Vault 密码、OCI 私钥和 state backup 不进 Git、普通日志或持久 workspace（SPEC Constraints）。
 - Controller 恢复只使用版本组合匹配、备份后没有生产写入的已验证备份；备份前先排空任务（SPEC Constraints, decisions-1106 #5, Watchdog）。
 - 部署密钥存放在 Jenkins Credentials，审批后才注入；Mailer 的 Resend key 是唯一例外（decisions-1106 #17）。

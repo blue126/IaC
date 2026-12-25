@@ -38,7 +38,38 @@ TOOL_ENVIRONMENT = [
     "'CHECKPOINT_DISABLE=1'",
     "'ANSIBLE_COLLECTIONS_PATH=/opt/jenkins-toolchain/collections'",
 ]
-INVENTORIES = "-i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml"
+INVENTORIES = '-i inventory/groups.yml -i "$RUN_ROOT/inventory/terraform.yml" -i inventory/oci/hosts.yml'
+# The only allowed call of each peer-terraform.py subcommand, as a whole line:
+# a wrapper, `|| true` or returnStatus would hide a refusal.
+HELPER = "python3 scripts/jenkins/peer-terraform.py"
+HELPER_LINES = {
+    "registry": f"sh '{HELPER} registry'",
+    "state-check": f"sh '{HELPER} state-check'",
+    "plan": f"planned = sh(returnStdout: true, script: '{HELPER} plan')",
+    "apply": f"sh '{HELPER} apply \"$PLAN_SHA256\"'",
+    "inventory": f"refreshed = sh(returnStdout: true, script: '{HELPER} inventory')",
+    "rescue": f"rescued = sh(returnStdout: true, script: '{HELPER} rescue').trim()",
+}
+# Pipeline stage -> (credentials_by_stage key, credentials it binds).
+WRITER, READER, PROXMOX = "tfstate-pg-proxmox-writer", "tfstate-pg-reader", "proxmox-deploy"
+STAGE_CREDENTIALS = {
+    "State Check": ("terraform", {WRITER}),
+    "Terraform Plan": ("terraform", {WRITER, PROXMOX}),
+    "Terraform Apply": ("terraform", {WRITER, PROXMOX}),
+    "Refresh Inventory": ("inventory", {READER}),
+    "Ansible Deploy": ("ansible", None),  # exactly the job list's ansible stage
+}
+# Results of the helper, each validated by field() before it is used.
+HELPER_FIELDS = {
+    "changes": "field(planned, 'changes', 'yes|no')",
+    "planSha256": "field(planned, 'plan_sha256', '[0-9a-f]{64}')",
+    "planSerial": "field(planned, 'serial', '[0-9]+')",
+    "toAdd": "field(planned, 'add', '[0-9]+')",
+    "toChange": "field(planned, 'change', '[0-9]+')",
+    "toDestroy": "field(planned, 'destroy', '[0-9]+')",
+    "inventorySerial": "field(refreshed, 'serial', '[0-9]+')",
+    "inventoryHosts": "field(refreshed, 'hosts', '[1-9][0-9]*')",
+}
 BOM = ROOT / "ci/toolchain-bom.yml"
 
 # Plugin ids behind each step or directive Jenkinsfile-peer calls. None marks
@@ -46,6 +77,7 @@ BOM = ROOT / "ci/toolchain-bom.yml"
 # new step must be mapped (and its plugin pinned) before it is used.
 STEP_PLUGINS = {
     "if": None, "try": None, "finally": None, "for": None, "while": None, "catch": None,
+    "field": None,  # defined at the top of Jenkinsfile-peer
     "buildDiscarder": None, "logRotator": None,
     "pipeline": ["pipeline-model-definition"], "agent": ["pipeline-model-definition"],
     "label": ["pipeline-model-definition"], "options": ["pipeline-model-definition"],
@@ -213,7 +245,7 @@ def peer_problems(text, jobs, ansible_cfg):
         ("push SHA format", first(text, "if (!(pushed ==~ /[0-9a-f]{40}/)) {")),
         ("push SHA match", first(text, "if (pushed != env.PEER_SHA) {")),
         ("job list check", first(text, "lightweight_checkout:[[:space:]]*false")),
-        ("backend refusal", first(text, "grep -q \\'backend \"local\"\\' terraform/proxmox/versions.tf")),
+        ("registry check", first(text, HELPER_LINES["registry"])),
     ]
     for name, offset in order:
         need(offset is not None and inside(offset, lock), f"{name} missing or outside the lock")
@@ -222,7 +254,6 @@ def peer_problems(text, jobs, ansible_cfg):
     need(offsets == sorted(offsets) and len(offsets) == len(order), "pre-credential steps are out of order")
     need("test -x \"$directory\"" in text and "for identity in iac-deploy iac-apps" in text, "marker check must cover both identities")
     need("set -C" in text and "$BUILD_URL" in text, "own marker must be written exclusively with the build URL")
-    need(re.search(r"if \(backendStatus != 1\) \{\s*error '[^']*shared backend", text), "local backend must stop with a shared-backend message")
     # Pipeline drift (D4): Jenkins gives no load-time GIT_COMMIT under skipDefaultCheckout, so
     # the Gitea push SHA (webhook_after) must equal the SHA fetched from Gitea, anonymously.
     need("'SOURCE_URL=http://192.168.1.119:3000/homelab/IaC.git'" in text, "source must be the anonymous Gitea URL")
@@ -232,13 +263,31 @@ def peer_problems(text, jobs, ansible_cfg):
     need(re.search(r"if \(!\(pushed ==~ /\[0-9a-f\]\{40\}/\)\) \{\s*error", text), "a build without a push SHA must stop")
     need(re.search(r"if \(pushed != env\.PEER_SHA\) \{\s*error", text), "pipeline drift must stop the build")
 
+    # Every check and Terraform call goes through the helper, whose exit code
+    # always fails the build. Only rescue is caught, because finally must go on.
+    lines = [line.strip() for line in text.splitlines()]
+    need(text.count(HELPER) == len(HELPER_LINES), "each peer-terraform.py subcommand is called exactly once")
+    for name, line in HELPER_LINES.items():
+        need(lines.count(line) == 1, f"peer-terraform.py {name} must be called exactly as: {line}")
+    need(not re.search(r"\bterraform (?:-\S+ )*(?:init|plan|apply|destroy|show|state|import|refresh)\b", text), "Terraform runs only through the helper")
+    catches = [match.start() for match in re.finditer(r"\bcatch\s*\(", masked)]
+    need(len(catches) == 1 and inside(catches[0], cleanup), "only the rescue call may be caught")
+    need(len(re.findall(r"\breturnStatus: true", masked)) == 3, "returnStatus is only for the marker, job list and cleanup checks")
+    reader = block_after(masked, first(text, "def field(String output, String name, String pattern)") or len(text))
+    need(reader and re.search(r"if \(values\.size\(\) != 1 \|\| !\(values\[0\] ==~ pattern\)\) \{\s*error ", text[reader[0]:reader[1]]),
+         "field() must stop on a missing, repeated or unexpected value")
+    for variable, value in HELPER_FIELDS.items():
+        need(lines.count(f"def {variable} = {value}") == 1 and len(re.findall(rf"\b{variable}\s*=(?!=)", masked)) == 1,
+             f"{variable} must come only from {value}")
+
     # Ordered transaction steps.
     flow = [
-        ("terraform init", first(text, "terraform init -input=false -lockfile=readonly")),
-        ("terraform plan", first(text, 'terraform plan -input=false -lock-timeout=5m -var-file="$TF_VARS" -out=tfplan')),
+        ("registry", first(text, HELPER_LINES["registry"])),
+        ("state check", first(text, HELPER_LINES["state-check"])),
+        ("terraform plan", first(text, HELPER_LINES["plan"])),
         ("terraform approval", first(masked, "input ")),
-        ("terraform apply", first(text, "terraform apply -input=false -lock-timeout=5m tfplan")),
-        ("inventory refresh", first(text, "./scripts/refresh-terraform-state.sh proxmox")),
+        ("terraform apply", first(text, HELPER_LINES["apply"])),
+        ("inventory refresh", first(text, HELPER_LINES["inventory"])),
         ("ansible approval", first(masked, "input ", (first(masked, "input ") or 0) + 1)),
         ("ansible deploy", first(text, f"ansible-playbook {INVENTORIES} playbooks/deploy-n8n.yml\n")),
         ("ansible verify", first(text, f"ansible-playbook {INVENTORIES} playbooks/deploy-n8n.yml --tags verify")),
@@ -247,7 +296,18 @@ def peer_problems(text, jobs, ansible_cfg):
     for name, offset in flow:
         need(offset is not None and inside(offset, lock), f"{name} missing or outside the lock")
     need(None not in flow_offsets and flow_offsets == sorted(flow_offsets), "transaction steps are out of order")
-    need(len(re.findall(r"-lock-timeout=", text)) == 2, "plan and apply each carry -lock-timeout")
+
+    # Approval and apply run exactly when the plan has changes; the rest always runs.
+    gate_offset = first(text, "if (changes == 'yes') {")
+    gate = block_after(masked, gate_offset) if gate_offset is not None else None
+    for name, offset in flow:
+        gated = name in {"terraform approval", "terraform apply"}
+        need(offset is not None and inside(offset, gate) == gated, f"{name} must {'' if gated else 'not '}depend on changes")
+    need(text.count("PLAN_SHA256=") == 1 and 'withEnv(["PLAN_SHA256=${planSha256}"])' in text, "apply must get the digest shown for approval")
+
+    # Inventory: only this build's snapshot, never CT107 or a copy in a Terraform root.
+    for needle in ["refresh-terraform-state.sh", "192.168.1.107", "-i inventory/terraform.yml"]:
+        need(needle not in text, f"Jenkinsfile-peer must not use {needle}")
 
     # Approvals: two inputs, approvers only, each bounded by a timeout inside the lock, none under credentials.
     inputs = [match.start() for match in re.finditer(r"\binput message:", masked)]
@@ -257,24 +317,34 @@ def peer_problems(text, jobs, ansible_cfg):
         need(re.match(r"input message:[^\n]*\n[^\n]*submitter: 'iac-approvers'", text[offset:]), "input must allow only iac-approvers")
         need(any(inside(offset, span) and inside(span[0], lock) for span in timeouts), "input must sit in a timeout inside the lock")
         need(not any(inside(offset, span) for span in credential_spans), "credentials must not span an input")
+    messages = [text[offset:text.index("\n", offset)] for offset in inputs]
+    for index, variables in enumerate([["env.PEER_SHA", "planSha256", "planSerial", "toAdd", "toChange", "toDestroy"],
+                                       ["env.PEER_SHA", "inventorySerial", "inventoryHosts"]]):
+        for variable in variables:
+            need(index < len(messages) and "${" + variable + "}" in messages[index], f"approval {index + 1} must show {variable}")
     for span in timeouts:
         need(re.match(r"timeout\(time: 60, unit: 'MINUTES'\)", text[text.rfind("timeout(", 0, span[0]):]), "approval timeout is 60 minutes")
 
     # Credentials: exactly the job list's stages, nothing from HCP.
     need("hcp" not in text.lower(), "no HCP reference in Jenkinsfile-peer")
-    terraform_dirs = [span for span in spans(text, masked, "dir") if text[text.rfind("dir(", 0, span[0]):].startswith("dir('terraform/proxmox')")]
-    ansible_dirs = [span for span in spans(text, masked, "dir") if text[text.rfind("dir(", 0, span[0]):].startswith("dir('ansible')")]
-    bound = {"terraform": set(), "ansible": set()}
-    for span in credential_spans:
-        identifiers = set(re.findall(r"credentialsId: '([^']+)'", text[text.rfind("withCredentials", 0, span[0]):span[1]]))
-        if any(inside(span[0], area) for area in terraform_dirs):
-            bound["terraform"] |= identifiers
-        elif any(inside(span[0], area) for area in ansible_dirs):
-            bound["ansible"] |= identifiers
-        else:
-            found.append("withCredentials outside a terraform/proxmox or ansible directory step")
     expected = {stage: set(items) for stage, items in peer_credentials(jobs).items()}
-    need(bound == expected, f"bound credentials {bound} differ from credentials_by_stage {expected}")
+    areas = {name: stage_body(text, masked, name) for name in STAGE_CREDENTIALS}
+    bound = {}
+    for span in credential_spans:
+        start = text.rfind("withCredentials", 0, span[0])
+        identifiers = re.findall(r"credentialsId: '([^']+)'", text[start:span[0]])
+        name = next((name for name, area in areas.items() if inside(start, area)), None)
+        need(name is not None, "withCredentials outside a stage that may bind credentials")
+        need(name not in bound, f"{name} must bind its credentials once")
+        bound[name] = set(identifiers)
+    listed = {}
+    for name, (key, identifiers) in STAGE_CREDENTIALS.items():
+        wanted = expected.get(key, set()) if identifiers is None else identifiers
+        need(bound.get(name) == wanted, f"{name} binds {bound.get(name)}, expected {wanted}")
+        listed.setdefault(key, set()).update(bound.get(name) or set())
+    need(listed == expected, f"bound credentials {listed} differ from credentials_by_stage {expected}")
+    need(text.count(f"string(credentialsId: '{WRITER}', variable: 'PGPASSWORD')") == 3
+         and text.count(f"string(credentialsId: '{READER}', variable: 'PGPASSWORD')") == 1, "pg passwords are bound only as PGPASSWORD")
     need(set(re.findall(r"credentialsId: '([^']+)'", text)) == set().union(*expected.values()) if expected else False,
          "every credentialsId must come from credentials_by_stage")
 
@@ -286,8 +356,25 @@ def peer_problems(text, jobs, ansible_cfg):
 
     # Cleanup proof precedes the only marker removal.
     cleanup_text = text[cleanup[0]:cleanup[1]] if cleanup else ""
+    # errored.tfstate is rescued before anything is deleted; if that fails, nothing is.
+    checkout = first(text, 'git checkout -q --detach "$PEER_SHA"')
+    ready = first(text, "sourceReady = true")
+    need(text.count("sourceReady = true") == 1 and text.count("def sourceReady = false") == 1
+         and checkout is not None and ready is not None and checkout < ready < (first(text, HELPER_LINES["registry"]) or 0),
+         "sourceReady is set once, after the checkout and before the first helper call")
+    rescue = [first(cleanup_text, "def rescued = 'errored=none'"), first(cleanup_text, "if (sourceReady) {"),
+              first(cleanup_text, HELPER_LINES["rescue"]), first(cleanup_text, "rescued = 'failed'"),
+              first(cleanup_text, "if (rescued != 'errored=none' && rescued != 'errored=saved') {\n"), first(cleanup_text, "def cleaned =")]
+    need(None not in rescue and rescue == sorted(rescue), "finally must rescue errored.tfstate before the cleanup")
+    need(re.search(r"if \(rescued != 'errored=none' && rescued != 'errored=saved'\) \{\s*error ", cleanup_text), "a failed rescue must stop before the cleanup")
+    need(len(re.findall(r"\brescued\s*=(?!=)", masked)) == 3, "rescued is set only by the rescue call")
+    deletions = [match.start() for match in re.finditer(r"\brm -r?f |-delete\b", cleanup_text)]
+    need(deletions and rescue[-1] is not None and min(deletions) > rescue[-1], "nothing is deleted before the rescue")
+    need(re.search(r"if \(rescued != 'errored=none'\) \{\s*error ", cleanup_text), "a saved errored.tfstate must fail the build")
     for needle in ["rm -f terraform/proxmox/tfplan terraform/proxmox/terraform.tfstate", "-name '*.auto.tfvars' -delete",
-                   "-path ./terraform/proxmox/terraform.tfstate", 'find "$TMPDIR" -mindepth 1 -delete', 'find "$TMPDIR" -mindepth 1 -print',
+                   # Saved plan and any plan JSON, state copies, backend metadata; the snapshot is under TMPDIR.
+                   "rm -rf terraform/proxmox/.terraform ||",
+                   "-name 'tfplan*' -o -name '*.tfstate' -o -path ./terraform/proxmox/.terraform -o", 'find "$TMPDIR" -mindepth 1 -delete', 'find "$TMPDIR" -mindepth 1 -print',
                    # withCredentials inside dir() writes <dir>@tmp/secretFiles: check all of them, in and beside the workspace.
                    'set -- "$WORKSPACE"', 'set -- "$@" "${WORKSPACE}@tmp"', "find \"$@\" -path '*@tmp/secretFiles/*' -print",
                    # Process proof: only the JVM and the subtree of the cleanup step's top ancestor are exempt.
@@ -300,8 +387,8 @@ def peer_problems(text, jobs, ansible_cfg):
     need("JENKINS_SERVER_COOKIE" not in text, "process proof must not exempt by JENKINS_SERVER_COOKIE")
     removal = first(text, 'rm -f "$marker"')
     need(text.count('rm -f "$marker"') == 1 and inside(removal or -1, cleanup), "the marker is removed only in finally")
-    guard = re.search(r"if \(cleaned == 0 && markerWritten\) \{", text)
-    need(guard and cleanup and inside(guard.start(), cleanup) and guard.start() < (removal or 0), "marker removal requires proven cleanup and an own marker")
+    guard = re.search(r"if \(cleaned == 0 && markerWritten && rescued == 'errored=none'\) \{", text)
+    need(guard and cleanup and inside(guard.start(), cleanup) and guard.start() < (removal or 0), "marker removal requires proven cleanup, an own marker and no saved errored.tfstate")
     need('[ "$(cat "$marker")" = "$BUILD_URL" ]' in cleanup_text, "only this build's marker is removed")
     need(re.search(r"if \(cleaned != 0\) \{\s*error", cleanup_text), "unproven cleanup fails the build")
     return found
@@ -493,6 +580,7 @@ class PeerPipelineTests(unittest.TestCase):
 
     def assertRefused(self, old, new, count=1):
         self.assertIn(old, self.text)
+        self.assertNotEqual(old, new)
         self.assertTrue(self.check(self.text.replace(old, new, count)), f"accepted: {old!r} -> {new!r}")
 
     def test_repository_pipeline_passes(self):
@@ -513,10 +601,80 @@ class PeerPipelineTests(unittest.TestCase):
         self.assertRefused('if ! test -r "$directory" || ! test -x "$directory"; then', 'if false; then')
         self.assertRefused("refusing before any credential binding", "refusing")
 
-    def test_local_backend_refusal_is_required_before_init(self):
-        self.assertRefused("if (backendStatus != 1) {", "if (false) {")
-        self.assertRefused("grep -q \\'backend \"local\"\\' terraform/proxmox/versions.tf", "true")
-        self.assertRefused("Switch it to the shared backend", "Switch it")
+    def test_skipped_check_or_ignored_exit_code_fails(self):
+        for name, line in HELPER_LINES.items():
+            with self.subTest(command=name):
+                self.assertRefused(line, "echo 'skipped'")
+                self.assertRefused(line, re.sub(re.escape(HELPER) + "[^']*", lambda call: call.group(0) + " || true", line))
+        self.assertRefused(HELPER_LINES["registry"], f"sh(returnStatus: true, script: '{HELPER} registry')")
+        self.assertRefused(HELPER_LINES["state-check"], "sh 'terraform init -input=false -lockfile=readonly'")
+        apply = HELPER_LINES["apply"]
+        self.assertRefused(apply, apply + "\n" + apply)
+        self.assertRefused(apply, "sh 'terraform apply -auto-approve'\n" + apply)
+
+    def test_checks_out_of_order_fail(self):
+        registry, check = HELPER_LINES["registry"], HELPER_LINES["state-check"]
+        placeholder = "<swapped call>"
+        self.assertNotIn(placeholder, self.text)
+        swapped = self.text.replace(registry, placeholder).replace(check, registry).replace(placeholder, check)
+        self.assertEqual(self.check(swapped), [
+            "registry check must precede every credential binding",
+            "transaction steps are out of order",
+        ])
+        # The inventory refresh before the apply would deploy from the old state.
+        stage = self.text[self.text.index("                                    def refreshed = ''"):self.text.index("                                    def inventorySerial")]
+        moved = self.text.replace(stage, "").replace("                                    if (changes == 'yes') {", stage + "                                    if (changes == 'yes') {")
+        self.assertNotEqual(moved, self.text)
+        self.assertTrue(self.check(moved))
+
+    def test_approval_and_apply_depend_only_on_changes(self):
+        for condition in ["if (true) {", "if (changes != 'no') {", "if (changes == 'no') {"]:
+            with self.subTest(condition=condition):
+                self.assertRefused("if (changes == 'yes') {", condition)
+        # Apply after the gate instead of inside it.
+        self.assertRefused("                                        // 9. Apply exactly", "                                    }\n                                    if (true) {\n                                        // 9. Apply exactly")
+        # Inventory inside the gate would skip it when nothing changed.
+        start = self.text.index("                                    // 10. Snapshot")
+        end = self.text.index("                                    def inventorySerial")
+        head = self.text[:start].rstrip()
+        self.assertTrue(head.endswith("}"))
+        self.assertTrue(self.check(head[:-1] + self.text[start:end] + "}\n" + self.text[end:]))
+
+    def test_unvalidated_helper_results_fail(self):
+        self.assertRefused("field(planned, 'changes', 'yes|no')", "field(planned, 'changes', '.*')")
+        self.assertRefused("def planSha256 = field(planned, 'plan_sha256', '[0-9a-f]{64}')", "def planSha256 = planned")
+        self.assertRefused("if (values.size() != 1 || !(values[0] ==~ pattern)) {", "if (false) {")
+        self.assertRefused("PLAN_SHA256=${planSha256}", "PLAN_SHA256=${sha}")
+        self.assertRefused("                                    // Without changes there is", "                                    changes = 'no'\n                                    // Without changes there is")
+
+    def test_ansible_after_a_failed_apply_fails(self):
+        apply = HELPER_LINES["apply"]
+        self.assertRefused(apply, "try { " + apply + " } catch (Exception ignored) { echo 'go on' }")
+        self.assertRefused(apply, "try {\n" + apply + "\n} catch (Exception ignored) { echo 'go on' }")
+        self.assertRefused(apply, f"sh(returnStatus: true, script: '{HELPER} apply \"$PLAN_SHA256\"')")
+
+    def test_approval_without_its_facts_fails(self):
+        for variable in ["planSha256", "planSerial", "toAdd", "toChange", "toDestroy", "inventorySerial", "inventoryHosts"]:
+            with self.subTest(variable=variable):
+                self.assertRefused(("SHA-256 " if variable == "planSha256" else "") + "${" + variable + "}", "?")
+
+    def test_other_inventory_source_fails(self):
+        self.assertRefused('-i "$RUN_ROOT/inventory/terraform.yml"', "-i inventory/terraform.yml")
+        self.assertRefused(HELPER_LINES["inventory"], "sh './scripts/refresh-terraform-state.sh proxmox'\n" + HELPER_LINES["inventory"])
+
+    def test_missing_or_late_rescue_fails(self):
+        start = self.text.index("                                def rescued = 'errored=none'")
+        end = self.text.index("                                // Cleanup proof.")
+        block = self.text[start:end]
+        without = self.text[:start] + self.text[end:]
+        self.assertTrue(self.check(without))
+        after = without.index("                                if (cleaned == 0 && markerWritten")
+        self.assertTrue(self.check(without[:after] + block + without[after:]))
+        self.assertRefused("def rescued = 'errored=none'", "def rescued = 'errored=none'\n                                sh 'rm -rf terraform'")
+        self.assertRefused("rescued = 'failed'", "rescued = 'errored=none'")
+        self.assertRefused("if (rescued != 'errored=none' && rescued != 'errored=saved') {", "if (false) {")
+        self.assertRefused("if (sourceReady) {", "if (false) {")
+        self.assertRefused("                                        sourceReady = true\n", "")
 
     def test_pipeline_drift_check_is_required(self):
         self.assertRefused("if (!(pushed ==~ /[0-9a-f]{40}/)) {", "if (false) {")
@@ -542,21 +700,33 @@ class PeerPipelineTests(unittest.TestCase):
     def test_credentials_spanning_an_input_fail(self):
         # Move the Terraform approval into the apply binding.
         approval = re.search(r"timeout\(time: 60, unit: 'MINUTES'\) \{\n\s*input message:[^\n]*\n[^\n]*\n\s*\}\n", self.text).group(0)
-        moved = self.text.replace(approval, "", 1).replace(
-            "sh 'terraform apply -input=false -lock-timeout=5m tfplan'",
-            approval + "sh 'terraform apply -input=false -lock-timeout=5m tfplan'",
-        )
+        moved = self.text.replace(approval, "", 1).replace(HELPER_LINES["apply"], approval + HELPER_LINES["apply"])
         self.assertNotEqual(moved, self.text)
         self.assertTrue(self.check(moved))
 
     def test_hcp_or_unlisted_credential_fails(self):
         self.assertRefused("credentialsId: 'ansible-deploy-ssh'", "credentialsId: 'hcp-proxmox-deploy'")
         self.assertRefused("credentialsId: 'ansible-deploy-ssh'", "credentialsId: 'ansible-approved-scope'")
-        jobs = jobs_contract.parse_jobs((ROOT / "ci/agent-jobs.yml").read_text().replace("terraform: [proxmox-deploy]", "terraform: [proxmox-deploy, extra]"))
+        jobs = jobs_contract.parse_jobs((ROOT / "ci/agent-jobs.yml").read_text().replace("terraform: [tfstate-pg-proxmox-writer, proxmox-deploy]", "terraform: [tfstate-pg-proxmox-writer, proxmox-deploy, extra]"))
+        self.assertIn("extra", jobs["IaC-Homelab-Pipeline"]["credentials_by_stage"]["terraform"])
         self.assertTrue(peer_problems(self.text, jobs, self.cfg))
 
-    def test_terraform_without_lock_timeout_fails(self):
-        self.assertRefused("terraform apply -input=false -lock-timeout=5m tfplan", "terraform apply -input=false tfplan")
+    def test_extra_or_missing_binding_fails(self):
+        writer = "string(credentialsId: 'tfstate-pg-proxmox-writer', variable: 'PGPASSWORD')"
+        reader = "string(credentialsId: 'tfstate-pg-reader', variable: 'PGPASSWORD')"
+        proxmox = "file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')"
+        self.assertRefused(f"withCredentials([{writer}])", f"withCredentials([{writer}, {proxmox}])")
+        self.assertRefused(f"withCredentials([{writer}])", f"withCredentials([{reader}])")
+        self.assertRefused(f"withCredentials([{reader}])", f"withCredentials([{writer}])")
+        self.assertRefused(f"withCredentials([{reader}])", "script")
+        self.assertRefused(f"                                            {proxmox},\n", "")
+        self.assertRefused(f"                                            {writer},\n", "")
+        # pg credentials must not reach Ansible.
+        vault = "string(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASS'),"
+        self.assertRefused(vault, f"{vault}\n{reader},")
+        self.assertRefused("variable: 'PGPASSWORD'", "variable: 'PG_CONN_STR'")
+        registry = HELPER_LINES["registry"]
+        self.assertRefused(registry, f"withCredentials([{writer}]) {{ {registry} }}")
 
     def test_ssh_master_or_missing_cleanup_proof_fails(self):
         self.assertRefused("-o ConnectTimeout=10 -o StrictHostKeyChecking=no", "-o ControlMaster=auto -o ConnectTimeout=10 -o StrictHostKeyChecking=no")
@@ -580,11 +750,18 @@ class PeerPipelineTests(unittest.TestCase):
                            'grep -qaF -- "JENKINS_SERVER_COOKIE=$JENKINS_SERVER_COOKIE" "$proc/environ" && continue')
         self.assertRefused("top=$$", "top=1")
 
-    def test_state_copy_left_in_workspace_fails(self):
+    def test_state_plan_or_backend_metadata_left_in_workspace_fails(self):
         self.assertRefused(" terraform/proxmox/terraform.tfstate ansible/.vault_pass", " ansible/.vault_pass")
+        self.assertRefused("rm -rf terraform/proxmox/.terraform || failed=1", "true")
+        self.assertRefused("-name 'tfplan*' -o ", "-name tfplan -o ")
+        self.assertRefused("-name '*.tfstate' -o ", "")
+        self.assertRefused("-path ./terraform/proxmox/.terraform -o ", "")
 
     def test_marker_removed_without_proof_fails(self):
-        self.assertRefused("if (cleaned == 0 && markerWritten) {", "if (markerWritten) {")
+        guard = "if (cleaned == 0 && markerWritten && rescued == 'errored=none') {"
+        for weaker in ["if (markerWritten) {", "if (cleaned == 0 && markerWritten) {", "if (cleaned == 0 && rescued == 'errored=none') {"]:
+            self.assertRefused(guard, weaker)
+        self.assertRefused("if (rescued != 'errored=none') {\n", "if (false) {\n")
         self.assertRefused("if (cleaned != 0) {\n", "if (false) {\n")
         self.assertRefused('[ "$(cat "$marker")" = "$BUILD_URL" ]', "true")
 

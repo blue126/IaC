@@ -404,7 +404,44 @@ Terraform 检查和 Ansible 语法检查并行运行，只检查有改动的部�
 
 Jenkins 不能重启自己，也不改网关。下面几个 playbook 只会在构建里提示，不进入批准：`deploy-jenkins.yml`、`deploy-jenkins-agent.yml`、`deploy-cloudflared.yml`、`deploy-tfstate-pg.yml`。
 
-**这只拦 playbook，不拦 Terraform。** 如果改了 `jenkins.tf` 或 `jenkins-agent.tf`，Jenkins 仍会生成涉及 CT107 或 CT110 的 plan 并请求批准。AD-1 要求自动拒绝这种 plan，但还没有实现。在 plan 里看到这两台机器有变更时，不要批准。
+**这只拦 playbook，不拦 Terraform。** 如果改了 `jenkins.tf` 或 `jenkins-agent.tf`，Jenkins 仍会生成涉及 CT107 或 CT110 的 plan 并请求批准。AD-1 要求自动拒绝这种 plan，现行 `Jenkinsfile` 还没有实现（`Jenkinsfile-peer` 已实现，见下节）。在 plan 里看到这两台机器有变更时，不要批准。
+
+### 迁到 CT110 后的部署流程（未启用）
+
+`Jenkinsfile-peer` 是移交后使用的流水线，作业目前禁用。标记、锁、来源 SHA 和漂移检查都在流水线里；state、plan 和 inventory 的检查都由 `scripts/jenkins/peer-terraform.py` 完成，返回非 0 就让构建失败。
+
+| 步骤 | 做什么 | 绑定的凭据 |
+|------|--------|------------|
+| State Registry | 核对 `ci/tfstate-writers.yml` 和 backend 声明，目录里不能有本地 state | 无 |
+| State Check | `terraform init`，核对 pg 上 state 的 lineage；state 为空就拒绝 | pg 写入 |
+| Terraform Plan | 保存 plan；涉及 CT107 或 CT110，或无法判断时拒绝 | pg 写入、Proxmox |
+| 批准 | 页面写明 SHA、plan 摘要、state serial 和增、改、删的数量；没有变更时跳过批准和 Apply | 无 |
+| Terraform Apply | 摘要与批准时一致，才执行这份 plan；state 变过时由 Terraform 拒绝 | pg 写入、Proxmox |
+| Refresh Inventory | 用 `tf_reader` 从 pg 取快照，写到工作区之外的 `$RUN_ROOT/inventory/` | pg 只读 |
+| 批准、Ansible Deploy | 页面写明快照的 serial 和主机数；Ansible 只读这份快照 | Ansible 阶段：Vault 密码、SSH 密钥 |
+
+数据库密码只通过 `PGPASSWORD` 传给 Terraform，连接时校验服务器证书和主机名。`terraform/proxmox` 用到新的资源类型时，要先在 `peer-terraform.py` 里登记它能不能指向一台主机，否则 PR 检查会失败。
+
+Apply 失败时不进入 Ansible，已完成的部分留在 pg，下一次构建重新 plan。Terraform 还在运行时，什么都不清理，标记保留。
+
+#### 恢复 `errored.tfstate`
+
+Apply 途中连不上 pg 时，Terraform 会把最新 state 写进 `errored.tfstate`。它可能是新建资源的唯一记录。流水线把它移到 CT110 的 `/var/lib/jenkins-agent/iac-deploy/errored-state/errored-<构建号>.tfstate`，保留运行标记并让构建失败，后面的构建都会拒绝运行。agent 中途被杀时来不及移动，文件还在工作区的 `terraform/proxmox/` 里。
+
+1. 恢复 pg，确认 CT110 上没有 `terraform` 进程。两个位置都找一遍 `errored.tfstate`。
+2. 以 `iac-deploy` 身份，在出错那次构建的提交的干净检出里设好连接（工具链环境变量与 `Jenkinsfile-peer` 相同），再运行 `python3 scripts/jenkins/peer-terraform.py state-check`，它会初始化并核对 lineage：
+
+   ```bash
+   read -rs PGPASSWORD && export PGPASSWORD PGUSER=tf_proxmox_writer
+   export PG_CONN_STR="postgres://tfstate.willfan.me/tfstate_proxmox?sslmode=verify-full&sslrootcert=$PWD/ansible/roles/tfstate-pg/files/server.crt"
+   export PG_SKIP_SCHEMA_CREATION=true PG_SKIP_TABLE_CREATION=true PG_SKIP_INDEX_CREATION=true
+   ```
+
+3. 对比保存的文件和 state-check 打印的结果：lineage 必须相同，保存的 serial 必须更大。
+4. 在 `terraform/proxmox` 里运行 `terraform state push <文件>`，不要加 `-force`；被拒绝就停下来查原因。
+5. 再运行一次 `state-check`，打印的 serial 必须正好比保存的文件里的大 1（`state push` 写入时会加 1）。
+6. 删除保存的文件，清理工作区，最后删除标记 `/var/lib/jenkins-agent-markers/iac-deploy/in-progress`。
+7. 下一次构建会重新 plan。批准前在这份 plan 里检查有没有意外的新建或删除；手工 plan 需要的 Proxmox 变量只有 Jenkins 有。
 
 ## Terraform state 与 inventory
 
@@ -431,6 +468,7 @@ Proxmox 主机的 inventory 由 `cloud.terraform` 插件从复制来的 state �
 | 推送 `main` 后没有触发部署 | 查看 Gitea webhook 的投递记录和返回内容，重新投递 |
 | `mirror-check` 失败 | 看 CT119 上 `gitea-github-mirror.service` 的日志；两边分叉时停下来人工判断，不要强推 |
 | 批准超时或部署失败 | 改动会在下一次构建里重新出现 |
+| `Jenkinsfile-peer` 提示保存了 `errored.tfstate` | 按[恢复 `errored.tfstate`](#恢复-erroredtfstate) 处理，恢复前不要删标记 |
 | Apply 拒绝执行 plan | 重新开始一次构建，不要重放或从中间重启 |
 
 **回滚**：用 PR 撤销对应提交，再走一遍部署流程，Terraform 会按旧代码重新计算差异。Ansible 重跑旧配置能恢复大部分设置，但数据库升级这类改动要用备份恢复。
@@ -478,9 +516,9 @@ env.RESULT = items.toList().unique().join(',')
 `Jenkinsfile-peer` 还不能直接替代现在的 `Jenkinsfile`。启用前要解决：
 
 - 它只部署 `terraform/proxmox` 和 `deploy-n8n.yml`，没有按改动选择 playbook 的功能。
-- `terraform/proxmox` 的 state 要先从 CT107 本地迁到共享的 PostgreSQL backend，否则它会拒绝运行。
+- `terraform/proxmox` 的 state 要先从 CT107 本地迁到共享的 PostgreSQL backend，并把 lineage 写进 `ci/tfstate-writers.yml`，否则它会拒绝运行。
+- Jenkins 里要录入 `tfstate-pg-proxmox-writer` 和 `tfstate-pg-reader`，类型都是 Secret text，内容只有密码。
 - `iac-deploy` 的出站规则要放行 Gitea `3000`（拉取代码）、PostgreSQL（读写 state；数据库一侧也要允许 CT110 连接），以及每台部署目标的 SSH；目前只放行了 CT106。
-- `scripts/refresh-terraform-state.sh` 只会从 CT107 读取 Proxmox 的 state，要改成从 PostgreSQL 读取。否则 Apply 成功后，会在刷新 inventory 时失败。
 - `terraform/proxmox` 的主机保护检查和 `ci/tfstate-writers.yml` 的写入方登记要同时更新。
 - 它只接受 Gitea webhook 触发，不能手动点 Build Now；批准限时 60 分钟，且只有 `iac-approvers` 能批准。
 
@@ -507,6 +545,8 @@ ci/tfstate-writers.yml                   # Terraform state 写入方
 .github/workflows/docs-pages.yml         # 在 GitHub 镜像上发布 Pages
 scripts/ci/                              # PR 检查脚本
 scripts/jenkins/changed-files.sh         # 计算待部署的改动
+scripts/jenkins/peer-terraform.py        # Jenkinsfile-peer 的 state、plan 和 inventory 检查
+tests/tfstate-pg/run-peer-check.sh       # 上述检查的 Mac Docker 验证，不进 CI
 ansible/roles/jenkins/                   # controller 配置
 ansible/roles/jenkins-agent/             # CT110 身份、出站规则和 agent 服务
 ansible/roles/gitea/                     # Gitea 配置

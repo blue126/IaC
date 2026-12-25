@@ -132,7 +132,7 @@ while IFS= read -r -d '' changed_file; do
 
   case "${changed_file}" in
     .github/workflows/* | .github/actions/* | .github/CODEOWNERS | ci/jenkins/* | AGENTS.md | Jenkinsfile* | \
-      scripts/ci/* | tests/ci/* | scripts/get-secrets.sh | scripts/refresh-terraform-state.sh | \
+      scripts/ci/* | scripts/jenkins/* | tests/ci/* | scripts/get-secrets.sh | scripts/refresh-terraform-state.sh | \
       ansible/inventory/group_vars/all/vault.yml)
       governance_sensitive=true
       ;;

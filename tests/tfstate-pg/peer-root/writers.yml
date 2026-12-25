@@ -1,0 +1,10 @@
+# Writer table used by tests/tfstate-pg/run-peer-check.sh in place of
+# ci/tfstate-writers.yml. The script fills in the lineage of its own state.
+schema: 1
+roots:
+  terraform/proxmox:
+    phase: pg
+    database: tfstate_proxmox
+    writer: jenkins-agent
+    writer_role: tf_proxmox_writer
+    lineage: 00000000-0000-0000-0000-000000000000

@@ -165,6 +165,12 @@ output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sh
 assert_output "${output}" "governance_sensitive=true"
 
 base_sha="${head_sha}"
+commit_fixture "scripts/jenkins/peer-terraform.py" "#!/usr/bin/env python3"
+head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
+output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
+assert_output "${output}" "governance_sensitive=true"
+
+base_sha="${head_sha}"
 commit_fixture "scripts/ci/validate-documentation.sh" "#!/bin/bash"
 head_sha="$(git -C "${FIXTURE_REPOSITORY}" rev-parse HEAD)"
 output="$(cd "${FIXTURE_REPOSITORY}" && "${CLASSIFIER}" "${base_sha}" "${head_sha}")"
@@ -534,6 +540,8 @@ if MOCK_CLASSIFICATION="${python_classification}" \
   "${REPOSITORY_VALIDATOR}" "${validation_head}" "${validation_head}" >/dev/null 2>&1; then
   fail "peer pipeline contract failure must propagate through repository validation"
 fi
+grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/jenkins-peer-terraform-test.py" "${MOCK_LOG}" || \
+  fail "validator did not execute jenkins-peer-terraform-test.py"
 grep -Fxq "python3 ${REPOSITORY_ROOT}/tests/ci/jenkins-pr-lane-test.py" "${MOCK_LOG}" || \
   fail "validator did not execute jenkins-pr-lane-test.py"
 if MOCK_CLASSIFICATION="${python_classification}" \

@@ -208,8 +208,9 @@ class AgentJobsContractTests(unittest.TestCase):
         # Credential IDs only; compared piecewise so secret scanners do not
         # mistake an ID ending in "password" for a hardcoded value.
         stages = self.jobs["IaC-Homelab-Pipeline"]["credentials_by_stage"]
-        self.assertEqual(sorted(stages), ["ansible", "terraform"])
-        self.assertEqual(stages["terraform"], ["proxmox-deploy"])
+        self.assertEqual(sorted(stages), ["ansible", "inventory", "terraform"])
+        self.assertEqual(stages["terraform"], ["tfstate-pg-proxmox-writer", "proxmox-deploy"])
+        self.assertEqual(stages["inventory"], ["tfstate-pg-reader"])
         self.assertEqual(len(stages["ansible"]), 2)
         self.assertTrue(stages["ansible"][0].startswith("ansible-vault-"))
         self.assertEqual(stages["ansible"][1], "ansible-deploy-ssh")
@@ -252,15 +253,15 @@ class AgentJobsContractTests(unittest.TestCase):
         self.assertTrue(problems(jobs, self.nodes))
 
     def test_hcp_credential_in_nested_stage_is_refused(self):
-        text = JOBS_FILE.read_text().replace("terraform: [proxmox-deploy]", "terraform: [hcp-proxmox-deploy, proxmox-deploy]")
+        text = JOBS_FILE.read_text().replace("terraform: [tfstate-pg-proxmox-writer, proxmox-deploy]", "terraform: [hcp-proxmox-deploy, proxmox-deploy]")
         self.assertTrue(problems(parse_jobs(text), self.nodes))
         block = JOBS_FILE.read_text().replace(
-            "      terraform: [proxmox-deploy]\n", "      terraform:\n        - proxmox-deploy\n        - hcp-proxmox-deploy\n"
+            "      terraform: [tfstate-pg-proxmox-writer, proxmox-deploy]\n", "      terraform:\n        - proxmox-deploy\n        - hcp-proxmox-deploy\n"
         )
         self.assertTrue(problems(parse_jobs(block), self.nodes))
 
     def test_unrecognised_credentials_by_stage_forms_are_refused(self):
-        stages = "    credentials_by_stage:\n      terraform: [proxmox-deploy]\n"
+        stages = "    credentials_by_stage:\n      terraform: [tfstate-pg-proxmox-writer, proxmox-deploy]\n"
         self.assertIn(stages, JOBS_FILE.read_text())
         for replacement in [
             "    credentials_by_stage: {terraform: [hcp-proxmox-deploy]}\n",

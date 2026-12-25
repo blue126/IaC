@@ -13,7 +13,8 @@ jobs:
     branch: main
     scope: ['root:proxmox', 'service:n8n']
     credentials_by_stage:
-      terraform: [proxmox-deploy]
+      terraform: [tfstate-pg-proxmox-writer, proxmox-deploy]
+      inventory: [tfstate-pg-reader]
       ansible: [ansible-vault-password, ansible-deploy-ssh]
     enabled: false
     evidence: null

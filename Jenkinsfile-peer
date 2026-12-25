@@ -1,7 +1,25 @@
 // Standard agent flow on the iac-deploy identity. The job stays disabled in
-// ci/agent-jobs.yml. The Terraform stage refuses before init while
-// terraform/proxmox still declares the local backend on the controller (CT107).
+// ci/agent-jobs.yml. Before any credential binding it refuses unless
+// ci/tfstate-writers.yml and the backend of terraform/proxmox name CT110 as the
+// pg writer; today both still name the controller (CT107). Every state, plan
+// and inventory check lives in scripts/jenkins/peer-terraform.py.
 // The Gitea push webhook must pass $.after as webhook_after (Pipeline drift).
+
+// One key=value result of peer-terraform.py; a missing, repeated or unexpected
+// value stops the build.
+def field(String output, String name, String pattern) {
+    def values = []
+    for (line in output.split('\n')) {
+        if (line.startsWith(name + '=')) {
+            values.add(line.substring(name.length() + 1))
+        }
+    }
+    if (values.size() != 1 || !(values[0] ==~ pattern)) {
+        error "peer-terraform.py returned no valid ${name}; stopping."
+    }
+    return values[0]
+}
+
 pipeline {
     agent { label 'iac-deploy' }
     options {
@@ -19,6 +37,9 @@ pipeline {
                 script {
                     lock('iac-global') {
                         def markerWritten = false
+                        // Set before the first helper call: without the checked-out
+                        // source no Terraform of this run can have started.
+                        def sourceReady = false
                         def runRoot = "/var/lib/jenkins-agent/iac-deploy/tmp/iac-peer-${env.BUILD_NUMBER}"
                         withEnv([
                             'PATH=/opt/jenkins-toolchain/bin:/usr/bin:/bin',
@@ -86,6 +107,7 @@ pipeline {
                                             git checkout -q --detach "$PEER_SHA"
                                             test "$(git rev-parse HEAD)" = "$PEER_SHA"
                                         '''
+                                        sourceReady = true
                                         echo "Resolved main to ${sha}"
                                     }
 
@@ -122,55 +144,80 @@ pipeline {
                                         }
                                     }
 
-                                    // 5. Fail closed while the state still lives in a local backend.
-                                    stage('Backend') {
-                                        def backendStatus = sh(returnStatus: true, script: 'grep -q \'backend "local"\' terraform/proxmox/versions.tf')
-                                        if (backendStatus != 1) {
-                                            error 'terraform/proxmox still declares backend "local" (or versions.tf is unreadable). Switch it to the shared backend before this pipeline runs Terraform.'
+                                    // 5. Refuse without any credential unless the writer registry and
+                                    // the backend declaration both name this pipeline as the pg writer.
+                                    stage('State Registry') {
+                                        sh 'python3 scripts/jenkins/peer-terraform.py registry'
+                                    }
+
+                                    // 6. Prove the state's identity with the pg writer alone, before
+                                    // the Proxmox credential is bound.
+                                    stage('State Check') {
+                                        withCredentials([string(credentialsId: 'tfstate-pg-proxmox-writer', variable: 'PGPASSWORD')]) {
+                                            sh 'python3 scripts/jenkins/peer-terraform.py state-check'
                                         }
                                     }
 
-                                    // 6. Plan; credentials are bound for this step only.
+                                    // 7. Plan and refuse one that touches CT107 or CT110 (AD-1);
+                                    // credentials are bound for this step only.
+                                    def planned = ''
                                     stage('Terraform Plan') {
-                                        dir('terraform/proxmox') {
-                                            withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
-                                                sh 'terraform init -input=false -lockfile=readonly'
-                                                sh 'terraform plan -input=false -lock-timeout=5m -var-file="$TF_VARS" -out=tfplan'
+                                        withCredentials([
+                                            string(credentialsId: 'tfstate-pg-proxmox-writer', variable: 'PGPASSWORD'),
+                                            file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS'),
+                                        ]) {
+                                            planned = sh(returnStdout: true, script: 'python3 scripts/jenkins/peer-terraform.py plan')
+                                        }
+                                    }
+                                    def changes = field(planned, 'changes', 'yes|no')
+                                    def planSha256 = field(planned, 'plan_sha256', '[0-9a-f]{64}')
+                                    def planSerial = field(planned, 'serial', '[0-9]+')
+                                    def toAdd = field(planned, 'add', '[0-9]+')
+                                    def toChange = field(planned, 'change', '[0-9]+')
+                                    def toDestroy = field(planned, 'destroy', '[0-9]+')
+
+                                    // Without changes there is nothing to approve or apply.
+                                    if (changes == 'yes') {
+                                        // 8. Approval, bounded inside the lock.
+                                        stage('Approval - Terraform Apply') {
+                                            timeout(time: 60, unit: 'MINUTES') {
+                                                input message: "Review the Terraform plan above for ${env.PEER_SHA}: ${toAdd} to add, ${toChange} to change, ${toDestroy} to destroy. State serial ${planSerial}, plan SHA-256 ${planSha256}. Apply this saved plan?",
+                                                      ok: 'Apply', submitter: 'iac-approvers'
+                                            }
+                                        }
+
+                                        // 9. Apply exactly the approved plan file.
+                                        stage('Terraform Apply') {
+                                            withEnv(["PLAN_SHA256=${planSha256}"]) {
+                                                withCredentials([
+                                                    string(credentialsId: 'tfstate-pg-proxmox-writer', variable: 'PGPASSWORD'),
+                                                    file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS'),
+                                                ]) {
+                                                    sh 'python3 scripts/jenkins/peer-terraform.py apply "$PLAN_SHA256"'
+                                                }
                                             }
                                         }
                                     }
 
-                                    // 7. Approval, bounded inside the lock.
-                                    stage('Approval - Terraform Apply') {
-                                        timeout(time: 60, unit: 'MINUTES') {
-                                            input message: "Review the Terraform plan above for ${env.PEER_SHA}. Apply this saved plan?",
-                                                  ok: 'Apply', submitter: 'iac-approvers'
-                                        }
-                                    }
-
-                                    // 8. Apply exactly the saved plan.
-                                    stage('Terraform Apply') {
-                                        dir('terraform/proxmox') {
-                                            withCredentials([file(credentialsId: 'proxmox-deploy', variable: 'TF_VARS')]) {
-                                                sh 'terraform apply -input=false -lock-timeout=5m tfplan'
-                                            }
-                                        }
-                                    }
-
-                                    // 9. Refresh the inventory state copy.
+                                    // 10. Snapshot the state from pg as tf_reader, under $RUN_ROOT.
+                                    def refreshed = ''
                                     stage('Refresh Inventory') {
-                                        sh './scripts/refresh-terraform-state.sh proxmox'
+                                        withCredentials([string(credentialsId: 'tfstate-pg-reader', variable: 'PGPASSWORD')]) {
+                                            refreshed = sh(returnStdout: true, script: 'python3 scripts/jenkins/peer-terraform.py inventory')
+                                        }
                                     }
+                                    def inventorySerial = field(refreshed, 'serial', '[0-9]+')
+                                    def inventoryHosts = field(refreshed, 'hosts', '[1-9][0-9]*')
 
-                                    // 10. Second approval, bounded inside the lock.
+                                    // 11. Second approval, bounded inside the lock.
                                     stage('Approval - Ansible Deploy') {
                                         timeout(time: 60, unit: 'MINUTES') {
-                                            input message: "Proceed with the Ansible deployment for ${env.PEER_SHA}?",
+                                            input message: "Proceed with the Ansible deployment for ${env.PEER_SHA}? Inventory snapshot: state serial ${inventorySerial}, ${inventoryHosts} hosts.",
                                                   ok: 'Deploy', submitter: 'iac-approvers'
                                         }
                                     }
 
-                                    // 11. Deploy and verify. ANSIBLE_SSH_ARGS drops ControlMaster and
+                                    // 12. Deploy and verify. ANSIBLE_SSH_ARGS drops ControlMaster and
                                     // ControlPersist from ansible.cfg so no SSH master outlives the step.
                                     stage('Ansible Deploy') {
                                         dir('ansible') {
@@ -186,8 +233,8 @@ pipeline {
                                                         chmod 0600 "$vault_file"
                                                         printf '%s\\n' "$VAULT_PASS" > "$vault_file"
                                                         export ANSIBLE_VAULT_PASSWORD_FILE="$vault_file"
-                                                        ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml
-                                                        ansible-playbook -i inventory/groups.yml -i inventory/terraform.yml -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml --tags verify
+                                                        ansible-playbook -i inventory/groups.yml -i "$RUN_ROOT/inventory/terraform.yml" -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml
+                                                        ansible-playbook -i inventory/groups.yml -i "$RUN_ROOT/inventory/terraform.yml" -i inventory/oci/hosts.yml playbooks/deploy-n8n.yml --tags verify
                                                     '''
                                                 }
                                             }
@@ -195,6 +242,21 @@ pipeline {
                                     }
                                 }
                             } finally {
+                                // First move errored.tfstate, possibly the only record of new
+                                // resources, out of reach of the cleanup. The helper refuses
+                                // while Terraform still runs; then nothing is deleted. Only
+                                // this call is caught: the marker decision must follow.
+                                def rescued = 'errored=none'
+                                if (sourceReady) {
+                                    try {
+                                        rescued = sh(returnStdout: true, script: 'python3 scripts/jenkins/peer-terraform.py rescue').trim()
+                                    } catch (Exception ignored) {
+                                        rescued = 'failed'
+                                    }
+                                }
+                                if (rescued != 'errored=none' && rescued != 'errored=saved') {
+                                    error 'Terraform may still run or errored.tfstate could not be saved; nothing was cleaned up, and the in-progress marker stays and needs manual review.'
+                                }
                                 // Cleanup proof. The marker is removed only when every check
                                 // passes; otherwise it stays and the build fails. A run that
                                 // never wrote its marker touched nothing and leaves the
@@ -207,10 +269,14 @@ pipeline {
                                         echo "Unexpected TMPDIR; refusing to clean it." >&2
                                         exit 1
                                     fi
+                                    # The plan JSON stays in the helper's memory; the inventory
+                                    # snapshot lies under $RUN_ROOT, inside TMPDIR. .terraform
+                                    # holds the backend connection metadata.
                                     rm -f terraform/proxmox/tfplan terraform/proxmox/terraform.tfstate ansible/.vault_pass || failed=1
+                                    rm -rf terraform/proxmox/.terraform || failed=1
                                     find . -name '*.auto.tfvars' -delete || failed=1
-                                    if [ -n "$(find . \\( -name tfplan -o -name '*.auto.tfvars' -o -name .vault_pass -o -path ./terraform/proxmox/terraform.tfstate \\) -print)" ]; then
-                                        echo "Plan, state, tfvars or vault files remain in the workspace." >&2
+                                    if [ -n "$(find . \\( -name 'tfplan*' -o -name '*.tfstate' -o -path ./terraform/proxmox/.terraform -o -name '*.auto.tfvars' -o -name .vault_pass \\) -print)" ]; then
+                                        echo "Plan, state, backend, tfvars or vault files remain in the workspace." >&2
                                         failed=1
                                     fi
                                     find "$TMPDIR" -mindepth 1 -delete || failed=1
@@ -291,7 +357,7 @@ pipeline {
                                     done
                                     exit "$failed"
                                 ''')
-                                if (cleaned == 0 && markerWritten) {
+                                if (cleaned == 0 && markerWritten && rescued == 'errored=none') {
                                     sh '''
                                         set -eu
                                         marker="$MARKERS/iac-deploy/in-progress"
@@ -301,6 +367,9 @@ pipeline {
                                 }
                                 if (cleaned != 0) {
                                     error 'Cleanup could not be proven; the in-progress marker stays and needs manual review.'
+                                }
+                                if (rescued != 'errored=none') {
+                                    error 'Terraform could not write its state back to pg. The log above names the saved errored.tfstate and the recovery steps; the in-progress marker stays.'
                                 }
                             }
                         }

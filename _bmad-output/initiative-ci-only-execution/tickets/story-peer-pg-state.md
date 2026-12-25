@@ -28,14 +28,12 @@ risk: high
 2. **state 身份不对时，不绑定 Proxmox 凭据就拒绝** (R6)
    **Given** 登记已核对，本阶段绑定了 pg 写入凭据
    **When** 读取 pg 上的当前 state
-   **Then** state 为空、lineage 与登记不符，或 serial 小于本流水线上次记录的值时，拒绝
-   **And** 上次记录缺失或读不出来时也拒绝，不自动重建；初始记录由移交窗口（7）写入
-   **And** 记录只含 lineage 和 serial，保存在 `iac-deploy` 私有的持久目录，构建清理不会删掉它
+   **Then** state 为空、读不出来，或 lineage 与登记不符时，拒绝
 
 3. **执行的就是审批过的那份 plan** (R3)
    **Given** plan 有变更，等待审批
    **When** 审批通过
-   **Then** apply 之前重新核对登记、lineage、serial、plan 文件摘要，以及架构里 Plan manifest 要求的其余各项，与审批时一致才执行保存的 plan
+   **Then** apply 之前核对 plan 文件摘要，与审批时一致才执行这份保存的 plan；审批期间 state 有变化时，Terraform 自己会拒绝过期的 plan
    **And** 审批页写明 SHA、plan 摘要、state serial 和增、改、删的数量
    **And** 审批被拒绝或超时，不执行 apply，也不进入后面的部署
 
@@ -56,17 +54,17 @@ risk: high
    **Given** apply 已经开始
    **When** 它中途失败
    **Then** 构建失败，不进入 Ansible 阶段，已写入 pg 的部分结果保留
-   **And** 无论成功或失败，都用 pg 上的实际 serial 更新第 2 条的记录；更新不了就让构建失败
    **And** 下一次构建从 pg 的最新 state 重新 plan，不重用旧 plan
    **And** 如果 Terraform 没能把 state 写回 pg，留下了 `errored.tfstate`：把它移到 `iac-deploy` 私有的持久目录，只有本身份可读，保留运行标记并让构建失败；日志写明文件位置和人工恢复步骤。标记清除之前，后面的构建都拒绝运行，也不会删掉这个文件
+   **And** 构建被中止时，如果 Terraform 还在运行，就什么都不清理，保留运行标记并让构建失败
 
 7. **从 pg 取得 inventory** (R7)
    **Given** apply 完成，或 plan 没有变更
    **When** 刷新 inventory
    **Then** 用 `tf_reader` 从 pg 取得快照，写到所有 Terraform 目录之外，只有本身份可读
    **And** 整个过程不连接 CT107
-   **And** 快照为空、不是有效 JSON、不含任何主机，或 lineage、serial 与当前 state 不符时，在请求部署审批之前失败
-   **And** 部署审批页写明快照的 serial 和 SHA-256；Ansible 只读这一份，开始前核对摘要，不回退到 Terraform 目录里的 state 副本
+   **And** 快照为空、不是有效 JSON、不含任何主机，或 lineage 与登记不符时，在请求部署审批之前失败
+   **And** 部署审批页写明快照的 serial 和主机数；Ansible 只读这一份，不回退到 Terraform 目录里的 state 副本
 
 8. **凭据只在需要的那一步存在** (R6)
    **Given** 流水线和作业登记表
@@ -85,7 +83,7 @@ risk: high
 ## Boundaries
 
 - 不做：按改动选择 playbook、审批页列出 playbook 和主机（归 8）。本票里仍固定部署 n8n。
-- 不做：切换 `terraform/proxmox` 的 backend、修改写入方登记、录入凭据、写入初始 serial 记录、网关和 CT110 的现场改动、启用作业（都归 7）。
+- 不做：切换 `terraform/proxmox` 的 backend、修改写入方登记、录入凭据、网关和 CT110 的现场改动、启用作业（都归 7）。
 - 不做：`terraform/oci` 交给 Jenkins、维护模式（import、destroy、force-unlock 等）。
 - Must not change: CT107 上现行 `Jenkinsfile` 的部署行为。
 - Must not change: Mac 和 CT107 上读取 inventory 快照的方式，以及 `terraform/oci` 的写入和备份脚本。
@@ -103,8 +101,7 @@ risk: high
 - 高风险，额外检查：在 Mac 的 Docker 里用临时 Postgres（同版本、同样的角色和权限）和 Linux 版 Terraform 1.16.0，完整跑一次 plan、apply、中途失败再继续、刷新 inventory，并逐个触发第 1、2、5 条的拒绝，再模拟一次 apply 途中 pg 断开、留下 `errored.tfstate`。不连网关，不碰真实 state。
 - Decision: 2026-12-25 用户同意：额外检查从原定的 CT110 改到 Mac 的 Docker。CT110 上没有 Postgres 和 Docker，出站规则也不放行 pg；PR 检查运行在 CT110 上，所以这项检查不进 CI，结果记在计划文件里。
 - Decision: 2026-12-25 用户同意：CT110 作为写入方，在登记表里叫 `jenkins-agent`，与现有的 `jenkins-controller`、`mac` 对应。
-- Decision: 2026-12-25 用户同意：serial 只和本流水线自己的记录比。写入角色读不到 pg 的历史表，CT110 上也没有 `psql`，为此加权限或装软件不值得。
+- Decision: 2026-12-25 用户同意精简：不另存 serial 记录，不做带有效期的 plan 清单，不核对 inventory 快照摘要，也不在中止后限时等待。同一次构建在全局锁内生成并使用这些文件，不能续跑，Terraform 又会拒绝过期 plan，这些校验是重复的。代价是数据库被恢复成旧备份时不会自动拦截，要在审批时从 plan 看出来。这取代同日早些时候“serial 只和自己的记录比”的决定。
 - Decision: 2026-12-25 用户同意：没有变更时跳过审批，与 CT107 上现行流水线一致。
-- 说明：AD-4 写的是 lineage、serial 不符时在绑定凭据之前拒绝，但不连 pg 就读不到这两个值。所以第 2 条先绑定 pg 写入凭据，在绑定 Proxmox 凭据之前拒绝，与 `scripts/tf-oci.sh` 的做法一致。
 - Decision: 2026-12-25 用户同意：保留 `errored.tfstate` 是 AD-5“state 备份随构建清理”的例外，因为它可能是新建资源的唯一记录；人工恢复后删除。
 - Decision: 2026-12-23 用户同意先补齐 peer，再在 Gitea 切换之后单独移交部署；同日同意把原来的 6 拆成 6（pg state）和 8（部署范围）。
