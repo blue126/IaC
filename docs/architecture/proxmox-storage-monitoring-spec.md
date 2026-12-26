@@ -11,7 +11,7 @@
 ### 1.1 已知现状（仓库声明，不代表本次现场核验）
 
 - README 描述基础设施包括 pve0/pve1 Proxmox 集群、独立 pve2、OCI；PBS 是 pve2 上的 Proxmox VM。备份作业及保留策略由 PVE/PBS 管理。
-- README 的 HAOS 位于 pve1 VM114 是旧信息。按 `docs/guides/proxmox-pve1-shutdown.md` L5–9 与 `docs/architecture/homelab-iac-architecture.md` L753，迁移后为 **pve0 VM114**；pve1 仍是集群成员，当前开关状态未知。
+- README 的 HAOS 现位于 **pve0 VM114**；较早的 pve1 描述是迁移前信息。pve1 仍是集群成员，当前开关状态未知。
 - 仓库路径 `homeassistant/packages/t7910-coordinator.yaml` 定义每分钟一次 state-machine tick 和 HA 启动恢复；`t7910-power.yaml` 定义持久 helper 与入口脚本；`homeassistant/scripts/t7910_engine.py` 是无自身持久状态、每次推进一个幂等步骤的 Python 引擎，读取 HA helper 作为输入。包注释记载每周三/六 23:45 定时请求；README/事故记录说明 pve2 上 PBS 按需运行。上述是仓库代码/文档声明，不是本次对 HA 实际加载版本或现场状态的核验。
 - 固定提交的 `docs/architecture/backup-architecture-consolidation-spec.md` D18 L468–479 是历史直通要求；较新的 v1.16 L13（上下文 L11–17）记载 `tank` 包含 HITACHI 8TB SAS 镜像、WD Red Plus 6TB 镜像和 SM963 NVMe special mirror，不能按旧两盘描述限定范围。此为核查线索，不是现场拓扑；按受审 inventory 核对 PBS 身份、直通关系及池成员，不硬编码旧 PBS VMID。
 - 原 v0.1 是延期实施草案：pve0/pve1 的 SMART、ZED、逐池 scrub timer 与 journald 为本地基础；Prometheus/Grafana/exporter/Alertmanager 是集中监控阶段的设想。原文没有证明这些配置已经部署。

@@ -52,7 +52,7 @@ QDevice 为双节点集群提供外部投票，机制上允许一台 PVE 与见�
 
 相对旧 3/1 权重，本次明确放弃了“pve0 独自存活、无外部见证也可 quorate”的性质。**任一 PVE 停机期间，不要同时维护 N100 或见证路径。**失去 quorum 时，先恢复对端或见证；本文的正常回滚流程不使用 `pvecm expected`。若两者均无法恢复，紧急降级须另行确认对端已隔离及共享资源安全，按获准的应急方案处理；不能把临时降票当作常规恢复手段。
 
-得到 quorum 不等于启用了 VM HA、自动迁移或可跨节点访问的磁盘。本次没有配置客机 HA 资源、复制或共享存储；HAOS VM114 的 `local-lvm` 磁盘仍属于 pve1。本次调整也未修复 pve0 的 SATA/WRITE 错误或 PBS 不可达与备份作业失败；[历史 NVMe 事故记录](../troubleshooting/2026-04-12-pve0-nvme-controller-hang.md) 和 [备份规范](./backup-architecture-consolidation-spec.md) 的备份管理边界继续有效。
+得到 quorum 不等于启用了 VM HA、自动迁移或可跨节点访问的磁盘。本次没有配置客机 HA 资源、复制或共享存储；HAOS VM114 的 `local-lvm` 磁盘当时属于 pve1（之后已迁至 pve0）。本次调整也未修复 pve0 的 SATA/WRITE 错误或 PBS 不可达与备份作业失败；[历史 NVMe 事故记录](../troubleshooting/2026-04-12-pve0-nvme-controller-hang.md) 和 [备份规范](./backup-architecture-consolidation-spec.md) 的备份管理边界继续有效。
 
 ## 网络与权限
 
