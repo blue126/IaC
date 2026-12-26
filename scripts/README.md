@@ -10,11 +10,7 @@ This directory contains shell scripts, Python scripts, or other utilities that s
 
 ```
 scripts/
-├── jenkins/               # Jenkins webhook and pipeline testing scripts
-│   ├── test-webhook-payload.sh       # Simulate NetBox webhook POST to Jenkins
-│   ├── test-webhook-router.sh        # Automated test suite for Webhook Router
-│   ├── create-webhook-router-job.groovy # Job DSL for Webhook-Router job
-│   └── test-netbox-webhook.sh        # Python webhook listener for debugging
+├── jenkins/               # Jenkins pipeline and toolchain helpers
 ├── netbox/                # NetBox API integration scripts
 │   ├── create-netbox-custom-fields.py # Create Custom Fields via API (Story 1.1)
 │   └── fetch-planned-vms.py           # Fetch planned VMs from NetBox
@@ -41,7 +37,7 @@ scripts/
 ## Subdirectories
 
 ### jenkins/
-Scripts for testing and debugging Jenkins webhook integration (Epic 1: NetBox 数据建模与 Webhook 基础设施).
+Helpers used by the Jenkins pipelines, such as change detection and the pinned toolchain.
 
 ### netbox/
 NetBox API client scripts for Custom Fields management, VM configuration fetching, and automation testing.

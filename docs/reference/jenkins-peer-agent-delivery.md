@@ -30,7 +30,7 @@
 
 2026-10-23 后续精简仅移除未调用的旧 JSON 投影三函数与未消费的 `ci/agent-access.yml`，将 HTTP 重定向拒绝原语归入已有 `control.py`，并取消 peer 对 broker 服务脚本的复制依赖。原生投影及真实 root policy 来源见现行规格与部署指南；以上历史提交和评审证据仍对应原交付时点。 本次精简保留原 98 项并新增 1 项，99 项回归、真实固定 provider 假上游预测（写次数 0）及相关 Ansible/文档验证通过。Gemini 完成 intent/edge 两层；用户于 2026-10-23 明确授权主代理复核替代另两层，复核未发现需追加修复或延期的问题。完整 B 的生产验收仍待部署阶段授权。
 
-当前 `jenkins_agent_activate`、gateway/watchdog 激活和四 job enabled 均默认关闭，`cutover_authorized=false`，controller 保持 bootstrap。保留现有 `Jenkinsfile` 和 `Jenkinsfile-webhook-router` 的基线行为，新入口通过 staged 验证后再获批切换。
+当前 `jenkins_agent_activate`、gateway/watchdog 激活和四 job enabled 均默认关闭，`cutover_authorized=false`，controller 保持 bootstrap。保留现有 `Jenkinsfile` 的基线行为，新入口通过 staged 验证后再获批切换。
 
 ## 最终评审与取舍
 

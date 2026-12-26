@@ -152,11 +152,10 @@ def problems(jobs, nodes, root=ROOT):
             if target is None or not target.is_relative_to(base) or not target.is_file():
                 found.append(f"{name}: missing pipeline file {pipeline!r}")
         node = job.get("node")
-        if node is not None:
-            if node not in nodes:
-                found.append(f"{name}: unknown node {node!r}")
-            if job.get("unix_user") != node:
-                found.append(f"{name}: unix_user must equal node {node!r}")
+        if node not in nodes:
+            found.append(f"{name}: unknown node {node!r}")
+        if job.get("unix_user") != node:
+            found.append(f"{name}: unix_user must equal node {node!r}")
         if "profile" in job:
             found.append(f"{name}: runner-era profile key is not allowed")
         enabled = job.get("enabled")
@@ -202,7 +201,6 @@ class AgentJobsContractTests(unittest.TestCase):
     def test_parsers_read_the_repository_files(self):
         self.assertEqual(self.nodes, PEER_IDENTITIES)
         self.assertIn("IaC-Homelab-Pipeline", self.jobs)
-        self.assertIsNone(self.jobs["Webhook-Router"]["node"])
         # Credential IDs only; compared piecewise so secret scanners do not
         # mistake an ID ending in "password" for a hardcoded value.
         stages = self.jobs["IaC-Homelab-Pipeline"]["credentials_by_stage"]
@@ -242,8 +240,10 @@ class AgentJobsContractTests(unittest.TestCase):
         jobs["IaC-Homelab-Pipeline"]["pipeline"] = "../" + ROOT.name + "/Jenkinsfile-peer"
         self.assertTrue(problems(jobs, self.nodes))
 
-    def test_webhook_router_without_node_passes(self):
-        self.assertFalse([item for item in problems(self.jobs, self.nodes) if item.startswith("Webhook-Router")])
+    def test_job_without_node_is_refused(self):
+        jobs = copy.deepcopy(self.jobs)
+        jobs["n8n-rental"].update(node=None, unix_user=None)
+        self.assertTrue(problems(jobs, self.nodes))
 
     def test_profile_key_is_refused(self):
         jobs = copy.deepcopy(self.jobs)

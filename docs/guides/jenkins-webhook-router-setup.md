@@ -1,6 +1,6 @@
 # Jenkins Job Configuration: Webhook-Router
 
-> 2026-12：Jenkins 上的 `Webhook-Router` 作业已删除，本文只作历史参考。
+> 2026-12：Jenkins 上的 `Webhook-Router` 作业和仓库里的流水线文件、脚本都已删除，本文只作历史参考。
 
 ## Prerequisites
 

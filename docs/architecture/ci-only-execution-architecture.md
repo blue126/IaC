@@ -17,7 +17,6 @@ sources:
   - Jenkinsfile
   - _bmad-output/initiative-ci-only-execution/research-self-hosted-terraform-state-backend/research-self-hosted-terraform-state-backend.md
   - Jenkinsfile-peer
-  - Jenkinsfile-webhook-router
   - docs/architecture/cicd-architecture.md
   - AGENTS.md
   - https://plugins.jenkins.io/gitea/
@@ -139,9 +138,9 @@ flowchart LR
 
 ### AD-12 — NetBox events never select code and do not mutate [DEFERRED]
 
-- **Binds:** `Jenkinsfile-webhook-router`, `Jenkinsfile-webhook-router-peer`, and platform provisioning jobs.
+- **Binds:** Any future NetBox event router and platform provisioning jobs. None exists: the earlier `Webhook-Router` job and its pipelines were removed in 2026-12.
 - **Prevents:** Treating an external payload as trusted code, bypassing locks, or allowing NetBox to run arbitrary refs and commands.
-- **Rule:** The router accepts only token-authenticated payloads on the internal network, cannot supply a Git ref or command, and refuses unknown or missing routes. No event may start Terraform or Ansible mutation. Automated event execution needs its own approved design first.
+- **Rule:** A router accepts only token-authenticated payloads on the internal network, cannot supply a Git ref or command, and refuses unknown or missing routes. No event may start Terraform or Ansible mutation. Automated event execution needs its own approved design first.
 
 ### AD-13 — Webhook ingress is internal, authenticated, and cannot select code
 
@@ -173,8 +172,6 @@ flowchart LR
 Jenkinsfile                        # Baseline controller pipeline until cutover
 Jenkinsfile-peer                   # Main lane on the peer agent
 Jenkinsfile-maintenance            # To add: import/state/destroy/manual-playbook workflow
-Jenkinsfile-webhook-router         # Baseline NetBox router
-Jenkinsfile-webhook-router-peer    # Router on the peer path
 ci/
   toolchain-bom.yml                # Pinned toolchain
   agent-jobs.yml                   # Job to node/identity mapping

@@ -20,7 +20,7 @@
 - **[2026-12-17-pve-cold-standby-recovery.md](./2026-12-17-pve-cold-standby-recovery.md)** — pve0 故障时从 PBS 人工恢复到 pve1、仲裁/网络检查与回切原则。
 - **[QUICK-REFERENCE.md](./QUICK-REFERENCE.md)** — Terraform 与 Proxmox 常用命令速查卡。
 - **[proxmox-provider-migration-guide.md](./proxmox-provider-migration-guide.md)** — 从 telmate 迁移到 bpg Proxmox Terraform provider 实战指南。
-- **[jenkins-webhook-router-setup.md](./jenkins-webhook-router-setup.md)** — Jenkins Webhook-Router 手工配置指南。
+- **[jenkins-webhook-router-setup.md](./jenkins-webhook-router-setup.md)** — Jenkins Webhook-Router 手工配置指南（已退役，历史参考）。
 - **[gitea-primary-operations.md](./gitea-primary-operations.md)** — 主仓库 Gitea 的 PR 操作、GitHub 镜像、令牌轮换与灾难恢复。
 - **[cn-exit-singbox-proxy.md](./cn-exit-singbox-proxy.md)** — sing-box 出境代理配置说明。
 - **[hindsight-operations.md](./hindsight-operations.md)** — pve1 LXC 118 上 Hindsight 记忆服务的运维：目录与健康检查、LXC 管理、升级与回滚、轮换 key、Codex 登录续期、召回性能、跨主机迁移与逻辑导出、网页控制台、排障、旧部署与网关环境。

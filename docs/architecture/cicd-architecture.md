@@ -129,7 +129,7 @@ ansible-playbook playbooks/deploy-jenkins.yml --tags jenkins_config,verify --che
 | `pr/claude-review` | 同上 | `ci/jenkins/Jenkinsfile-pr-review` | `iac-validate` | Gitea PR webhook | 生效 |
 | `n8n-rental` | Gitea `admin/n8n-rental` `main` | `Jenkinsfile-peer` | `iac-apps` | Gitea push（带令牌） | 生效 |
 
-`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery` 和 `oink/*` 的代码已在仓库里，作业还没启用。NetBox 用的 `Webhook-Router` 作业已在 2026-12 删除，`Jenkinsfile-webhook-router` 和 `Jenkinsfile-webhook-router-peer` 还留在仓库里，没有作业使用。
+`Jenkinsfile-peer`（部署迁到 `iac-deploy`）、`pr/doc-discovery` 和 `oink/*` 的代码已在仓库里，作业还没启用。NetBox 用的 `Webhook-Router` 作业和它的流水线文件已在 2026-12 删除。
 
 ### 凭据
 

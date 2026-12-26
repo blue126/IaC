@@ -634,8 +634,5 @@ input_count="$(grep -c 'input message:' "${jenkinsfile}")"
 if grep -Eq 'NEEDS_TF_ESXI|workspaces.add\('\''esxi'\''\)' "${jenkinsfile}"; then
   fail "retired ESXi must not be initialized or refreshed by Jenkins"
 fi
-if grep -Fq "build job: 'ESXi-Provisioning'" "${REPOSITORY_ROOT}/Jenkinsfile-webhook-router"; then
-  fail "retired ESXi must not route to provisioning"
-fi
 
 echo "PASS: repository validation fixtures"

@@ -73,8 +73,7 @@
 │   ├── refresh-terraform-state.sh  # Sync remote state for dynamic inventory
 │   └── jenkins/              # CI/CD helper scripts
 ├── docs/                     # 100+ pages of designs, guides, and learning notes
-├── Jenkinsfile               # Main CI/CD pipeline
-└── Jenkinsfile-webhook-router # Webhook event routing
+└── Jenkinsfile               # Main CI/CD pipeline
 ```
 
 ## Services

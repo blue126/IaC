@@ -18,17 +18,6 @@ jobs:
       ansible: [ansible-vault-password, ansible-deploy-ssh]
     enabled: false
     evidence: null
-  Webhook-Router:
-    node: null
-    unix_user: null
-    pipeline: Jenkinsfile-webhook-router-peer
-    branch: main
-    routes:
-      proxmox: Proxmox-Provisioning
-      physical: Physical-Device-Sync
-    missing_downstream: fail-before-mutation
-    enabled: false
-    evidence: null
   n8n-rental:
     node: iac-apps
     unix_user: iac-apps
