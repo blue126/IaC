@@ -75,10 +75,22 @@ id = 8
 type = "story"
 title = "peer 流水线按改动选择部署范围"
 description = "Jenkinsfile-peer 按随仓库版本化的执行清单选择 playbook，上次没有验证通过的范围会再次选中。只改仓库，job 保持禁用。"
-verify = "repo-validation 和 Jenkins 契约测试通过；清单漏掉任一 playbook 时 CI 失败，缺少上次验证位置时流水线拒绝运行。"
+verify = "repo-validation 和 Jenkins 契约测试通过；清单漏掉任一 playbook 时 CI 失败；记录文件缺失时拒绝运行；一个服务失败不影响其他服务的验证位置；用固定的一段历史对比 CT107 的现行规则，差异都有解释。"
 covers = ["R7"]
 after = [6]
 hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 9
+type = "story"
+title = "修好五个 playbook，改归 Jenkins"
+description = "caddy、homepage、rustdesk、局域网的 anki 和 netbox：日志不打印密码，服务坏了 Verify 就失败，重试不会误记成功，平时不登录 pve0，然后在执行清单里改归 Jenkins。"
+verify = "五个 playbook 的 --check --diff 由用户看过；停掉 rustdesk 中继时 Verify 失败；部署日志里没有密码；清单里五个都归 Jenkins 且委派目标为空。"
+covers = ["R7"]
+after = [8]
+hitl = true
 risk = "high"
 refine = true
 
@@ -89,7 +101,7 @@ title = "proxmox 的部署由 CT110 执行"
 description = "在一个维护窗口里放行 CT110 出站、把 proxmox state 迁到 pg、启用 peer 作业并停用 CT107 上的旧作业。Gitea 切换（迁移设计 P2）验收通过后才能开始。"
 verify = "一次真实推送由 CT110 完成 plan、两次审批、apply、部署和 verify；state 在 tfstate_proxmox 里，CT107 上的旧作业已停用。"
 covers = ["R1", "R4", "R6", "R10"]
-after = [6, 8]
+after = [6, 8, 9]
 hitl = true
 risk = "high"
 refine = true

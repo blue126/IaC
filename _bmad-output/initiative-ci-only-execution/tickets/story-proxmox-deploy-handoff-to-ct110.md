@@ -4,7 +4,7 @@ type: story
 title: "proxmox 的部署由 CT110 执行"
 parent: initiative-ci-only-execution
 covers: [R1, R4, R6, R10]
-after: [6, 8]
+after: [6, 8, 9]
 refined: false
 hitl: true
 risk: high
@@ -20,7 +20,7 @@ risk: high
 
 1. **前提没满足就不开始** (R4)
    **Given** 准备开始维护窗口
-   **When** Gitea 切换还没验收通过、6 或 8 没有完成，或没有 CT107 和 state 的已验证备份
+   **When** Gitea 切换还没验收通过、6、8 或 9 没有完成，或没有 CT107 和 state 的已验证备份
    **Then** 不做任何现场改动
 
 2. **CT110 只能访问声明的目标** (R1)
@@ -71,5 +71,9 @@ risk: high
 - Open question: 移交后，涉及 CT107 或 CT110 的 Terraform 改动由谁写 state？AD-1 要求从 Mac 执行，AD-4 又规定写入密码只在 CT110 手里、pg 也只允许它连接，两条不能同时满足。建议按 AD-9 临时把写入方换成 Mac，做完换回；细化本票时由用户决定。
 - Open question: proxmox 的 state 在网关之外的备份放哪里？oci 每次 apply 后由 Mac 备份，proxmox 目前只有 pg 里的历史表，和 state 在同一台机器上。AD-5 又不允许在 agent 上长期保存 state 备份。建议由 Mac 用只读角色定期导出；细化本票时由用户决定。
 - 窗口里要把 proxmox 的 lineage 写进登记表，否则 6 的检查会拒绝运行。Jenkins 里除了写入密码，还要录入 6 刷新 inventory 用的 `tf_reader` 凭据。
+- 窗口里要写入 8 的验证位置记录，只写 Terraform 的提交（CT107 上最后一次成功 apply 之后的位置）。服务不写，移交后的第一次构建会把归 Jenkins 的服务各部署一次。
+- 窗口里还要验证 8 留下的三项：审批被拒绝、审批超时、一台部署目标关机；没通过的服务，验证位置不前移。
+- 按 8 和 9 的归属，需要放行 SSH 的是 11 台：n8n（已放行）、gitea、immich、mcp-gateway、fileserver、proxmox-datacenter-manager、caddy、homepage、rustdesk、anki、netbox。不放行 pve0 的 SSH，原因见 9；OCI 也不在内。上面 Unknown 里的建议按这个范围考虑。
+- 涉及 CT107 或 CT110 的 Terraform 改动会让整批停止，后面的服务也部署不了，直到有人处理。所以上面“由谁写 state”必须在启用前解决。
 - 现状：pg 的 `tf_proxmox_writer` 目前只允许从 CT107 连接，要改为 CT110。这是网关改动，需要单独授权。
 - Decision: 2026-12-23 用户同意 Gitea 切换时部署仍由 CT107 执行，移交在切换之后单独做。

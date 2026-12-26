@@ -85,4 +85,5 @@ risk: high
 - Decision: 2026-12-16 HCP 停用后改为单写者模型：每个 root 一个写者，另一侧只读副本；目标 state backend 为网关上的 `pg`；proxmox 在 CT110 接手前留在 CT107，state 只迁一次（CT107 文件 → `pg`）；oci 先迁到 `pg` 仍由 Mac 写，`pg` 和 CT110 就绪后写者换成 Jenkins。两份可写 state 已否决（local state 无跨机器锁和同步）。
 - Decision: 2026-11-05 给 `/github-webhook/` 加 HMAC secret 并由 Jenkins 校验，列入第一个 epic，排在最前面，因为公网入口当前可能已经在触发流水线。
 - Decision: 2026-12-23 用户同意把 proxmox 部署移交给 CT110 放在 Gitea 切换（迁移设计 P2）之后单独做，分成 6（peer 使用 pg state）、8（按改动选择部署范围）和 7（移交窗口），前两张只改仓库。P2 期间部署仍由 CT107 上的 `Jenkinsfile` 执行。
+- Decision: 2026-12-26 用户同意在 8 和 7 之间加入 9（修好 caddy、homepage、rustdesk、局域网的 anki 和 netbox 的 playbook，再改归 Jenkins）。
 - Source conflict: R9 和 Boundaries 写 GitHub `main` 是唯一代码来源、Gitea 权威迁移不在范围内；而已批准的迁移设计（2026-12-18）会让 Gitea 成为主仓库，且 7 依赖它。Gitea 切换仍由迁移设计负责；R9 和架构 AD-2、AD-3、AD-13 在切换时随 PR-B 更新，7 开始前必须解决。
