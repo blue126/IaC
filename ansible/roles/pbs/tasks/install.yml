@@ -4,11 +4,11 @@
     update_cache: yes
     cache_valid_time: 3600
 
+# The Proxmox kernel package ships the ZFS module, so do not add zfs-dkms:
+# it is only needed on a stock Debian kernel and would pull in a compiler toolchain.
 - name: Install ZFS utilities
   ansible.builtin.apt:
-    name:
-      - zfsutils-linux
-      - zfs-dkms
+    name: zfsutils-linux
     state: present
 
 - name: Install system utilities

@@ -6,6 +6,7 @@
 - name: Configure ZFS ARC limits
   ansible.builtin.lineinfile:
     path: /etc/modprobe.d/zfs.conf
+    regexp: '^options\s+zfs\s+zfs_arc_max='
     line: "options zfs zfs_arc_max={{ pbs_zfs_arc_max_bytes }}"
     create: yes
   notify: Update PBS initramfs

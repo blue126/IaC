@@ -2,8 +2,8 @@
 # PBS Server Configuration
 pbs_smartd_enabled: true
 pbs_timezone: "Australia/Sydney"
-pbs_zfs_arc_max_gb: 8
-pbs_zfs_arc_max_bytes: "{{ (pbs_zfs_arc_max_gb * 1024 * 1024 * 1024) | int }}"
+# 7996 MiB, the limit already in effect on the PBS VM.
+pbs_zfs_arc_max_bytes: 8384413696
 pbs_backup_user_email: "fanweiblue@gmail.com"
 
 # PBS credentials (from global vault)
